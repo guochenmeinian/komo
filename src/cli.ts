@@ -6,11 +6,13 @@
  *   npm run chat                    新会话
  *   npm run chat -- --continue      接着最近一个会话
  *   npm run chat -- --session <id>  接着指定会话
+ *   npm run chat -- --mode ask      权限模式 ask / auto / full，默认 auto，也可以用 KOMO_MODE（见 permission.ts）
  *
  *   /new        开新会话
  *   /sessions   最近的会话
  *   /compact    马上折叠一次
  *   /memory     看记忆
+ *   /mode [m]   看或换权限模式
  *   /exit       退出
  */
 import { join } from "node:path";
@@ -21,6 +23,8 @@ import { runTurn } from "./loop.js";
 import { filesystemServer, fsRoot, loadMcp } from "./mcp.js";
 import { extractMemories, Memory, memoryTools, type MemoryEvent } from "./memory.js";
 import { brainFromEnv } from "./model.js";
+import { MODE_LABEL, MODES, parseAnswer, Permissions, RISK_LABEL, type ApprovalRequest, type Mode } from "./permission.js";
+import { bashTool } from "./shell.js";
 import { dataDir, SessionStore, type Session } from "./session.js";
 import { BUILTIN_TOOLS } from "./tools.js";
 import { initTracing, shutdownTracing } from "./trace.js";
@@ -35,15 +39,17 @@ const injector = new MemoryInjector(memory);
 const extractOn = process.env.KOMO_MEMORY_EXTRACT !== "0";
 let currentLine = "";
 const memEvents: MemoryEvent[] = [];
+const bash = bashTool(root);
 const tools = [
   ...BUILTIN_TOOLS,
+  ...(bash ? [bash] : []),
   ...memoryTools({
     memory, userTexts: () => [...userTextsOf(session.view().messages), currentLine], sessionId: () => session.id,
     onChange: (e) => memEvents.push(e),
   }),
   ...mcp.tools,
 ];
-const system = stableSystem({ fsRoot: root });
+const system = stableSystem({ fsRoot: root, shell: !!bash });
 const settings = compactionSettings(brain);
 const store = new SessionStore();
 
@@ -60,6 +66,11 @@ function openSession(): Session {
 }
 
 let session = openSession();
+const modeArg = argv[argv.indexOf("--mode") + 1] ?? process.env.KOMO_MODE ?? "auto";
+const perms = new Permissions(MODES.includes(modeArg as Mode) ? (modeArg as Mode) : "auto", (req) => askApproval(req));
+const spin = new Spinner();
+// 刚问过用户的那次调用：结果出来时不再重复打印调用那一行（工具是一个个顺序执行的）
+let justAsked = false;
 // 折完没变小时置 true，这次启动内不再自动折
 let autoCompactOff = false;
 
@@ -84,6 +95,8 @@ function printMemory(e: MemoryEvent) {
 
 async function runCompact(force: boolean) {
   const spin = new Spinner();
+// 刚问过用户的那次调用：结果出来时不再重复打印调用那一行（工具是一个个顺序执行的）
+let justAsked = false;
   try {
     spin.start("折叠中");
     const r = await compact({ brain, session, settings, sessionId: `cli:${session.id}`, force });
@@ -99,9 +112,33 @@ async function runCompact(force: boolean) {
 
 const tty = !!process.stdin.isTTY;
 const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: tty });
-rl.setPrompt(`\n${c.cyan(c.bold("›"))} `);
-// 逐行读：交互输入和管道输入（一次给好几行）都能用；跑一轮的时候后面的行先排着
-const ask = () => rl.prompt();
+const PROMPT = `\n${c.cyan(c.bold("›"))} `;
+rl.setPrompt(PROMPT);
+
+// 一个行队列：主循环和权限确认都从这里读，管道输入时确认的回答也能写在输入里
+const queue: string[] = [];
+let waiting: ((l: string | null) => void) | null = null;
+let closed = false;
+rl.on("line", (l) => { if (waiting) { const w = waiting; waiting = null; w(l); } else queue.push(l); });
+rl.on("close", () => { closed = true; waiting?.(null); });
+const nextLine = (): Promise<string | null> =>
+  queue.length ? Promise.resolve(queue.shift()!) : closed ? Promise.resolve(null) : new Promise((r) => { waiting = r; });
+
+/** 权限确认：停掉转圈，显示要做什么，读一行回答 */
+async function askApproval({ tool, args, risk, mode }: ApprovalRequest) {
+  spin.stop();
+  say(`  ${c.yellow("?")} ${toolCallLine(tool.name, args, root)}`);
+  say(c.gray(`    ${RISK_LABEL[risk]} · 模式 ${mode} · y 允许 · a 本会话都允许 · n 拒绝`));
+  rl.setPrompt(`  ${c.yellow("允许？›")} `);
+  rl.prompt();
+  const raw = (await nextLine()) ?? "n";
+  if (!tty) say(raw);
+  rl.setPrompt(PROMPT);
+  const a = parseAnswer(raw);
+  justAsked = true;
+  if (a !== "n") spin.start(`运行 ${tool.name}`);
+  return a;
+}
 
 const home = process.env.HOME ?? "";
 const tilde = (p: string) => (home && p.startsWith(home) ? `~${p.slice(home.length)}` : p);
@@ -110,39 +147,49 @@ say();
 header("komo", [
   ["模型", brain.model.id],
   ["会话", describe(session)],
-  ["工具", `${tools.length} 个 · 内置 ${BUILTIN_TOOLS.length} · 记忆 ${memToolCount}${mcp.connections.map((m) => ` · ${m.name === "fs" ? "文件" : m.name} ${m.tools.length}`).join("")}`],
+  ["工具", `${tools.length} 个 · 内置 ${BUILTIN_TOOLS.length}${bash ? " · bash 1" : ""} · 记忆 ${memToolCount}${mcp.connections.map((m) => ` · ${m.name === "fs" ? "文件" : m.name} ${m.tools.length}`).join("")}`],
   ["文件", tilde(root)],
   ["记忆", `${memory.facts.length} 条 · ${extractOn ? "每轮结束后自动整理" : "自动整理已关闭"}`],
+  ["权限", `${perms.mode} · ${MODE_LABEL[perms.mode]}`],
+  ["沙盒", bash ? "bash 只能写文件目录、不能联网（macOS sandbox-exec）" : "不可用，没有 bash 工具"],
   ["追踪", traced ? link(ui!, ui) : "未连接"],
-  ["命令", c.gray("/new 新会话  /sessions 会话列表  /compact 折叠  /memory 记忆  /exit 退出")],
+  ["命令", c.gray("/new 新会话  /sessions 会话列表  /compact 折叠  /memory 记忆  /mode 权限  /exit 退出")],
 ]).forEach((l) => say(l));
 for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
-ask();
-for await (const raw of rl) {
+while (true) {
+  rl.prompt();
+  const raw = await nextLine();
+  if (raw === null) break;
   const line = raw.trim();
   if (!tty) say(line);
-  if (!line) { ask(); continue; }
+  if (!line) continue;
   if (line === "/exit") break;
-  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; injector.reset(); say(c.gray(`  新会话 ${session.id}`)); ask(); continue; }
+  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; injector.reset(); perms.reset(); say(c.gray(`  新会话 ${session.id}`)); continue; }
+  if (line === "/mode" || line.startsWith("/mode ")) {
+    const m = line.slice(5).trim() as Mode;
+    if (m && !MODES.includes(m)) say(c.red(`  没有这个模式：${m}，可选 ${MODES.join(" / ")}`));
+    else if (m) { perms.mode = m; perms.reset(); }
+    for (const x of MODES) say(`  ${x === perms.mode ? c.cyan("●") : c.gray("○")} ${x.padEnd(5)} ${c.gray(MODE_LABEL[x])}`);
+    continue;
+  }
   if (line === "/memory") {
     memory.load();
     if (!memory.facts.length) say(c.gray("  （还没有记忆）"));
     for (const f of memory.facts) say(`  ${c.cyan(f.id)} ${f.text} ${c.gray(`← "${f.quote}" · ${f.date}`)}`);
     say(c.gray(`  ${memory.file}`));
-    ask(); continue;
+    continue;
   }
   if (line === "/sessions") {
     for (const s of store.list().slice(0, 8)) say(`  ${s.id === session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
-    ask(); continue;
+    continue;
   }
-  if (line === "/compact") { say(); await runCompact(true); say(c.gray(`  会话 ${describe(session)}`)); ask(); continue; }
+  if (line === "/compact") { say(); await runCompact(true); say(c.gray(`  会话 ${describe(session)}`)); continue; }
 
   say();
   if (!autoCompactOff) await runCompact(false);
   const history = session.view().messages;
   currentLine = line;
   memEvents.length = 0;
-  const spin = new Spinner();
   const text = new Indenter(out);
   let textOpen = false, afterTool = false;
   const args = new Map<string, unknown>(); // tool_end 不带参数，从 tool_start 记下来
@@ -150,6 +197,7 @@ for await (const raw of rl) {
   spin.start();
   const r = await runTurn({
     brain, system, history, user: line, context: turnContext({ now: new Date(), memory: injector.next() }), tools, sessionId: `cli:${session.id}`,
+    permit: (tool, a) => perms.check(tool, a),
     onEvent: (e) => {
       if (e.type === "text") {
         spin.stop();
@@ -164,7 +212,8 @@ for await (const raw of rl) {
         return;
       }
       spin.stop();
-      say(`  ${e.ok ? c.green("⏺") : c.red("⏺")} ${toolCallLine(e.name, args.get(e.id), root)}`);
+      if (!justAsked) say(`  ${e.ok ? c.green("⏺") : c.red("⏺")} ${toolCallLine(e.name, args.get(e.id), root)}`);
+      justAsked = false;
       toolResultLines(e.output, e.ok, root).forEach((l, i) => say(`    ${i ? " " : c.gray("⎿")} ${l}`));
       afterTool = true;
       spin.start();
@@ -191,7 +240,6 @@ for await (const raw of rl) {
     spin2.stop();
   }
   memEvents.forEach(printMemory);
-  ask();
 }
 rl.close();
 await mcp.close();

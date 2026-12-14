@@ -140,7 +140,7 @@ export function memoryTools({ memory, userTexts, sessionId, onChange }: MemoryTo
       return `forgot ${id}`;
     },
   });
-  return [remember, forget].map((t) => ({ ...t, source: "memory" }));
+  return [{ ...remember, risk: "write" as const }, { ...forget, risk: "destructive" as const }].map((t) => ({ ...t, source: "memory" }));
 }
 
 const EXTRACT_SYSTEM = `You maintain a long-term memory about one user. Read the latest exchange and pick facts worth remembering across future conversations.

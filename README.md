@@ -9,6 +9,7 @@ npm install
 npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界面 http://localhost:3200，账号密码见 docker-compose.yml
 npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
 npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
+npm run chat -- --mode ask   # 权限模式 ask / auto / full，默认 auto
 npm test
 npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
@@ -141,4 +142,42 @@ Session cli:ab612016
 ├─ turn            帮我写周末计划…我女儿朵朵喜欢画画
 └─ memory          komo.memory.added=2，komo.memory.rejected=0；输出里每条事实带原话
    └─ generation
+```
+
+## v4
+
+```
+loop.ts                callTool：校验参数 → permit(tool, args) → 允许才 run；拒绝作为错误结果交回模型
+├─ permission.ts       风险 read / write / destructive；模式决定哪些要先问
+│  ├─ riskOf           ToolDef.risk；MCP 工具来自服务的 annotations（readOnlyHint、destructiveHint）
+│  └─ Permissions      问用户：y 这一次 · a 这个会话里这个工具都允许 · n 拒绝
+├─ shell.ts            bash 工具，命令跑在 sandbox-exec 里
+│  └─ sandboxProfile   不能联网；只能写 sandbox 目录和本用户的系统临时目录；家目录下只能读 sandbox
+└─ cli.ts              一个行队列，对话和确认都从它读；/mode 换模式；启动信息里显示权限和沙盒
+```
+
+| 模式 | 只读 | 修改（create_directory、remember） | 覆盖或删除（write_file、edit_file、move_file、forget、bash） |
+|---|---|---|---|
+| ask | 直接执行 | 先问 | 先问 |
+| auto（默认） | 直接执行 | 直接执行 | 先问 |
+| full | 直接执行 | 直接执行 | 直接执行 |
+
+权限决定做不做，沙盒决定最多能做到什么：full 模式下 bash 不再问，但照样出不了 sandbox 目录、上不了网、读不到家目录里的其他文件。不是 macOS 时不提供 bash，宁可没有也不在沙盒外跑。
+
+一次真实运行：用 bash 数行数，问了，回答 y；改名 weekend.md 要调 move_file，回答 n，模型说明了本来要做什么并问怎么办；建 notes 文件夹是 write，auto 下没问；bash 跑 curl，回答 a，结果 `[exit 6]`，网络被沙盒挡住；`/mode ask` 之后 write_file 也要问。另一次让它"复制一份"，模型调的却是 move_file，确认框里能看出来，这就是 ask 的用处。
+
+在 Langfuse 里，每个 tool 观测的 metadata 多了 permission 和 risk，拒绝的那次是 WARNING：
+
+```
+Session cli:b73b1042
+├─ turn
+│  └─ bash                   permission: approved · risk: destructive · source: sandbox
+├─ turn
+│  └─ fs__move_file          permission: denied · risk: destructive · level: WARNING
+├─ turn
+│  └─ fs__create_directory   permission: not-needed · risk: write
+├─ turn
+│  └─ bash                   permission: always
+└─ turn
+   └─ fs__write_file         permission: approved（ask 模式）
 ```

@@ -4,6 +4,7 @@
  *   名字      <server>__<tool>，不同服务的同名工具不会撞；不合 OpenAI 规则的字符换成 _
  *   参数      直接用服务给的 JSON Schema，pi-ai 的 validateToolCall 认普通 JSON Schema
  *   run       callTool，把返回内容里的文本拼起来；服务说 isError 就抛，循环会把错误交回模型
+ *   risk      从服务给的 annotations 来（readOnlyHint / destructiveHint），权限模式按它决定要不要先问
  *
  * 传输只管 stdio（子进程）；测试用 SDK 的 InMemoryTransport，同一个 connectMcp。
  */
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { riskFromAnnotations } from "./permission.js";
 import type { ToolDef } from "./tools.js";
 
 export interface McpConnection {
@@ -57,6 +59,7 @@ export async function connectMcp(name: string, transport: Transport): Promise<Mc
     description: t.description ?? t.title ?? t.name,
     parameters: t.inputSchema,
     source: `mcp:${name}`,
+    risk: riskFromAnnotations(t.annotations),
     run: async (args, ctx) => {
       const r = await client.callTool({ name: t.name, arguments: args as Record<string, unknown> }, undefined, { signal: ctx.signal });
       const text = textOfResult(r);

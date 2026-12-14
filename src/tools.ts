@@ -17,6 +17,8 @@ export interface ToolDef<P extends TSchema = any> {
   parameters: P;
   /** 工具从哪来：内置不写，MCP 是 mcp:<server>；记到 tool 观测的 metadata 里 */
   source?: string;
+  /** 风险等级，决定要不要先问用户（见 permission.ts）；可以按参数算 */
+  risk?: "read" | "write" | "destructive" | ((args: Static<P>) => "read" | "write" | "destructive");
   run: (args: Static<P>, ctx: ToolContext) => Promise<string> | string;
 }
 
@@ -27,6 +29,7 @@ export const toTool = (t: ToolDef): Tool => ({ name: t.name, description: t.desc
 
 export const getTime = defineTool({
   name: "get_time",
+  risk: "read",
   description: "Get the current date and time, optionally in a given IANA timezone such as Asia/Shanghai.",
   parameters: Type.Object({ timezone: Type.Optional(Type.String({ description: "IANA timezone, default Asia/Shanghai" })) }),
   run: ({ timezone }, ctx) => ctx.now().toLocaleString("zh-CN", { timeZone: timezone || "Asia/Shanghai", dateStyle: "full", timeStyle: "short" }),
@@ -34,6 +37,7 @@ export const getTime = defineTool({
 
 export const calculate = defineTool({
   name: "calculate",
+  risk: "read",
   description: "Evaluate an arithmetic expression with + - * / % ** and parentheses, e.g. (54 + 12.5) / 3.",
   parameters: Type.Object({ expression: Type.String() }),
   run: ({ expression }) => {

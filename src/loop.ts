@@ -7,10 +7,12 @@
  *   onEvent   文本增量和工具开始、结束，给命令行或网页实时显示
  *
  * 工具出错不中断：错误信息作为工具结果交回模型，让它换个参数再试。
+ * permit 给了就在执行前问一次（见 permission.ts）；用户拒绝也作为错误结果交回模型。
  * 工具结果超过 MAX_TOOL_CHARS 截断，避免一次大输出把上下文撑满。
  */
 import { validateToolCall, type AssistantMessage, type Message, type ToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { Brain } from "./model.js";
+import type { PermitResult } from "./permission.js";
 import { toTool, type ToolContext, type ToolDef } from "./tools.js";
 import { inSpan, json, traceIdOf } from "./trace.js";
 
@@ -31,6 +33,8 @@ export interface TurnInput {
   maxSteps?: number;
   sessionId?: string;
   onEvent?: (e: TurnEvent) => void;
+  /** 执行工具前的权限检查；不给就都直接执行 */
+  permit?: (tool: ToolDef, args: unknown) => Promise<PermitResult>;
   signal?: AbortSignal;
   now?: () => Date;
 }
@@ -132,7 +136,13 @@ function callTool(input: TurnInput, call: ToolCall, ctx: ToolContext, piTools: R
     try {
       const tool = input.tools.find((t) => t.name === call.name);
       if (!tool) throw new Error(`unknown tool: ${call.name}`);
-      text = String(await tool.run(validateToolCall(piTools, call), ctx));
+      const args = validateToolCall(piTools, call);
+      if (input.permit) {
+        const p = await input.permit(tool, args);
+        span.setAttributes({ "langfuse.observation.metadata.permission": p.verdict, "langfuse.observation.metadata.risk": p.risk });
+        if (!p.allowed) throw new Error("the user denied this action. Do not retry it; tell the user what you wanted to do and ask how to proceed.");
+      }
+      text = String(await tool.run(args, ctx));
     } catch (e) {
       ok = false;
       text = `Error: ${e instanceof Error ? e.message : String(e)}`;
