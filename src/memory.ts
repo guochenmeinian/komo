@@ -116,7 +116,7 @@ export function memoryTools({ memory, userTexts, sessionId, onChange }: MemoryTo
     description: "Save a lasting fact about the user (identity, preference, constraint, recurring person or project) to long-term memory. Use when the user asks you to remember something or states such a fact. `quote` must be the user's exact words that state it. Use `replaces` with a memory id when the new fact updates an old one.",
     parameters: Type.Object({
       fact: Type.String({ description: "One short sentence in the user's language, third person, e.g. 用户对花生过敏" }),
-      quote: Type.String({ description: "The user's exact words, copied verbatim" }),
+      quote: Type.String({ description: "The shortest exact span of the user's words that states this fact, copied verbatim, e.g. 对花生过敏" }),
       replaces: Type.Optional(Type.String({ description: "id of the memory this updates, e.g. m3" })),
     }),
     run: ({ fact, quote, replaces }) => {
@@ -146,7 +146,7 @@ export function memoryTools({ memory, userTexts, sessionId, onChange }: MemoryTo
 const EXTRACT_SYSTEM = `You maintain a long-term memory about one user. Read the latest exchange and pick facts worth remembering across future conversations.
 Save: the user's identity, stable preferences, constraints (health, schedule, budget), recurring people, projects, places, and decisions the user made.
 Do NOT save: task progress, one-off requests, anything only the assistant said, guesses or inferences, secrets (passwords, keys, card numbers), or facts already in memory.
-Every fact needs "quote": the exact words from the USER's message that state it, copied character for character.
+Every fact needs "quote": the shortest span of the USER's message that states it, copied character for character (e.g. "对花生过敏", not the whole sentence).
 If a new fact contradicts a memory, set "replaces" to that memory's id.
 Write "text" as one short sentence in the user's language, third person (e.g. 用户对花生过敏).
 Return only JSON: {"facts":[{"text":"...","quote":"...","replaces":"m3"}]} — "replaces" is optional; return {"facts":[]} if nothing qualifies.`;

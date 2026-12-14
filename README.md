@@ -181,3 +181,33 @@ Session cli:b73b1042
 └─ turn
    └─ fs__write_file         permission: approved（ask 模式）
 ```
+
+## v5
+
+```
+cli.ts                 主循环：inbox.nextTurn() → 用户消息（命令或一轮对话）/ 定时任务（一轮）
+├─ runtime.ts          收件箱：用户消息和到期任务都进来，一次只跑一轮
+│  ├─ 忙时排队         跑一轮时来的消息排着，结束后再取
+│  ├─ 合并             队首连续的用户消息合成一轮（最多 30 条）；定时任务一个一轮；管道输入一行一轮
+│  ├─ takeAnswer       权限确认也从这里拿回答
+│  └─ keepAlive        输入关了，3 分钟内还有任务到期就再等
+├─ schedule.ts         data/tasks.json
+│  ├─ schedule_task    prompt、at（本地时间 2026-12-14 17:05）、every_minutes（0 一次，1440 每天）
+│  ├─ list_tasks / cancel_task
+│  ├─ takeDue          一次性的取出删掉，重复的排到下一次；komo 没开着时错过的只补一次，并标明晚了几分钟
+│  └─ taskMessage      [scheduled task t1, 一次, set 12-14 17:03] 提醒用户喝水
+└─ 定时器              每 5 秒查一次到期任务；启动时先补错过的
+```
+
+定时任务那一轮的"用户消息"以 `[scheduled task …]` 开头，系统提示词说明这不是用户说的、到点了就去做；这句话不算用户原话，不参与记忆的原话检查，也不做轮后抽取。提醒、每天的例行、回访都用同一个 schedule_task。
+
+一次真实运行：说"2 分钟后提醒我喝水"，模型按 `now` 行算出 `at=2026-12-14 17:05` 调 schedule_task；输入结束后 komo 没退出，显示在等这个任务；17:05 到点，自己开了一轮，回复"喝水时间到啦"。
+
+在 Langfuse 里，用户触发和定时触发的 turn 能按 tag 和 metadata 分开：
+
+```
+Session cli:…
+├─ turn    tags []            trigger: user   mode: auto   输入：2 分钟后提醒我喝水
+│  └─ schedule_task           source: schedule · permission: not-needed · risk: write
+└─ turn    tags ["schedule"]  trigger: task   task: t1     输入：[scheduled task t1, 一次, set 12-14 17:03] 提醒用户喝水
+```

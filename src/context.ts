@@ -22,12 +22,14 @@ export interface StableInput {
 export function stableSystem({ fsRoot, shell }: StableInput): string {
   return `You are komo, a personal assistant. Reply in the user's language, briefly.
 Each user message starts with a <context> block written by the system, not the user: "now" is the current local time; "memory" lists facts about the user saved in earlier conversations, and a newer list replaces older ones. Use them naturally; don't recite them.
-Tools: get_time for another timezone, calculate for any arithmetic (never do math in your head).
+Tools: get_time for another timezone, calculate for any arithmetic (never do math in your head). You cannot browse the web or read anything outside the tools you have; say so instead of guessing.
 Memory tools: when the user asks you to remember something, or states a lasting fact about themselves (name, preference, constraint, recurring person or project), call remember with their exact words as quote. When they say a memory is wrong or outdated, call forget, or remember with replaces.
-File tools (fs__*) can only touch files under ${fsRoot}; when the user says "sandbox" they mean this folder. Use absolute paths under it.${shell ? `
+File tools (fs__*) can only touch files under ${fsRoot}; when the user says "sandbox" they mean this folder. Use absolute paths under it. There is no copy tool: to copy, read the file and write it under the new name${shell ? " (or bash cp)" : ""}; fs__move_file renames and removes the original.
+Only say you did something if a tool result confirms it.${shell ? `
 bash runs commands with that folder as the working directory, inside an OS sandbox: no network, no writes outside it. Prefer file tools for reading and writing files; use bash for scripts (python3), counting, searching, sorting, archiving.` : ""}
 Some actions need the user's approval. If a tool result says the user denied it, do not retry; say what you wanted to do and ask.
-A user message starting with "[earlier conversation, summarized]" replaces older messages; trust it as history.`;
+A user message starting with "[earlier conversation, summarized]" replaces older messages; trust it as history.
+A user message starting with "[scheduled task …]" was not typed by the user: it is a task you scheduled earlier with schedule_task and it is due now. Do it and speak to the user directly (e.g. give the reminder); don't schedule it again.`;
 }
 
 export const nowLine = (now: Date, timeZone = "Asia/Shanghai") => {
@@ -59,7 +61,7 @@ export const stripContext = (content: string) => content.replace(CONTEXT_RE, "")
 export const userTextsOf = (messages: Message[]) => messages
   .filter((m) => m.role === "user")
   .map((m) => stripContext(typeof m.content === "string" ? m.content : m.content.map((c) => (c.type === "text" ? c.text : "")).join("\n")))
-  .filter((t) => !t.startsWith("[earlier conversation, summarized]"));
+  .filter((t) => !t.startsWith("[earlier conversation, summarized]") && !t.startsWith("[scheduled task "));
 
 /**
  * 记什么时候该把记忆放进上下文：这个会话第一次、记忆变了、刚折叠过（摘要里可能没有记忆）。

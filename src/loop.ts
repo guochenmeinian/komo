@@ -32,6 +32,9 @@ export interface TurnInput {
   tools: ToolDef[];
   maxSteps?: number;
   sessionId?: string;
+  /** 记到 trace 上，方便在 Langfuse 里筛：metadata 例如 {mode: "auto"}，tags 例如 ["schedule"] */
+  metadata?: Record<string, string | number>;
+  tags?: string[];
   onEvent?: (e: TurnEvent) => void;
   /** 执行工具前的权限检查；不给就都直接执行 */
   permit?: (tool: ToolDef, args: unknown) => Promise<PermitResult>;
@@ -58,6 +61,8 @@ export function runTurn(input: TurnInput): Promise<TurnResult> {
   return inSpan("turn", {
     "langfuse.trace.name": "turn", "langfuse.session.id": input.sessionId, "session.id": input.sessionId,
     "langfuse.trace.input": input.user, "langfuse.observation.type": "agent",
+    ...Object.fromEntries(Object.entries(input.metadata ?? {}).map(([k, v]) => [`langfuse.trace.metadata.${k}`, v])),
+    ...(input.tags?.length ? { "langfuse.trace.tags": input.tags } : {}),
   }, async (span) => {
     const r = await loop(input, traceIdOf(span));
     span.setAttribute("langfuse.trace.output", r.reply || r.error || "");
