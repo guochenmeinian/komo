@@ -21,7 +21,7 @@ import { dataDir as defaultDataDir, SessionStore, SUMMARY_HEADER, type Session }
 import { bashTool } from "./shell.js";
 import { BUILTIN_TOOLS, type ToolDef } from "./tools.js";
 
-export type Channel = "cli" | "web";
+export type Channel = "cli" | "web" | "desktop";
 
 export interface Approval { id: string; tool: string; args: unknown; risk: Risk; mode: Mode }
 
@@ -58,6 +58,7 @@ export interface AppOptions {
   extract?: boolean;
   timeZone?: string;
   session?: Session;
+  draftSessions?: boolean;
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -88,6 +89,7 @@ export class App {
   private currentLine = "";
   private autoCompactOff = false;
   private ticker: NodeJS.Timeout | null = null;
+  private readonly draftSessions: boolean;
 
   constructor(o: AppOptions) {
     this.brain = o.brain;
@@ -97,7 +99,8 @@ export class App {
     this.memory = new Memory(join(dir, "memory"));
     this.scheduler = new Scheduler(join(dir, "tasks.json"));
     this.store = new SessionStore(join(dir, "sessions"));
-    this.session = o.session ?? this.store.create(o.brain.model.id);
+    this.draftSessions = o.draftSessions ?? false;
+    this.session = o.session ?? this.createSession();
     this.injector = new MemoryInjector(this.memory);
     this.extract = o.extract ?? true;
     this.hasBash = !!o.bash;
@@ -156,8 +159,16 @@ export class App {
     this.perms.reset();
     this.emit({ type: "state" });
   }
-  newSession() { this.switchTo(this.store.create(this.brain.model.id)); }
+  private createSession() { return this.store.create(this.brain.model.id, { draft: this.draftSessions }); }
+  newSession() { this.switchTo(this.createSession()); }
   openSession(id: string) { this.switchTo(this.store.open(id)); }
+
+  trashSession(id: string) {
+    if (this.busy || this.inbox.size) throw new Error("等当前消息处理完再删除对话");
+    this.store.trash(id);
+    if (id === this.session.id) this.switchTo(this.store.latest({ withMessages: this.draftSessions }) ?? this.createSession());
+    else this.emit({ type: "state" });
+  }
 
   cancelTask(id: string): Task { const t = this.scheduler.cancel(id); this.emit({ type: "state" }); return t; }
 
@@ -267,11 +278,14 @@ export class App {
 
   /** 左侧会话列表：每个会话的第一句话当标题（参考 OpenManus 网页的历史任务栏） */
   sessionList(limit = 30): { id: string; mtime: number; title: string; messages: number }[] {
-    return this.store.list().slice(0, limit).map(({ id, mtime }) => {
+    const sessions: ReturnType<App["sessionList"]> = [];
+    for (const { id, mtime } of this.store.list()) {
+      if (sessions.length >= limit) break;
       let title = "", messages = 0;
       try {
         const s = id === this.session.id ? this.session : this.store.open(id);
         messages = s.messageCount;
+        if (this.draftSessions && !messages) continue;
         for (const e of s.entries) {
           if (e.type !== "message" || e.message.role !== "user") continue;
           const c = e.message.content;
@@ -280,8 +294,9 @@ export class App {
           if (t && !t.startsWith("[scheduled task ") && !t.startsWith(SUMMARY_HEADER)) { title = t.split("\n")[0].slice(0, 40); break; }
         }
       } catch { /* 坏掉的会话文件只显示 id */ }
-      return { id, mtime: mtime.getTime(), title, messages };
-    });
+      sessions.push({ id, mtime: mtime.getTime(), title, messages });
+    }
+    return sessions;
   }
 
   get facts(): readonly Fact[] { this.memory.load(); return this.memory.facts; }
@@ -311,7 +326,7 @@ export class App {
 }
 
 /** 按环境变量装好一个 App：模型、文件 MCP、沙盒 bash。命令行和网页共用 */
-export async function appFromEnv(channel: Channel, o: { mode?: string; session?: (store: SessionStore) => Session | undefined } = {}) {
+export async function appFromEnv(channel: Channel, o: { mode?: string; draftSessions?: boolean; session?: (store: SessionStore) => Session | undefined } = {}) {
   const brain = brainFromEnv();
   const root = fsRoot();
   const mcp = await loadMcp([filesystemServer(root)]);
@@ -319,7 +334,7 @@ export async function appFromEnv(channel: Channel, o: { mode?: string; session?:
   const mode = (MODES as string[]).includes(o.mode ?? "") ? (o.mode as Mode) : "auto";
   const app = new App({
     brain, root, channel, mode, extraTools: mcp.tools, bash: bashTool(root),
-    extract: process.env.KOMO_MEMORY_EXTRACT !== "0", session: o.session?.(store),
+    extract: process.env.KOMO_MEMORY_EXTRACT !== "0", session: o.session?.(store), draftSessions: o.draftSessions,
   });
   return { app, mcp };
 }

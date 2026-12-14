@@ -1,74 +1,141 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-skin="daylight">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>komo</title>
+  <script>
+    // 皮肤跟系统走（OpenMausBot 的 "system"：暗色 Midnight，亮色 Daylight）；先于样式设好，免得闪一下
+    (function () {
+      var m = matchMedia("(prefers-color-scheme: dark)");
+      var set = function () { document.documentElement.dataset.skin = m.matches ? "midnight" : "daylight"; };
+      set(); m.addEventListener("change", set);
+      var shell = new URLSearchParams(location.search).get("shell");
+      if (shell) document.documentElement.dataset.shell = shell;
+    })();
+  </script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><span class="logo">◆</span> komo <span id="model" class="muted"></span></div>
-    <div class="top-right">
-      <button id="compact" class="ghost" title="马上折叠上下文">折叠</button>
-      <div id="modes" class="seg" title="权限模式"></div>
-      <button id="notify" class="ghost icon" title="定时任务到点时发系统通知">🔔</button>
-      <a id="langfuse" class="ghost" target="_blank" rel="noopener">Langfuse ↗</a>
-    </div>
-  </header>
+  <!-- 桌面窗口条：只在 Electron 里出现（data-shell），红绿灯在它左边，整条能拖动窗口 -->
+  <div class="frame" aria-hidden="true"></div>
 
-  <main>
-    <nav class="sidebar">
-      <button id="new" class="new-session" title="开新会话">＋ 新会话</button>
-      <div class="side-label muted">会话</div>
-      <div id="sessions" class="sessions"></div>
+  <div class="app" id="app">
+    <nav class="sidebar" id="sidebar" aria-label="会话">
+      <div class="side-top">
+        <label class="search">
+          <i data-icon="search" data-size="16"></i>
+          <input id="search" type="search" placeholder="搜索" autocomplete="off" spellcheck="false">
+        </label>
+        <button id="new" class="round" type="button" title="新会话 ⌘T" aria-label="新会话"><i data-icon="plus" data-size="16"></i></button>
+      </div>
+      <div class="side-list">
+        <div class="sec-label">会话</div>
+        <div id="sessions" class="sessions"></div>
+      </div>
+      <div class="side-foot">
+        <div class="sec-label">工具</div>
+        <button class="place" type="button" data-open="tasks"><i data-icon="zap" data-size="16"></i><span>定时任务</span><span id="taskCount" class="place-n"></span></button>
+        <button class="place" type="button" data-open="memory"><i data-icon="brain" data-size="16"></i><span>记忆</span><span id="memCount" class="place-n"></span></button>
+        <button class="place" type="button" data-open="files"><i data-icon="folder" data-size="16"></i><span>文件</span><span id="fileCount" class="place-n"></span></button>
+        <button class="place" type="button" data-open="tools"><i data-icon="wrench" data-size="16"></i><span>工具</span><span id="toolCount" class="place-n"></span></button>
+        <a id="langfuse" class="place" target="_blank" rel="noopener" hidden><i data-icon="activity" data-size="16"></i><span>Langfuse 追踪</span><i class="place-n" data-icon="external" data-size="13"></i></a>
+      </div>
     </nav>
 
-    <section class="chat">
-      <div id="log" class="log"></div>
-      <form id="composer" class="composer">
-        <div id="activity" class="activity" hidden></div>
-        <div class="box">
-          <textarea id="input" rows="1" placeholder="给 komo 发消息，Enter 发送，Shift+Enter 换行；回复中也能发，会排队合并" autofocus></textarea>
-          <button id="send" type="submit" title="发送">↑</button>
+    <main class="chat" id="chat">
+      <header class="chat-head">
+        <div class="head-start">
+          <button id="sideToggle" class="icon-btn" type="button" title="收起侧栏" aria-label="收起侧栏"><i data-icon="rail" data-size="16"></i></button>
         </div>
-        <div id="meta" class="meta muted"></div>
-      </form>
-    </section>
+        <div class="head-pill" id="pill">
+          <span class="avatar sm"></span>
+          <span class="pill-name">komo</span>
+          <i class="pill-chev" data-icon="chevron-right" data-size="12"></i>
+          <span class="pill-thread" id="pillThread"></span>
+          <span class="pill-work" id="pillWork" hidden>· 工作中</span>
+        </div>
+        <div class="head-end">
+          <span class="model-pill" id="model" title="模型"></span>
+          <div class="menu-wrap">
+            <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu"><i data-icon="more" data-size="16"></i></button>
+            <div id="moreMenu" class="menu" role="menu" hidden>
+              <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
+              <button type="button" role="menuitem" id="notify"><i data-icon="bell" data-size="16"></i>定时任务到点发系统通知</button>
+            </div>
+          </div>
+          <button id="screen" class="icon-btn float" type="button" title="komo 的电脑" aria-label="komo 的电脑"><i data-icon="monitor" data-size="16"></i><span class="live-dot" hidden></span></button>
+          <button id="newThread" class="icon-btn" type="button" title="新会话 ⌘T" aria-label="新会话"><i data-icon="square-pen" data-size="16"></i></button>
+        </div>
+      </header>
 
-    <aside class="computer">
-      <nav class="tabs">
-        <button data-tab="pc" class="on">komo 的电脑</button>
-        <button data-tab="tasks">定时 <span id="taskCount" class="count"></span></button>
-        <button data-tab="memory">记忆 <span id="memCount" class="count"></span></button>
-        <button data-tab="files">文件 <span id="fileCount" class="count"></span></button>
-        <button data-tab="tools">工具 <span id="toolCount" class="count"></span></button>
-      </nav>
+      <div id="scroller" class="scroller">
+        <div id="log" class="log column"></div>
+      </div>
+
+      <div class="dock" id="dock">
+        <div class="welcome-head">
+          <span class="avatar xl"></span>
+          <h2>有什么要我做的？</h2>
+          <p>直接说就行。komo 会用工具在它的电脑上动手，写操作按权限模式先问你。</p>
+        </div>
+        <div id="pending" class="pending column"></div>
+        <form id="composer" class="composer column-dock">
+          <div class="composer-shell">
+            <textarea id="input" rows="1" placeholder="给 komo 发消息" autofocus></textarea>
+            <div class="composer-end">
+              <div class="menu-wrap up">
+                <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" title="权限模式"><i data-icon="shield" data-size="14"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
+                <div id="modeMenu" class="menu" role="menu" hidden></div>
+              </div>
+              <button id="send" class="send" type="submit" title="发送（回复中也能发，会排队合并）" aria-label="发送"><i data-icon="arrow-up" data-size="16"></i></button>
+            </div>
+          </div>
+        </form>
+        <div class="starters column-dock" id="starters"></div>
+        <div id="meta" class="meta"></div>
+      </div>
+    </main>
+
+    <aside class="panel" id="panel" aria-label="komo 的电脑">
+      <header class="panel-head">
+        <div class="seg" id="tabs" role="tablist">
+          <button type="button" data-tab="pc" class="on"><i data-icon="monitor" data-size="13"></i>屏幕</button>
+          <button type="button" data-tab="tasks"><i data-icon="calendar-clock" data-size="13"></i>定时</button>
+          <button type="button" data-tab="memory"><i data-icon="brain" data-size="13"></i>记忆</button>
+          <button type="button" data-tab="files"><i data-icon="folder" data-size="13"></i>文件</button>
+          <button type="button" data-tab="tools"><i data-icon="wrench" data-size="13"></i>工具</button>
+        </div>
+        <button id="panelClose" class="icon-btn" type="button" title="关闭" aria-label="关闭"><i data-icon="x" data-size="18"></i></button>
+      </header>
 
       <div class="pane on" data-pane="pc">
-        <div id="pcHead" class="pc-head muted">还没有用过工具</div>
+        <div id="pcHead" class="pc-head"></div>
         <div id="viewer" class="viewer"></div>
         <div class="steps">
-          <button id="prev" class="ghost icon" title="上一步">‹</button>
-          <input id="scrub" type="range" min="0" max="0" value="0">
-          <button id="next" class="ghost icon" title="下一步">›</button>
-          <span id="stepNo" class="muted"></span>
-          <button id="live" class="ghost live on" title="自动跟随最新一步">● 实时</button>
+          <button id="prev" class="icon-btn sm" type="button" title="上一步" aria-label="上一步"><i data-icon="chevron-left" data-size="16"></i></button>
+          <input id="scrub" type="range" min="0" max="0" value="0" aria-label="步骤">
+          <button id="next" class="icon-btn sm" type="button" title="下一步" aria-label="下一步"><i data-icon="chevron-right" data-size="16"></i></button>
+          <span id="stepNo" class="step-no"></span>
+          <button id="live" class="chip on" type="button" title="自动跟随最新一步">实时</button>
         </div>
       </div>
       <div class="pane" data-pane="tasks"><div id="tasks" class="list"></div></div>
       <div class="pane" data-pane="memory"><div id="memory" class="list"></div></div>
       <div class="pane" data-pane="files">
-        <div id="files" class="list files"></div>
+        <div id="files" class="list"></div>
         <div id="preview" class="preview" hidden>
-          <div class="preview-head"><b id="previewName"></b><span id="previewMeta" class="muted"></span>
-            <a id="previewRaw" class="ghost" target="_blank" rel="noopener">原文件 ↗</a><button id="previewClose" class="ghost icon" title="关闭">✕</button></div>
+          <div class="preview-head">
+            <b id="previewName"></b><span id="previewMeta"></span>
+            <a id="previewRaw" class="icon-btn sm" target="_blank" rel="noopener" title="原文件" aria-label="原文件"><i data-icon="external" data-size="14"></i></a>
+            <button id="previewClose" class="icon-btn sm" type="button" title="关闭预览" aria-label="关闭预览"><i data-icon="x" data-size="16"></i></button>
+          </div>
           <div id="previewBody" class="preview-body"></div>
         </div>
       </div>
       <div class="pane" data-pane="tools"><div id="tools" class="list"></div></div>
     </aside>
-  </main>
+  </div>
   <script src="/app.js"></script>
 </body>
 </html>

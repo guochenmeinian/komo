@@ -1,16 +1,74 @@
-// komo 网页：SSE 收事件，fetch 发操作。左边对话，右边"komo 的电脑"显示每次工具调用的完整输入输出（参考 Manus / OpenManus 的布局）。
+// komo 界面：SSE 收事件，fetch 发操作。布局照 OpenMausBot：左边会话侧栏，中间对话（气泡、收起的工具步骤胶囊、
+// 输入框上方的权限确认），右边"komo 的电脑"（屏幕 / 定时 / 记忆 / 文件 / 工具）。在 Electron 窗口里和浏览器里是同一份。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n));
+const hhmm = (d = new Date()) => d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+const stamp = (t) => {
+  const d = new Date(t), now = new Date();
+  return d.toDateString() === now.toDateString() ? hhmm(d) : d.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+// ── 图标：lucide 的路径（ISC 许可），线宽 1.9 ───────────────────
+const ICONS = {
+  "arrow-up": '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  "square-pen": '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>',
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  "calendar-clock": '<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>',
+  brain: '<path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/>',
+  folder: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+  "chevron-left": '<path d="m15 18-6-6 6-6"/>',
+  "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  circle: '<circle cx="12" cy="12" r="9"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-.94c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  activity: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  fold: '<path d="M12 22v-6"/><path d="M12 8V2"/><path d="M4 12H2"/><path d="M10 12H8"/><path d="M16 12h-2"/><path d="M22 12h-2"/><path d="m15 19-3-3-3 3"/><path d="m15 5-3 3-3-3"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  rail: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  plusc: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>',
+  minusc: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  merge: '<path d="m8 6 4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22"/><path d="m20 22-5-5"/>',
+};
+function icon(name, size = 16, cls = "") {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("width", size); s.setAttribute("height", size);
+  s.setAttribute("class", `ic ${cls}`.trim()); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = ICONS[name] || "";
+  return s;
+}
+/** 页面里写的 <i data-icon="x" data-size="16"> 换成 svg */
+function hydrateIcons(root = document) {
+  root.querySelectorAll("i[data-icon]").forEach((i) => {
+    const s = icon(i.dataset.icon, Number(i.dataset.size) || 16, i.className);
+    i.replaceWith(s);
+  });
+}
+hydrateIcons();
 
 let S = null;            // 最近一份 snapshot
 let sessionShown = null; // 对话区现在显示的会话
-const steps = [];        // 这个会话里所有工具调用 {id, name, args, ok, output, running, node}
+const steps = [];        // 这个会话里所有工具调用 {id, name, args, ok, output, running, node, run}
 let current = -1, follow = true;
-let turn = null;         // 正在进行的一轮 {node, text, textNode, raw}
+let turn = null;         // 正在进行的一轮 {textNode, raw, run, started}
+let lastRun = null;      // 最近一个步骤胶囊；中间夹了文字就开新的
 const queuedBubbles = [];
 
 // ── 小工具 ─────────────────────────────────────────────────────
@@ -49,6 +107,7 @@ function md(src) {
   closeList();
   return out.join("");
 }
+const structured = (src) => /^(#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|```)/m.test(src);
 
 const rel = (v) => (S && typeof v === "string" && v.startsWith(S.root) ? v.slice(S.root.length).replace(/^\//, "") || "." : v);
 /** 调用的一行摘要：挑最能说明在干什么的参数 */
@@ -60,111 +119,197 @@ function argLine(args) {
 async function api(path, body = {}) {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { note("err", `✗ ${j.error || r.status}`); throw new Error(j.error); }
+  if (!r.ok) { sys("err", "alert", j.error || String(r.status)); throw new Error(j.error); }
   return j;
 }
 
-const log = $("log");
-const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 120;
-function append(node) {
-  const stick = nearBottom();
-  log.appendChild(node);
-  if (stick) log.scrollTop = log.scrollHeight;
-  return node;
-}
-const scrollDown = () => { log.scrollTop = log.scrollHeight; };
-const note = (cls, text) => append(el("div", `note ${cls}`, text));
-
 // ── 对话区 ─────────────────────────────────────────────────────
 
-function userBubble(text, queued) {
-  const row = el("div", `msg user${queued ? " queued" : ""}`);
-  row.appendChild(el("div", "bubble", text));
-  return append(row);
+const log = $("log");
+const scroller = $("scroller");
+const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
+let presence = null; // "思考中"那一行，始终在最后
+
+function append(node) {
+  const stick = nearBottom();
+  if (presence && presence.parentNode === log) log.insertBefore(node, presence);
+  else log.appendChild(node);
+  if (stick) scrollDown();
+  return node;
+}
+function setEmpty() { $("chat").classList.toggle("empty", !log.querySelector(".msg, .run, .sys, details")); }
+
+/** 系统行：定时任务、记忆、折叠、错误 */
+function sys(cls, ic, text) {
+  const d = el("div", `sys ${cls}`);
+  d.append(icon(ic, 13), el("span", null, text));
+  lastRun = null;
+  append(d); setEmpty();
+  return d;
 }
 
-function assistantNode() { return append(el("div", "msg assistant")); }
-
-function taskLine(text) {
-  const d = el("div", "task");
-  d.appendChild(el("span", null, `⏰ ${text}`));
-  return append(d);
+/** 你说的话发出去后，之前的都退到后面（OpenMausBot 的 data-earlier） */
+function dimEarlier(upTo) {
+  for (const n of log.children) { if (n === upTo) break; n.classList.add("earlier"); }
 }
+
+function userBubble(text, queued, when) {
+  const row = el("div", `msg me${queued ? " queued" : ""}`);
+  const w = el("span", "when");
+  if (queued) w.append(icon("clock", 12), "排队中"); else if (when) w.textContent = when;
+  row.append(w, el("div", "bubble", text));
+  const prev = log.lastElementChild === presence ? presence?.previousElementSibling : log.lastElementChild;
+  if (prev && prev.classList.contains("me")) row.classList.add("same");
+  lastRun = null;
+  append(row);
+  dimEarlier(row);
+  setEmpty();
+  return row;
+}
+function settleQueued(row) {
+  row.classList.remove("queued");
+  const w = row.querySelector(".when"); w.textContent = hhmm();
+}
+
+function botBubble(text, when) {
+  const row = el("div", "msg bot");
+  const b = el("div", "bubble md");
+  if (text != null) { b.innerHTML = md(text); b.classList.toggle("structured", structured(text)); }
+  row.append(b, el("span", "when", when || ""));
+  const prev = log.lastElementChild === presence ? presence?.previousElementSibling : log.lastElementChild;
+  if (prev && prev.classList.contains("bot")) row.classList.add("same");
+  lastRun = null;
+  append(row); setEmpty();
+  return row;
+}
+
+// 工具步骤胶囊 ────────────────
+function runGroup() {
+  if (lastRun) return lastRun;
+  const g = el("div", "run");
+  const pill = el("button", "run-pill"); pill.type = "button";
+  const list = el("div", "run-steps"); list.hidden = true;
+  g.append(pill, list);
+  g._steps = []; g._pill = pill; g._list = list;
+  pill.onclick = () => { list.hidden = !list.hidden; g.classList.toggle("open", !list.hidden); };
+  lastRun = g;
+  append(g); setEmpty();
+  return g;
+}
+function paintRun(g) {
+  const ss = g._steps;
+  const running = ss.find((s) => s.running);
+  const failed = ss.filter((s) => !s.running && !s.ok).length;
+  const counts = new Map();
+  for (const s of ss) counts.set(s.name, (counts.get(s.name) || 0) + 1);
+  const names = [...counts].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join("，");
+  g._pill.textContent = "";
+  g._pill.append(
+    running ? dots() : icon(failed ? "x" : "check", 13, failed ? "bad" : "ok"),
+    el("span", "sum", running ? `正在运行 ${running.name}${ss.length > 1 ? ` · 第 ${ss.length} 步` : ""}` : `${ss.length} 步 · ${names}${failed ? ` · ${failed} 步失败` : ""}`),
+    icon("chevron-right", 13, "chev"),
+  );
+}
+function dots() { const d = el("span", "dots"); d.append(el("i"), el("i"), el("i")); return d; }
 
 function toolNode(step) {
-  const n = el("div", "tool run");
-  n.append(el("span", "dot"), el("span", "name", step.name), el("span", "arg", argLine(step.args)));
-  n.onclick = () => { follow = false; select(steps.indexOf(step)); switchTab("pc"); };
+  const g = runGroup();
+  g._steps.push(step); step.run = g;
+  const n = el("button", "step"); n.type = "button";
+  n.onclick = () => { follow = false; openPanel("pc"); select(steps.indexOf(step)); };
   step.node = n;
+  g._list.append(n);
   paintTool(step);
-  return append(n);
+  return n;
 }
 function paintTool(s) {
-  s.node.className = `tool ${s.running ? "run" : s.ok ? "ok" : "bad"}${steps[current] === s ? " sel" : ""}`;
+  s.node.className = `step${steps[current] === s ? " sel" : ""}`;
+  s.node.textContent = "";
+  s.node.append(s.running ? dots() : icon(s.ok ? "check" : "x", 13, s.ok ? "st-ok" : "st-bad"), el("span", "name", s.name), el("span", "arg", argLine(s.args)));
+  paintRun(s.run);
 }
 
 function statsLine(e) {
-  const d = el("div", "stats");
+  const d = el("div", "turn-meta");
   const total = e.usage.input + e.usage.cacheRead;
-  const parts = [`${e.steps} 步`, `${(e.ms / 1000).toFixed(1)}s`, `输入 ${fmtTokens(e.usage.input)}`,
-    `缓存 ${fmtTokens(e.usage.cacheRead)}${total ? ` (${Math.round((e.usage.cacheRead / total) * 100)}%)` : ""}`,
-    `输出 ${fmtTokens(e.usage.output)}`, `上下文 ${fmtTokens(e.context)}/${fmtTokens(e.contextLimit)}`];
-  d.textContent = `── ${parts.join(" · ")} · 追踪 `;
+  d.append(`${hhmm()} · ${e.steps} 步 · ${(e.ms / 1000).toFixed(1)}s`);
+  const more = el("span", "more");
+  more.append(` · 输入 ${fmtTokens(e.usage.input)} · 缓存 ${fmtTokens(e.usage.cacheRead)}${total ? ` (${Math.round((e.usage.cacheRead / total) * 100)}%)` : ""} · 输出 ${fmtTokens(e.usage.output)} · 上下文 ${fmtTokens(e.context)}/${fmtTokens(e.contextLimit)} · 追踪 `);
   if (S && S.traceBase) {
     const a = el("a", null, e.traceId.slice(0, 8));
     a.href = S.traceBase + e.traceId; a.target = "_blank"; a.rel = "noopener";
-    d.appendChild(a);
-  } else d.append(e.traceId.slice(0, 8));
-  d.append(" ──");
+    more.appendChild(a);
+  } else more.append(e.traceId.slice(0, 8));
+  d.append(more);
+  lastRun = null;
   return append(d);
 }
 
+// 权限确认：卡片放在输入框上方 ────────────────
 function approvalCard(a) {
-  const card = el("div", "approval");
+  const card = el("div", "ask-card");
   card.dataset.id = a.id;
-  card.appendChild(el("div", "q", `? ${a.tool}  ${argLine(a.args)}`));
-  card.appendChild(el("div", "why", `${(S && S.riskLabels[a.risk]) || a.risk} · 模式 ${a.mode}`));
-  const btns = el("div");
-  for (const [ans, label, cls] of [["y", "允许", "yes"], ["a", "本会话都允许", ""], ["n", "拒绝", ""]]) {
-    const b = el("button", cls, label);
+  card.append(el("div", "t", "需要你确认"));
+  const why = el("div", "why");
+  why.append(icon("shield", 15), `${(S && S.riskLabels[a.risk]) || a.risk} · 模式 ${a.mode}`);
+  card.append(why, el("div", "q", `${a.tool}  ${argLine(a.args)}`));
+  const btns = el("div", "btns");
+  for (const [ans, label, cls] of [["n", "拒绝", "quiet"], ["a", "本会话都允许", "secondary"], ["y", "允许", "primary"]]) {
+    const b = el("button", `btn ${cls}`, label);
     b.type = "button";
     b.onclick = () => api("/api/approve", { id: a.id, answer: ans }).catch(() => {});
     btns.appendChild(b);
   }
   card.appendChild(btns);
-  return append(card);
+  card._tool = a.tool;
+  $("pending").appendChild(card);
+  scrollDown();
+  return card;
 }
 function approvalDone(id, answer) {
-  const card = log.querySelector(`.approval[data-id="${id}"]`);
-  if (!card) return;
-  card.lastChild.replaceWith(el("div", "done", answer === "n" ? "✗ 已拒绝" : answer === "a" ? "✓ 已允许（本会话都允许）" : "✓ 已允许"));
+  const card = $("pending").querySelector(`.ask-card[data-id="${id}"]`);
+  const tool = card ? card._tool : "";
+  card?.remove();
+  sys("", answer === "n" ? "ban" : "check", answer === "n" ? `已拒绝 ${tool}` : answer === "a" ? `已允许 ${tool}（本会话都允许）` : `已允许 ${tool}`);
 }
 
 function memoryNote(m) {
-  const via = m.via === "tool" ? " · 工具" : " · 轮后抽取";
-  if (m.type === "added") note("mem-add", `⊕ 记住 ${m.fact.id} ${m.fact.text}${via}`);
-  else if (m.type === "forgot") note("mem-forget", `⊖ 忘掉 ${m.fact.id} ${m.fact.text}（${m.reason}）${via}`);
-  else note("mem-reject", `⊘ 没记 ${m.text || "(空)"}：原话里找不到「${m.quote}」${via}`);
+  const via = m.via === "tool" ? "工具" : "轮后抽取";
+  if (m.type === "added") sys("mem-add", "plusc", `记住了 ${m.fact.text} · ${via}`);
+  else if (m.type === "forgot") sys("mem-forget", "minusc", `忘掉了 ${m.fact.text}（${m.reason}）· ${via}`);
+  else sys("", "ban", `没记「${m.text || "空"}」：原话里找不到「${m.quote}」· ${via}`);
 }
 
+/** 正在做事时的那一行：小头像 + 发光的一句话 */
 function setActivity(text) {
-  const a = $("activity");
-  a.hidden = !text;
-  a.textContent = text || "";
+  $("pillWork").hidden = !text;
+  if (!text) { presence?.remove(); presence = null; return; }
+  if (!presence) {
+    presence = el("div", "presence");
+    presence.append(el("span", "avatar sm"), el("span", "shimmer"));
+    const stick = nearBottom();
+    log.appendChild(presence);
+    if (stick) scrollDown();
+  }
+  presence.lastChild.textContent = text;
 }
 
 /** 按会话历史重画对话区和步骤 */
 function renderHistory() {
   log.textContent = "";
+  $("pending").textContent = "";
+  presence = null; lastRun = null;
   steps.length = 0; current = -1; turn = null; queuedBubbles.length = 0;
   for (const h of S.history) {
     if (h.role === "user") userBubble(h.text);
-    else if (h.role === "task") taskLine(h.text.replace(/^\[scheduled task ([^,\]]+)[^\]]*\]\s*/, "定时任务 $1 · "));
-    else if (h.role === "assistant") assistantNode().innerHTML = md(h.text);
+    else if (h.role === "task") sys("task", "zap", h.text.replace(/^\[scheduled task ([^,\]]+)[^\]]*\]\s*/, "定时任务 $1 · "));
+    else if (h.role === "assistant") botBubble(h.text);
     else if (h.role === "summary") {
-      const d = el("details", "msg summary");
+      const d = el("details", "summary");
       d.appendChild(el("summary", null, "更早的对话已折叠成摘要"));
       d.appendChild(el("pre", null, h.text));
+      lastRun = null;
       append(d);
     } else if (h.role === "tool") {
       const s = { id: h.id, name: h.name, args: h.args, ok: h.ok, output: h.output, running: false };
@@ -172,12 +317,29 @@ function renderHistory() {
     }
   }
   for (const a of S.approvals) approvalCard(a);
-  if (!S.history.length) append(el("div", "empty", "新会话。可以试试：「10 分钟后提醒我喝水」「在 sandbox 里建一个 todo.md」"));
+  if (S.busy) setActivity("思考中");
+  setEmpty();
   select(steps.length - 1);
   scrollDown();
 }
 
 // ── 右侧：komo 的电脑 ──────────────────────────────────────────
+
+const app = $("app");
+const store = { get: (k, d) => localStorage.getItem(`komo.${k}`) ?? d, set: (k, v) => localStorage.setItem(`komo.${k}`, v) };
+function setPanel(open) {
+  app.classList.toggle("panel-closed", !open);
+  $("screen").classList.toggle("on", open);
+  store.set("panel", open ? "1" : "0");
+}
+function openPanel(tab) { setPanel(true); switchTab(tab); }
+setPanel(store.get("panel", innerWidth > 1180 ? "1" : "0") === "1");
+function setSide(open) {
+  app.classList.toggle("side-closed", !open);
+  store.set("side", open ? "1" : "0");
+  $("sideToggle").title = open ? "收起侧栏" : "展开侧栏";
+}
+setSide(store.get("side", innerWidth > 860 ? "1" : "0") === "1");
 
 function select(i) {
   const prev = steps[current];
@@ -191,7 +353,15 @@ function select(i) {
   $("live").classList.toggle("on", follow);
   const v = $("viewer");
   v.textContent = "";
-  if (!s) { $("pcHead").textContent = "还没有用过工具"; v.appendChild(el("div", "empty", "komo 调用工具时，这里显示它在做什么：参数、完整输出")); return; }
+  const live = steps.some((x) => x.running);
+  $("screen").querySelector(".live-dot").hidden = !live;
+  if (!s) {
+    $("pcHead").textContent = "";
+    const e = el("div", "empty-pane");
+    e.append(el("b", null, "komo 的电脑"), "komo 用工具时，这里显示它在做什么：参数和完整输出。");
+    v.appendChild(e);
+    return;
+  }
   paintTool(s);
   const tool = S && S.tools.find((t) => t.name === s.name);
   $("pcHead").innerHTML = `${s.running ? "正在使用" : "用过"} <b>${esc(s.name)}</b>`;
@@ -199,8 +369,8 @@ function select(i) {
   badges.append(el("span", `badge ${s.running ? "" : s.ok ? "ok" : "bad"}`, s.running ? "运行中" : s.ok ? "成功" : "失败"));
   if (tool) badges.append(el("span", "badge", tool.source));
   v.appendChild(badges);
-  if (tool && tool.description) v.appendChild(el("div", "muted", tool.description.split("\n")[0].slice(0, 200)));
-  const argBox = el("div");
+  if (tool && tool.description) v.appendChild(el("div", "desc", tool.description.split("\n")[0].slice(0, 200)));
+  const argBox = el("div", "card");
   argBox.appendChild(el("div", "label", "参数"));
   const kv = el("div", "kv");
   const entries = s.args && typeof s.args === "object" ? Object.entries(s.args) : [];
@@ -210,16 +380,16 @@ function select(i) {
   v.appendChild(argBox);
   const file = fileOf(s.args);
   if (file && !s.running) {
-    const b = el("button", "ghost open-file", `预览 ${file}`);
+    const b = el("button", "chip open-file", `预览 ${file}`);
     b.type = "button";
-    b.onclick = () => { switchTab("files"); preview(file); };
+    b.onclick = () => { openPanel("files"); preview(file); };
     v.appendChild(b);
   }
   v.appendChild(el("div", "label", "输出"));
-  v.appendChild(el("pre", `term${s.ok || s.running ? "" : " bad"}`, s.running ? "…" : s.output || "(空)"));
+  v.appendChild(el("pre", `term${s.running ? " live" : s.ok ? "" : " bad"}`, s.running ? "…" : s.output || "(空)"));
 }
 
-// ── 文件页（参考 OpenManus 网页的文件预览；只能看文件目录里的）────────────
+// ── 文件页（只能看文件目录里的）────────────────────────────────
 
 /** 工具参数里指向文件目录的路径（写、读、移动的目标），转成相对路径 */
 function fileOf(args) {
@@ -236,18 +406,19 @@ function fileOf(args) {
 const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const IMG = /\.(png|jpe?g|gif|webp)$/i;
 const fileUrl = (p) => `/api/file?path=${encodeURIComponent(p)}`;
+function emptyPane(box, title, text) { const e = el("div", "empty-pane"); e.append(el("b", null, title), text); box.appendChild(e); }
 
 async function loadFiles() {
   const r = await fetch("/api/files").then((x) => x.json()).catch(() => ({ files: [] }));
   const box = $("files");
   box.textContent = "";
   $("fileCount").textContent = r.files.length || "";
-  if (!r.files.length) box.appendChild(el("div", "empty", "文件目录还是空的。可以说「在 sandbox 里建一个 todo.md」"));
+  if (!r.files.length) emptyPane(box, "还没有文件", "可以说「在 sandbox 里建一个 todo.md」");
   for (const f of r.files) {
-    const row = el("div", "item");
+    const row = el("div", `item click${previewing === f.path ? " on" : ""}`);
     const g = el("div", "grow");
-    g.append(el("div", null, f.path), el("div", "sub", `${fmtSize(f.size)} · ${new Date(f.mtime).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`));
-    row.append(el("span", "id", IMG.test(f.path) ? "🖼" : /\.md$/i.test(f.path) ? "📝" : "📄"), g);
+    g.append(el("div", "name", f.path), el("div", "sub", `${fmtSize(f.size)} · ${stamp(f.mtime)}`));
+    row.append(icon(IMG.test(f.path) ? "image" : "file", 16, "lead"), g);
     row.onclick = () => preview(f.path);
     box.appendChild(row);
   }
@@ -264,67 +435,97 @@ async function preview(path) {
   body.textContent = "";
   if (IMG.test(path)) { const img = el("img"); img.src = `${fileUrl(path)}&t=${Date.now()}`; body.appendChild(img); $("previewMeta").textContent = ""; return; }
   const r = await fetch(fileUrl(path));
-  if (!r.ok) { const j = await r.json().catch(() => ({})); body.appendChild(el("div", "note err", `✗ ${j.error || r.status}`)); $("previewMeta").textContent = ""; return; }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); body.appendChild(el("div", "sys err", j.error || String(r.status))); $("previewMeta").textContent = ""; return; }
   const text = await r.text();
   $("previewMeta").textContent = `${text.split("\n").length} 行`;
-  if (/\.(md|markdown)$/i.test(path)) { const d = el("div", "assistant"); d.innerHTML = md(text); body.appendChild(d); }
-  else body.appendChild(el("pre", null, text));
+  if (/\.(md|markdown)$/i.test(path)) { const d = el("div", "md"); d.innerHTML = md(text); body.appendChild(d); }
+  else body.appendChild(el("pre", "raw", text));
 }
 $("previewClose").onclick = () => { previewing = null; $("preview").hidden = true; $("files").classList.remove("short"); };
 
+let tabNow = "pc";
 function switchTab(name) {
+  tabNow = name;
   if (name === "files") loadFiles();
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === name));
+  document.querySelectorAll(".place[data-open]").forEach((b) => b.classList.toggle("on", !app.classList.contains("panel-closed") && b.dataset.open === name));
+}
+
+// ── 侧栏和各处的状态 ──────────────────────────────────────────
+
+function renderSessions() {
+  const q = $("search").value.trim().toLowerCase();
+  const list = $("sessions");
+  list.textContent = "";
+  const shown = S.sessions.filter((s) => !q || (s.title || "").toLowerCase().includes(q) || s.id.includes(q));
+  if (!shown.length) list.appendChild(el("div", "side-empty", q ? "没有找到" : "还没有会话"));
+  for (const s of shown) {
+    const on = s.id === S.session.id;
+    const b = el("button", `row${on ? " on" : ""}`);
+    b.type = "button";
+    const t = el("div", "row-text");
+    t.append(el("div", "row-name", s.title || "新会话"), el("div", "row-sub", on && S.busy ? "工作中…" : `${stamp(s.mtime)} · ${s.messages} 条`));
+    b.append(el("span", "avatar"), t);
+    if (on && S.busy) b.append(el("span", "row-dot work"));
+    b.onclick = () => { if (!on) api("/api/session", { id: s.id }).catch(() => {}); };
+    list.appendChild(b);
+  }
 }
 
 function renderSide() {
   $("model").textContent = S.model;
-  const list = $("sessions");
-  list.textContent = "";
-  for (const s of S.sessions) {
-    const b = el("button", `sess${s.id === S.session.id ? " on" : ""}`);
-    b.type = "button";
-    b.append(el("div", "t", s.title || "（还没说话）"), el("div", "d", `${s.id} · ${new Date(s.mtime).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${s.messages} 条`));
-    b.onclick = () => { if (s.id !== S.session.id) api("/api/session", { id: s.id }).catch(() => {}); };
-    list.appendChild(b);
-  }
-  const modes = $("modes");
-  modes.textContent = "";
+  $("model").title = `模型 ${S.model}`;
+  const cur = S.sessions.find((s) => s.id === S.session.id);
+  $("pillThread").textContent = (cur && cur.title) || "新会话";
+  renderSessions();
+
+  // 权限模式：输入框里的小胶囊
+  $("modeName").textContent = S.mode;
+  $("modeBtn").classList.toggle("full", S.mode === "full");
+  $("modeBtn").title = `权限模式：${(S.modes.find((m) => m.id === S.mode) || {}).label || S.mode}`;
+  const mm = $("modeMenu");
+  mm.textContent = "";
   for (const m of S.modes) {
-    const b = el("button", m.id === S.mode ? "on" : "", m.id);
-    b.title = m.label; b.type = "button";
-    b.onclick = () => api("/api/mode", { mode: m.id }).catch(() => {});
-    modes.appendChild(b);
+    const b = el("button");
+    b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(m.id === S.mode));
+    const t = el("span"); t.append(m.id, el("span", "sub", m.label));
+    b.append(icon("shield", 16), t);
+    if (m.id === S.mode) b.append(icon("check", 16, "tick"));
+    b.onclick = () => { closeMenus(); api("/api/mode", { mode: m.id }).catch(() => {}); };
+    mm.appendChild(b);
   }
+
   const lf = $("langfuse");
   lf.hidden = !S.traceBase;
   if (S.traceBase) lf.href = S.traceBase.replace(/traces\/$/, "sessions");
-  $("meta").textContent = `会话 ${S.session.id} · ${S.session.messages} 条消息${S.session.compacted ? " · 已折叠" : ""} · 上下文 ${fmtTokens(S.session.context)} / ${fmtTokens(S.session.contextLimit)} · 文件 ${S.root.split("/").slice(-2).join("/")}`;
+  $("meta").textContent = `上下文 ${fmtTokens(S.session.context)} / ${fmtTokens(S.session.contextLimit)}${S.session.compacted ? " · 已折叠" : ""} · 文件 ${S.root.split("/").slice(-2).join("/")}`;
+  $("send").classList.toggle("queue", !!S.busy);
+  $("send").replaceChildren(icon(S.busy ? "clock" : "arrow-up", S.busy ? 14 : 16));
 
   $("taskCount").textContent = S.tasks.length || "";
   const tasks = $("tasks");
   tasks.textContent = "";
-  if (!S.tasks.length) tasks.appendChild(el("div", "empty", "没有定时任务。可以说「每天 9 点提醒我看 todo」"));
+  if (!S.tasks.length) emptyPane(tasks, "没有定时任务", "可以说「每天 9 点提醒我看 todo」");
   for (const t of S.tasks) {
     const row = el("div", "item");
     const g = el("div", "grow");
-    g.append(el("div", null, t.prompt), el("div", "sub", `${new Date(t.next).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${t.repeat}${t.runs ? ` · 跑过 ${t.runs} 次` : ""}`));
-    const b = el("button", "ghost", "取消");
+    g.append(el("div", null, t.prompt), el("div", "sub", `${stamp(t.next)} · ${t.repeat}${t.runs ? ` · 跑过 ${t.runs} 次` : ""}`));
+    const b = el("button", "chip", "取消"); b.type = "button";
     b.onclick = () => api("/api/task/cancel", { id: t.id }).catch(() => {});
-    row.append(el("span", "id", t.id), g, b);
+    row.append(icon("calendar-clock", 16, "lead"), g, b);
     tasks.appendChild(row);
   }
 
   $("memCount").textContent = S.memory.length || "";
   const mem = $("memory");
   mem.textContent = "";
-  if (!S.memory.length) mem.appendChild(el("div", "empty", "还没有记忆。每条记忆都要有你的原话作证"));
+  if (!S.memory.length) emptyPane(mem, "还没有记忆", "每条记忆都要有你的原话作证");
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
-    g.append(el("div", null, f.text), el("div", "sub", `← "${f.quote}" · ${f.date}`));
-    row.append(el("span", "id", f.id), g);
+    g.append(el("div", null, f.text), el("div", "sub", `「${f.quote}」· ${f.date}`));
+    row.append(el("span", "tag", f.id), g);
     mem.appendChild(row);
   }
 
@@ -334,8 +535,8 @@ function renderSide() {
   for (const t of S.tools) {
     const row = el("div", "item");
     const g = el("div", "grow");
-    g.append(el("div", null, t.name), el("div", "sub", (t.description || "").split("\n")[0].slice(0, 140)));
-    row.append(el("span", "id", t.source), g);
+    g.append(el("div", "name", t.name), el("div", "sub", (t.description || "").split("\n")[0].slice(0, 140)));
+    row.append(el("span", "tag", t.source), g);
     tools.appendChild(row);
   }
 }
@@ -351,10 +552,10 @@ function onSnapshot(snap) {
 }
 
 function ensureTurnText() {
-  if (!turn.textNode) { turn.textNode = assistantNode(); turn.raw = ""; turn.textNode.classList.add("cursor"); }
+  if (!turn.textNode) { turn.textNode = botBubble(null).querySelector(".bubble"); turn.raw = ""; }
   return turn.textNode;
 }
-function closeText() { if (turn && turn.textNode) { turn.textNode.classList.remove("cursor"); turn.textNode = null; } }
+function closeText() { if (turn && turn.textNode) { turn.textNode.parentNode.querySelector(".when").textContent = hhmm(); turn.textNode = null; } }
 let paintPending = false;
 function paintText() {
   if (paintPending) return;
@@ -364,6 +565,7 @@ function paintText() {
     if (!turn || !turn.textNode) return;
     const stick = nearBottom();
     turn.textNode.innerHTML = md(turn.raw);
+    turn.textNode.classList.toggle("structured", structured(turn.raw));
     if (stick) scrollDown();
   });
 }
@@ -371,17 +573,16 @@ function paintText() {
 function onEvent(e) {
   switch (e.type) {
     case "input": {
-      // 这页发出去的消息已经先画了（灰色排队中）；别的页发的这里补画
+      // 这页发出去的消息已经先画了（排队中）；别的页发的这里补画
       const mine = queuedBubbles.splice(0, e.merged);
-      if (mine.length) mine.forEach((b) => b.classList.remove("queued"));
-      else userBubble(e.text);
-      if (e.merged > 1) note("mem-reject", `⋯ 合并了排队的 ${e.merged} 条消息，作为一轮处理`);
+      if (mine.length) mine.forEach(settleQueued);
+      else userBubble(e.text, false, hhmm());
+      if (e.merged > 1) sys("", "merge", `合并了排队的 ${e.merged} 条消息，作为一轮处理`);
       return;
     }
     case "turn_start":
-      document.querySelector(".empty")?.remove();
       if (e.kind === "task" && e.due) {
-        taskLine(`定时任务 ${e.due.task.id} · ${e.due.task.prompt}${e.due.late >= 2 ? ` · 晚了 ${e.due.late} 分钟` : ""}`);
+        sys("task", "zap", `定时任务 ${e.due.task.id} · ${e.due.task.prompt}${e.due.late >= 2 ? ` · 晚了 ${e.due.late} 分钟` : ""}`);
         alertTask(e.due.task.prompt);
       }
       turn = { textNode: null, raw: "" };
@@ -399,7 +600,7 @@ function onEvent(e) {
       closeText();
       const s = { id: e.id, name: e.name, args: e.args, ok: true, output: "", running: true };
       steps.push(s); toolNode(s);
-      setActivity(`运行 ${e.name}`);
+      setActivity(`正在运行 ${e.name}`);
       if (follow) select(steps.length - 1); else select(current);
       return;
     }
@@ -408,7 +609,7 @@ function onEvent(e) {
       if (!s) return;
       Object.assign(s, { ok: e.ok, output: e.output, running: false });
       paintTool(s);
-      if (steps[current] === s) select(current);
+      if (steps[current] === s) select(current); else $("screen").querySelector(".live-dot").hidden = !steps.some((x) => x.running);
       setActivity("思考中");
       const f = fileOf(s.args);
       if (f) { loadFiles(); if (previewing === f) preview(f); }
@@ -418,19 +619,19 @@ function onEvent(e) {
     case "approval_done": approvalDone(e.id, e.answer); setActivity("思考中"); return;
     case "turn_end":
       if (turn && turn.textNode) { turn.textNode.innerHTML = md(turn.raw); closeText(); }
-      if (e.error) note("err", `✗ [${e.stop}] ${e.error}`);
+      setActivity(null);
+      if (e.error) sys("err", "alert", `[${e.stop}] ${e.error}`);
       statsLine(e);
       turn = null;
-      setActivity(null);
       return;
     case "compact":
       if (e.force || e.result.status === "done" || e.result.reason !== "under threshold") {
         const r = e.result;
-        note("compact", r.status === "done" ? `⟳ 折叠 ${r.summarized} 条消息 → 摘要 · 保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}` : `⟳ 没折叠：${r.reason}`);
+        sys("", "fold", r.status === "done" ? `折叠了 ${r.summarized} 条消息，保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}` : `没折叠：${r.reason}`);
       }
       return;
     case "memory": memoryNote(e.event); return;
-    case "error": note("err", `✗ ${e.message}`); return;
+    case "error": sys("err", "alert", e.message); return;
   }
 }
 
@@ -450,13 +651,17 @@ function connect() {
   es.addEventListener("snapshot", (m) => onSnapshot(JSON.parse(m.data)));
   es.addEventListener("event", (m) => onEvent(JSON.parse(m.data)));
   es.onerror = () => { setActivity("连接断了，重连中…"); };
-  es.onopen = () => setActivity(null);
+  es.onopen = () => { if (!S || !S.busy) setActivity(null); };
 }
 
-// ── 输入和按钮 ─────────────────────────────────────────────────
+// ── 输入、菜单、按钮 ───────────────────────────────────────────
 
 const input = $("input");
-const grow = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 200)}px`; };
+const grow = () => {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  input.closest(".composer-shell").classList.toggle("tall", input.scrollHeight > 32);
+};
 input.addEventListener("input", grow);
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
@@ -470,24 +675,66 @@ $("composer").addEventListener("submit", async (e) => {
   if (text === "/new") return api("/api/new").catch(() => {});
   if (text === "/compact") return api("/api/compact").catch(() => {});
   if (text.startsWith("/mode ")) return api("/api/mode", { mode: text.slice(6).trim() }).catch(() => {});
-  document.querySelector(".empty")?.remove();
   const b = userBubble(text, true);
   queuedBubbles.push(b);
   scrollDown();
-  try { await api("/api/send", { text }); } catch { b.remove(); queuedBubbles.splice(queuedBubbles.indexOf(b), 1); }
+  try { await api("/api/send", { text }); } catch { b.remove(); queuedBubbles.splice(queuedBubbles.indexOf(b), 1); setEmpty(); }
 });
-$("new").onclick = () => api("/api/new").catch(() => {});
-$("compact").onclick = () => api("/api/compact").catch(() => {});
+
+// 起手卡片
+const STARTERS = [
+  ["bell", "定个提醒", "10 分钟后提醒我喝水"],
+  ["file", "写个文件", "在 sandbox 里建一个 todo.md，列三件今天要做的事"],
+  ["brain", "记住一件事", "记住：我对花生过敏"],
+  ["folder", "看看我的文件", "sandbox 里有哪些文件？挑一个给我讲讲"],
+];
+for (const [ic, title, prompt] of STARTERS) {
+  const b = el("button", "starter"); b.type = "button";
+  const t = el("div"); t.append(el("b", null, title), el("span", null, prompt));
+  b.append(icon(ic, 16), t);
+  b.onclick = () => { input.value = prompt; grow(); input.focus(); };
+  $("starters").appendChild(b);
+}
+
+function closeMenus() { document.querySelectorAll(".menu").forEach((m) => { m.hidden = true; }); }
+function toggleMenu(id) { const m = $(id); const open = m.hidden; closeMenus(); m.hidden = !open; }
+$("more").onclick = (e) => { e.stopPropagation(); toggleMenu("moreMenu"); };
+$("modeBtn").onclick = (e) => { e.stopPropagation(); toggleMenu("modeMenu"); };
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) closeMenus(); });
+
+const newSession = () => api("/api/new").catch(() => {});
+$("new").onclick = newSession;
+$("newThread").onclick = newSession;
+$("compact").onclick = () => { closeMenus(); api("/api/compact").catch(() => {}); };
 $("notify").onclick = async () => {
-  if (!("Notification" in window)) return note("err", "这个浏览器不支持通知");
+  closeMenus();
+  if (!("Notification" in window)) return sys("err", "alert", "这个浏览器不支持通知");
   const p = await Notification.requestPermission();
-  note("mem-reject", p === "granted" ? "🔔 已开启：定时任务到点且页面在后台时会发系统通知" : "🔔 没开启通知");
+  sys("", "bell", p === "granted" ? "已开启：定时任务到点且窗口在后台时会发系统通知" : "没开启通知");
 };
-document.querySelectorAll(".tabs button").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+$("screen").onclick = () => { const open = app.classList.contains("panel-closed"); setPanel(open); if (open) switchTab(tabNow); else switchTab(tabNow); };
+$("panelClose").onclick = () => { setPanel(false); switchTab(tabNow); };
+$("sideToggle").onclick = () => setSide(app.classList.contains("side-closed"));
+$("search").addEventListener("input", () => S && renderSessions());
+document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+document.querySelectorAll(".place[data-open]").forEach((b) => {
+  b.onclick = () => {
+    const same = !app.classList.contains("panel-closed") && tabNow === b.dataset.open;
+    if (same) { setPanel(false); switchTab(tabNow); } else openPanel(b.dataset.open);
+  };
+});
 $("prev").onclick = () => { if (current > 0) { follow = false; select(current - 1); } };
 $("next").onclick = () => { if (current < steps.length - 1) select(current + 1); follow = current === steps.length - 1; $("live").classList.toggle("on", follow); };
 $("scrub").oninput = (e) => { follow = Number(e.target.value) === steps.length - 1; select(Number(e.target.value)); };
 $("live").onclick = () => { follow = true; select(steps.length - 1); };
+
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "t") { e.preventDefault(); newSession(); }
+  else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setSide(true); $("search").focus(); }
+  else if (mod && e.key === "\\") { e.preventDefault(); setSide(app.classList.contains("side-closed")); }
+  else if (e.key === "Escape") closeMenus();
+});
 
 connect();
 loadFiles();

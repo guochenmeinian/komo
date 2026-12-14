@@ -14,10 +14,14 @@
     "obs:up": "docker compose up -d --wait",
     "obs:down": "docker compose down",
     "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
-    "web": "node --env-file-if-exists=.env --import tsx src/web.ts"
+    "web": "node --env-file-if-exists=.env --import tsx src/web.ts",
+    "desktop": "electron electron/main.mjs",
+    "desktop:obs": "npm run obs:up && npm run desktop --"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.84.2",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentelemetry/api": "~1.9.1",
     "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
@@ -27,6 +31,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "electron": "^45.7.0",
     "tsx": "^4.19.0",
     "typescript": "^5.9.0"
   }

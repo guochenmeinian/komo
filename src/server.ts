@@ -21,10 +21,11 @@ import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App, AppEvent } from "./app.js";
-import { contextTokens } from "./compact.js";
 import { listFiles, readForPreview } from "./files.js";
-import { MODE_LABEL, MODES, RISK_LABEL, type Answer, type Mode } from "./permission.js";
-import { repeatLabel } from "./schedule.js";
+import type { Answer, Mode } from "./permission.js";
+import { snapshot } from "./presentation.js";
+
+export { snapshot } from "./presentation.js";
 
 export const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "web");
 const STATIC: Record<string, [string, string]> = {
@@ -32,34 +33,17 @@ const STATIC: Record<string, [string, string]> = {
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
+// 界面字体 Geist（和 OpenMausBot 一样用 @fontsource-variable 的可变字重版本，只发拉丁字符集，中文走系统字体）
+const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "@fontsource-variable");
+const FONTS: Record<string, string> = {
+  "/fonts/geist.woff2": join(FONT_DIR, "geist", "files", "geist-latin-wght-normal.woff2"),
+  "/fonts/geist-mono.woff2": join(FONT_DIR, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"),
+};
 
 export interface ServerOptions {
   /** Langfuse trace 链接的前缀，例如 http://localhost:3200/project/komo/traces/ */
   traceBase?: string;
   webDir?: string;
-}
-
-/** 浏览器一连上就要的全部状态 */
-export function snapshot(app: App, o: ServerOptions = {}) {
-  const v = app.session.view();
-  return {
-    model: app.brain.model.id,
-    channel: app.channel,
-    root: app.root,
-    traceBase: o.traceBase ?? null,
-    session: { id: app.session.id, messages: app.session.messageCount, compacted: !!v.compaction, context: contextTokens(v), contextLimit: app.settings.triggerTokens },
-    sessions: app.sessionList(),
-    mode: app.perms.mode,
-    modes: MODES.map((m) => ({ id: m, label: MODE_LABEL[m] })),
-    riskLabels: RISK_LABEL,
-    busy: app.busy,
-    queued: app.inbox.size,
-    approvals: app.pendingApprovals,
-    history: app.history(),
-    tasks: app.scheduler.list().map((t) => ({ ...t, repeat: repeatLabel(t.everyMinutes) })),
-    memory: app.facts,
-    tools: app.tools.map((t) => ({ name: t.name, source: t.source ?? "builtin", description: t.description })),
-  };
 }
 
 const sameHost = (host: string | undefined, port: number) =>
@@ -106,6 +90,14 @@ export function komoServer(app: App, o: ServerOptions = {}): Server {
       if (file) {
         res.writeHead(200, { "content-type": file[1], "cache-control": "no-store" });
         return res.end(readFileSync(join(webDir, file[0])));
+      }
+      const font = FONTS[url.pathname];
+      if (font) {
+        try {
+          const body = readFileSync(font);
+          res.writeHead(200, { "content-type": "font/woff2", "cache-control": "max-age=86400" });
+          return res.end(body);
+        } catch { return send(res, 404, { error: "font not installed" }); }
       }
       if (url.pathname === "/api/events") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });

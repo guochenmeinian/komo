@@ -1,6 +1,6 @@
 # komo core
 
-komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://github.com/earendil-works/pi)，其余的循环、工具、上下文、记忆、runtime、追踪都自己写，每一版只加一样东西，并且在 Langfuse 里能看到它的效果。架构上参考 OpenMausBot（拆解见 [openmausbot-notes.md](openmausbot-notes.md)），只用一个 agent，任务输出太长时再临时开子 agent。
+komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://github.com/earendil-works/pi)，其余的循环、工具、上下文、记忆、runtime、追踪都自己写，每一版只加一样东西，并且在 Langfuse 里能看到它的效果。架构上参考 OpenMausBot（拆解见 [openmausbot-notes.md](openmausbot-notes.md)）。当前由单个 agent 直接调用工具并处理结果。
 
 ## 开始
 
@@ -10,12 +10,24 @@ npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界�
 npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
 npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
 npm run chat -- --mode ask   # 权限模式 ask / auto / full，默认 auto
+npm run desktop       # 启动 Electron 桌面端，继续最近的会话；--new 开新会话
+npm run desktop:obs   # 等 Docker 里的 Langfuse 健康检查通过后，再打开桌面端
 npm run web           # 网页 http://localhost:3300，默认接着最近一个会话；--new 开新会话，KOMO_PORT 换端口
 npm test
 npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
 
 `.env` 要有 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`（或 `KOMO_MODEL`），以及 `LANGFUSE_HOST=http://localhost:3200` 和 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`。Langfuse 第一次启动时用这对 key 建项目 komo，没写就用 `pk-lf-komo-local` / `sk-lf-komo-local`。
+
+## 桌面端
+
+桌面窗口从 Electron 加载本地界面资源。渲染进程通过 preload 发送消息和操作，主进程直接订阅 Komo 核心的事件。左侧可以搜索和切换会话，中间显示消息、工具步骤和权限确认，右侧工作面板可以回看每步的参数与结果，也能查看定时任务、记忆、文件和工具。桌面端与命令行、网页共用会话目录，Langfuse 会话标记为 `desktop:<会话 id>`。
+
+桌面端的新会话从空白草稿开始，一轮对话保存后才进入历史。会话行右侧的删除按钮会将历史移动到 `data/sessions/trash/`，使用 `KOMO_DATA_DIR` 时以该目录为准。要恢复，把对应的 JSONL 文件移回 `sessions/`。
+
+装好 Docker 和 Node.js 后，可以从 `.env.example` 创建 `.env` 并填写模型配置，再执行 `npm run desktop:obs`。Langfuse 在容器里运行，Electron 在本机运行。桌面侧栏有「Langfuse 追踪」入口，默认地址为 `http://localhost:3200`。
+
+例如在 `ask` 模式下要求 Komo 把本周待办写进 `todo.md`，写入工具会先出现在对话的步骤中，输入框上方会显示权限确认。允许后可以在右侧查看工具结果，再切到「文件」核对 Markdown 内容，或在系统文件管理器里定位文件。macOS 上关闭窗口后，Komo 会留在后台处理定时任务。用 `⌘Q` 退出。
 
 ## 迭代
 

@@ -1,7 +1,7 @@
 /** v6：App 核心和网页后端。模型用 faux，数据写在 test/.tmp-*（跑完删掉）。 */
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -23,7 +23,7 @@ const noteTool: ToolDef = {
   risk: "write",
 };
 
-function makeApp(mode: "ask" | "auto" = "auto") {
+function makeApp(mode: "ask" | "auto" = "auto", channel: "web" | "desktop" = "web") {
   const faux = fauxProvider();
   const models = createModels();
   models.setProvider(faux.provider);
@@ -31,7 +31,7 @@ function makeApp(mode: "ask" | "auto" = "auto") {
   const dir = join(TMP, `d${++n}`);
   const root = join(dir, "sandbox");
   mkdirSync(root, { recursive: true });
-  const app = new App({ brain, root, channel: "web", mode, dataDir: dir, extraTools: [noteTool], extract: false });
+  const app = new App({ brain, root, channel, mode, dataDir: dir, extraTools: [noteTool], extract: false, draftSessions: channel === "desktop" });
   const events: AppEvent[] = [];
   app.on((e) => events.push(e));
   return { app, faux, events };
@@ -203,6 +203,34 @@ test("会话列表：第一句用户的话当标题，跳过 <context> 和定时
   app.newSession();
   const list = app.sessionList();
   assert.deepEqual(list.map((s) => [s.id, s.title, s.messages]).sort(), [[app.session.id, "", 0], [first, "帮我规划周末", 4]].sort());
+});
+
+test("桌面：草稿不会落盘或出现在历史；删除已保存对话后保留可恢复的原文", async () => {
+  const { app, faux } = makeApp("auto", "desktop");
+  const oldEmpty = app.store.create();
+  const abandoned = app.session.file;
+  app.newSession();
+  assert.deepEqual(app.sessionList(), []);
+  assert.equal(app.store.latest({ withMessages: true }), null);
+  assert.equal(existsSync(abandoned), false);
+  assert.equal(existsSync(app.session.file), false);
+
+  faux.setResponses([fauxAssistantMessage("发布检查表整理好了。")]);
+  await app.turn("整理发布检查表", "user", 1);
+  const saved = app.session;
+  assert.deepEqual(app.store.open(saved.id).entries.map((e) => e.type), ["meta", "message", "message"]);
+  app.newSession();
+  assert.deepEqual(app.sessionList().map((s) => s.id), [saved.id]);
+  assert.equal(app.store.latest({ withMessages: true })?.id, saved.id);
+  app.openSession(saved.id);
+  assert.throws(() => app.trashSession("../tasks"), /无效的会话编号/);
+  app.trashSession(saved.id);
+  assert.notEqual(app.session.id, saved.id);
+  assert.equal(existsSync(app.session.file), false);
+  assert.equal(existsSync(oldEmpty.file), true);
+  assert.equal(existsSync(saved.file), false);
+  assert.match(readFileSync(join(app.store.dir, "trash", `${saved.id}.jsonl`), "utf8"), /整理发布检查表/);
+  assert.deepEqual(app.sessionList(), []);
 });
 
 test("网页后端：/api/file 读文件目录里的文件，带 nosniff 和 sandbox；越界返回 404", async () => {

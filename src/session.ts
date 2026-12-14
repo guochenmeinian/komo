@@ -8,7 +8,7 @@
  *
  * 模型看到的上下文（view）= 最近一次折叠的摘要 + firstKeptId 之后的原始消息；没折叠过就是全部消息。
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,7 +44,7 @@ export class Session {
   readonly entries: Entry[];
   private seq = 0;
 
-  constructor(readonly id: string, readonly file: string, entries: Entry[] = []) {
+  constructor(readonly id: string, readonly file: string, entries: Entry[] = [], private draft = false) {
     this.entries = entries;
     this.seq = entries.filter((e) => e.type !== "meta").length;
   }
@@ -52,11 +52,17 @@ export class Session {
   private nextId(prefix: string) { return `${prefix}${++this.seq}`; }
 
   private write(e: Entry) {
+    const records = this.draft ? [...this.entries, e] : [e];
+    appendFileSync(this.file, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+    this.draft = false;
     this.entries.push(e);
-    appendFileSync(this.file, `${JSON.stringify(e)}\n`);
   }
 
-  appendMeta(model?: string) { this.write({ type: "meta", id: this.id, ts: Date.now(), model }); }
+  appendMeta(model?: string) {
+    const meta: MetaEntry = { type: "meta", id: this.id, ts: Date.now(), model };
+    if (this.draft) this.entries.push(meta);
+    else this.write(meta);
+  }
 
   appendMessages(messages: Message[]) {
     for (const message of messages) this.write({ type: "message", id: this.nextId("m"), ts: Date.now(), message });
@@ -105,9 +111,9 @@ export class SessionStore {
 
   private path(id: string) { return join(this.dir, `${id}.jsonl`); }
 
-  create(model?: string): Session {
+  create(model?: string, { draft = false } = {}): Session {
     const id = randomUUID().slice(0, 8);
-    const s = new Session(id, this.path(id));
+    const s = new Session(id, this.path(id), [], draft);
     s.appendMeta(model);
     return s;
   }
@@ -126,8 +132,23 @@ export class SessionStore {
       .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
   }
 
-  latest(): Session | null {
-    const l = this.list()[0];
-    return l ? this.open(l.id) : null;
+  latest({ withMessages = false } = {}): Session | null {
+    const sessions = this.list();
+    if (!withMessages) return sessions.length ? this.open(sessions[0].id) : null;
+    for (const { id } of sessions) {
+      let session;
+      try { session = this.open(id); } catch { continue; }
+      if (session.messageCount) return session;
+    }
+    return null;
+  }
+
+  trash(id: string) {
+    if (!/^[a-f0-9]{8}$/.test(id)) throw new Error("无效的会话编号");
+    const dir = join(this.dir, "trash");
+    const destination = join(dir, `${id}.jsonl`);
+    mkdirSync(dir, { recursive: true });
+    if (existsSync(destination)) throw new Error("回收站里已有同编号的会话");
+    renameSync(this.path(id), destination);
   }
 }
