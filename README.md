@@ -10,6 +10,7 @@ npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界�
 npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
 npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
 npm run chat -- --mode ask   # 权限模式 ask / auto / full，默认 auto
+npm run web           # 网页 http://localhost:3300，默认接着最近一个会话；--new 开新会话，KOMO_PORT 换端口
 npm test
 npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
@@ -26,7 +27,7 @@ npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 | v3 | 记忆：`MEMORY.md`、`remember` 工具、轮后抽取 | 什么该记、怎么防止记错 |
 | v4 | 权限和沙盒：工具分 ask / auto / full 三档，写操作先问；以后的 shell 工具跑在操作系统沙盒里 | 让 agent 动手又不闯祸 |
 | v5 | runtime：收件箱、忙时排队、定时任务和回访 | 输入不只是用户消息 |
-| v6 | 网页 | |
+| v6 | 网页：命令行和网页共用一个核心，网页左边对话、右边"komo 的电脑"显示每次工具调用 | 界面和核心分开；事件流；本机服务的安全 |
 | v7 | 评测：记忆用例、工具选择用例，再对接公开 bench | 怎么证明改动有效 |
 
 ## v0
@@ -210,4 +211,36 @@ Session cli:…
 ├─ turn    tags []            trigger: user   mode: auto   输入：2 分钟后提醒我喝水
 │  └─ schedule_task           source: schedule · permission: not-needed · risk: write
 └─ turn    tags ["schedule"]  trigger: task   task: t1     输入：[scheduled task t1, 一次, set 12-14 17:03] 提醒用户喝水
+```
+
+## v6
+
+```
+app.ts                 核心：会话、工具、记忆、定时任务、权限、收件箱；post 送消息，answer 回答确认，on 订阅事件
+├─ 事件                input → turn_start → text / tool_start / tool_end / approval / approval_done → turn_end → memory
+│                      另有 status（折叠中、整理记忆）、compact、error、state（会话、模式、任务、记忆变了）
+├─ cli.ts              命令行：把事件打印出来；权限确认的回答从输入里读，再 answer
+└─ server.ts           网页后端，只用 node:http，只听 127.0.0.1
+   ├─ GET  /api/events     SSE：先发 snapshot（历史、模式、任务、记忆、工具、待确认），之后事件原样转发；state 换成新 snapshot
+   ├─ POST /api/send       回复中也能发，进收件箱排队，结束后连续几条合成一轮
+   ├─ POST /api/approve    {id, answer: y / a / n}
+   ├─ POST /api/mode / new / session / compact / task/cancel
+   └─ 安全                 Host 必须是 localhost / 127.0.0.1 加本端口；POST 必须 application/json；带 Origin 必须同源
+web/                   index.html + style.css + app.js，不用框架、不用构建
+├─ 左边                对话；工具调用一行一个，点开在右边看；确认卡片三个按钮；每轮末尾的统计行链到 Langfuse trace
+└─ 右边 komo 的电脑     参考 Manus / OpenManus 的布局：默认跟着最新一步，显示参数和完整输出；底下拖动条前后翻；另有定时、记忆、工具三页
+```
+
+命令行和网页用同一个 App，所以 v0 到 v5 的东西（折叠、记忆、权限、定时任务）在网页里都一样有，不用写第二遍。会话文件也是同一份，命令行聊过的在网页里能接着聊。Langfuse session 按界面分开：命令行是 `cli:<id>`，网页是 `web:<id>`，turn 的 metadata 带 `channel`。
+
+一次真实运行（会话 cb1de543）：网页里说"在 sandbox 里建一个 shopping.md，列三样周末要买的东西；再 1 分钟后提醒我去买"。fs__write_file 弹出确认卡片，右边同时显示它要写的路径和内容；点允许后写入，接着 schedule_task 排在 17:19；17:19 页面上自己出现 ⏰ 定时任务和提醒。然后连发三句"帮我算一下 37*24""顺便再算 128/7""保留两位小数"：第一句单独一轮，后两句在它回复时排队，结束后合成一轮回答 18.29。刷新页面，历史从会话文件恢复。
+
+```
+Session web:cb1de543
+├─ turn  channel: web  trigger: user   在 sandbox 里建一个 shopping.md…
+│  ├─ fs__write_file                   permission: approved · risk: destructive
+│  └─ schedule_task                    permission: not-needed · risk: write
+├─ turn  channel: web  trigger: task   tags ["schedule"]  [scheduled task t1, 一次, set 12-14 17:18] 提醒用户去买周末要买的东西
+├─ turn  channel: web  trigger: user   帮我算一下 37*24
+└─ turn  channel: web  trigger: user   顺便再算 128/7 \n 保留两位小数
 ```

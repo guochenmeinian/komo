@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>komo</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">◆</span> komo <span id="model" class="muted"></span></div>
+    <div class="top-mid">
+      <select id="sessions" title="会话"></select>
+      <button id="new" class="ghost" title="开新会话">＋ 新会话</button>
+      <button id="compact" class="ghost" title="马上折叠上下文">折叠</button>
+    </div>
+    <div class="top-right">
+      <div id="modes" class="seg" title="权限模式"></div>
+      <button id="notify" class="ghost icon" title="定时任务到点时发系统通知">🔔</button>
+      <a id="langfuse" class="ghost" target="_blank" rel="noopener">Langfuse ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="chat">
+      <div id="log" class="log"></div>
+      <form id="composer" class="composer">
+        <div id="activity" class="activity" hidden></div>
+        <div class="box">
+          <textarea id="input" rows="1" placeholder="给 komo 发消息，Enter 发送，Shift+Enter 换行；回复中也能发，会排队合并" autofocus></textarea>
+          <button id="send" type="submit" title="发送">↑</button>
+        </div>
+        <div id="meta" class="meta muted"></div>
+      </form>
+    </section>
+
+    <aside class="computer">
+      <nav class="tabs">
+        <button data-tab="pc" class="on">komo 的电脑</button>
+        <button data-tab="tasks">定时 <span id="taskCount" class="count"></span></button>
+        <button data-tab="memory">记忆 <span id="memCount" class="count"></span></button>
+        <button data-tab="tools">工具 <span id="toolCount" class="count"></span></button>
+      </nav>
+
+      <div class="pane on" data-pane="pc">
+        <div id="pcHead" class="pc-head muted">还没有用过工具</div>
+        <div id="viewer" class="viewer"></div>
+        <div class="steps">
+          <button id="prev" class="ghost icon" title="上一步">‹</button>
+          <input id="scrub" type="range" min="0" max="0" value="0">
+          <button id="next" class="ghost icon" title="下一步">›</button>
+          <span id="stepNo" class="muted"></span>
+          <button id="live" class="ghost live on" title="自动跟随最新一步">● 实时</button>
+        </div>
+      </div>
+      <div class="pane" data-pane="tasks"><div id="tasks" class="list"></div></div>
+      <div class="pane" data-pane="memory"><div id="memory" class="list"></div></div>
+      <div class="pane" data-pane="tools"><div id="tools" class="list"></div></div>
+    </aside>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

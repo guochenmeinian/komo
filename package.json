@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit -p .",
     "obs:up": "docker compose up -d --wait",
     "obs:down": "docker compose down",
-    "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker"
+    "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
+    "web": "node --env-file-if-exists=.env --import tsx src/web.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.84.2",
