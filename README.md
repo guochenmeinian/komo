@@ -8,6 +8,7 @@ komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://
 npm install
 npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界面 http://localhost:3200，账号密码见 docker-compose.yml
 npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
+npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
 npm test
 npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
@@ -20,11 +21,12 @@ npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 |---|---|---|
 | v0 | 自己写的 agent 循环、工具定义和参数校验、命令行对话、每轮一条 Langfuse trace | 一轮对话里模型和工具怎么来回；trace、generation、tool 三层观测 |
 | v1 | MCP 客户端：工具从 MCP 服务来，先接文件系统 | 工具协议；工具多了以后怎么选 |
-| v2 | 会话存盘、分段上下文（稳定段和可变段）、历史太长时折叠 | 缓存命中、上下文预算 |
+| v2 | 会话存盘（JSONL）、分段上下文（稳定段和可变段）、历史太长时折叠 | 缓存命中、上下文预算 |
 | v3 | 记忆：`MEMORY.md`、`remember` 工具、轮后抽取 | 什么该记、怎么防止记错 |
-| v4 | runtime：收件箱、忙时排队、定时任务和回访 | 输入不只是用户消息 |
-| v5 | 网页，风格和 Lab 一致 | |
-| v6 | 评测：记忆用例、工具选择用例，再对接公开 bench | 怎么证明改动有效 |
+| v4 | 权限和沙盒：工具分 ask / auto / full 三档，写操作先问；以后的 shell 工具跑在操作系统沙盒里 | 让 agent 动手又不闯祸 |
+| v5 | runtime：收件箱、忙时排队、定时任务和回访 | 输入不只是用户消息 |
+| v6 | 网页 | |
+| v7 | 评测：记忆用例、工具选择用例，再对接公开 bench | 怎么证明改动有效 |
 
 ## v0
 
@@ -69,4 +71,42 @@ turn
 ├─ generation
 ├─ fs__write_file       source: mcp:fs
 └─ generation
+```
+
+## v2
+
+```
+cli.ts                 打开会话 → 每轮：compact 检查 → runTurn(history = session.view()) → 新消息追加进会话
+├─ session.ts          data/sessions/<id>.jsonl，只追加：meta、message、compaction 三种条目
+│  └─ view()           最近一次 compaction 的摘要 + firstKeptId 之后的原始消息；没折叠过就是全部
+├─ context.ts          稳定段：系统提示词，一次启动内不变；可变段：[now: 2026-12-14 周一 16:25 Asia/Shanghai] 拼在用户消息前面
+└─ compact.ts          上下文超过阈值（默认窗口 80%）时折叠
+   ├─ contextTokens    最后一次模型回复的真实用量（输入 + 缓存 + 输出）；刚折叠完没有回复时用估算
+   ├─ findCut          从最新往回攒够 keepTokens（默认 20000），停在用户消息上，工具调用和结果不拆开，最后一轮整轮保留
+   ├─ summarize        一次模型调用，六节：Goal、Constraints & preferences、Progress、Key decisions、Next steps、Critical context；上次的摘要一起合并
+   └─ 保护             摘要不比原文短就不存，这次启动内不再自动折
+```
+
+会话文件的样子，原始消息永远不删，模型看到的是 c15 的摘要加上 m14 之后的原文：
+
+```
+{"type":"meta","id":"a5e6bb8b","ts":...,"model":"turing/gpt-5.4-mini"}
+{"type":"message","id":"m1","ts":...,"message":{"role":"user","content":"[now: 2026-12-14 周一 16:25 Asia/Shanghai]\n我叫阿明…"}}
+…
+{"type":"compaction","id":"c15","ts":...,"summary":"## Goal\n- 为阿明的 komo 项目…","firstKeptId":"m14","tokensBefore":2041,"tokensAfter":...}
+```
+
+阈值可以用 `KOMO_COMPACT_TOKENS`、`KOMO_KEEP_TOKENS` 调小来演示；`/compact` 手动折，`/sessions` 列最近的会话。阈值比较的是含系统提示词和工具定义的真实用量，`keepTokens` 只算消息本身。
+
+在 Langfuse 里，同一个会话重启多少次都在同一个 Session 下，折叠是夹在两轮之间的一条 compact trace：
+
+```
+Session cli:a5e6bb8b
+├─ turn        第一次启动
+├─ turn
+├─ turn
+├─ turn        第二次启动（--continue）
+├─ compact     第三次启动，这一轮之前先折叠；属性 komo.tokens_before / komo.tokens_after / komo.messages_summarized
+│  └─ generation   摘要调用：输入是被折掉的消息，输出是摘要
+└─ turn        折叠后缓存命中仍在（系统提示词和工具定义没变）
 ```

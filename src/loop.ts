@@ -2,6 +2,7 @@
  * agent 循环：调模型 → 有工具调用就执行、把结果塞回去再调 → 没有工具调用就是这一轮的回复。
  *
  *   history   之前几轮的消息（用户、助手、工具结果），这一轮接着往后加
+ *   context   可变段，拼在这一轮用户消息前面（例如当前时间）；trace 的输入只记用户原话
  *   maxSteps  一轮最多调几次模型，防止来回调工具停不下来
  *   onEvent   文本增量和工具开始、结束，给命令行或网页实时显示
  *
@@ -25,6 +26,7 @@ export interface TurnInput {
   system: string;
   history: Message[];
   user: string;
+  context?: string;
   tools: ToolDef[];
   maxSteps?: number;
   sessionId?: string;
@@ -63,7 +65,8 @@ export function runTurn(input: TurnInput): Promise<TurnResult> {
 async function loop(input: TurnInput, traceId: string): Promise<TurnResult> {
   const { brain, tools } = input;
   const maxSteps = input.maxSteps ?? 12;
-  const messages: Message[] = [...input.history, { role: "user", content: input.user, timestamp: Date.now() }];
+  const content = input.context ? `${input.context}\n${input.user}` : input.user;
+  const messages: Message[] = [...input.history, { role: "user", content, timestamp: Date.now() }];
   const usage: TurnUsage = { input: 0, cacheRead: 0, output: 0 };
   const ctx: ToolContext = { now: input.now ?? (() => new Date()), signal: input.signal };
   const piTools = tools.map(toTool);
