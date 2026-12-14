@@ -10,7 +10,10 @@
   "scripts": {
     "chat": "node --env-file-if-exists=.env --import tsx src/cli.ts",
     "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "obs:up": "docker compose up -d --wait",
+    "obs:down": "docker compose down",
+    "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.84.2",

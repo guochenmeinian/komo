@@ -6,9 +6,13 @@ komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://
 
 ```bash
 npm install
+npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界面 http://localhost:3200，账号密码见 docker-compose.yml
 npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
 npm test
+npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
+
+`.env` 要有 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`（或 `KOMO_MODEL`），以及 `LANGFUSE_HOST=http://localhost:3200` 和 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`。Langfuse 第一次启动时用这对 key 建项目 komo，没写就用 `pk-lf-komo-local` / `sk-lf-komo-local`。
 
 ## 迭代
 
