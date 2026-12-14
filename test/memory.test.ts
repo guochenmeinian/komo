@@ -121,3 +121,11 @@ test("记忆只在变了的时候放进 <context>；去掉 <context> 后只剩�
   assert.deepEqual(texts, ["帮我订餐"]);
   assert.ok(!quoteFound("用户叫阿明", texts));
 });
+
+test("运行中记忆目录被挪走：下次写入时补建目录，不报错", () => {
+  const mem = newMemory();
+  mem.add({ text: "用户喜欢喝茶", quote: "喜欢喝茶" }, DAY);
+  rmSync(mem.dir, { recursive: true });
+  assert.equal(mem.add({ text: "用户住在杭州", quote: "住在杭州" }, DAY).id, "m1");
+  assert.ok(readFileSync(mem.file, "utf8").includes("用户住在杭州"));
+});

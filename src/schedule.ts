@@ -9,7 +9,8 @@
  *   重复    everyMinutes：0 只跑一次，60 每小时，1440 每天，10080 每周
  *   错过    komo 没开着时到期的：一次性的开机后补跑一次，重复的只补一次、然后排到下一个未来的时间
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDef } from "./tools.js";
 
@@ -60,7 +61,10 @@ export class Scheduler {
     this.tasks = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Task[]) : [];
   }
 
-  private save() { writeFileSync(this.file, `${JSON.stringify(this.tasks, null, 2)}\n`); }
+  private save() {
+    mkdirSync(dirname(this.file), { recursive: true });
+    writeFileSync(this.file, `${JSON.stringify(this.tasks, null, 2)}\n`);
+  }
 
   list(): readonly Task[] { return [...this.tasks].sort((a, b) => a.next.localeCompare(b.next)); }
 

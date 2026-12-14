@@ -48,6 +48,7 @@ export class Memory {
   find(id: string) { return this.list.find((f) => f.id === id); }
 
   private save() {
+    mkdirSync(this.dir, { recursive: true }); // 目录可能在运行中被人挪走或删掉
     writeFileSync(this.file, `# komo memory\n\n${this.list.map(Memory.line).join("\n")}${this.list.length ? "\n" : ""}`);
   }
 
@@ -74,7 +75,7 @@ export class Memory {
     const f = this.find(id);
     if (!f) throw new Error(`no memory with id ${id}`);
     this.list = this.list.filter((x) => x.id !== id);
-    this.save();
+    this.save(); // save 里会补建目录
     appendFileSync(this.archive, `${Memory.line(f)}  ✗ ${now.toISOString().slice(0, 10)} ${clean(reason)}\n`);
     return f;
   }
