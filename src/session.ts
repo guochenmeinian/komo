@@ -91,12 +91,15 @@ export class Session {
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** 数据目录：KOMO_DATA_DIR，默认仓库里的 data/（不进 git） */
+export const dataDir = (env: NodeJS.ProcessEnv = process.env) => (env.KOMO_DATA_DIR ? resolve(env.KOMO_DATA_DIR) : join(REPO, "data"));
+
 export class SessionStore {
   readonly dir: string;
 
   /** dir 默认 KOMO_DATA_DIR/sessions，KOMO_DATA_DIR 默认仓库里的 data/ */
   constructor(dir?: string, env: NodeJS.ProcessEnv = process.env) {
-    this.dir = dir ?? join(env.KOMO_DATA_DIR ? resolve(env.KOMO_DATA_DIR) : join(REPO, "data"), "sessions");
+    this.dir = dir ?? join(dataDir(env), "sessions");
     mkdirSync(this.dir, { recursive: true });
   }
 

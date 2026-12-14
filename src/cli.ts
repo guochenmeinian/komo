@@ -1,7 +1,7 @@
 /**
  * 命令行对话：读一行、跑一轮、流式打印。每个会话存成 data/sessions/<id>.jsonl，Langfuse session 是 cli:<id>。
  * 启动时连 MCP 服务（现在只有文件系统，根目录见 fsRoot），它们的工具和内置工具放在一起。
- * 每轮开始前检查上下文大小，超过阈值先折叠（见 compact.ts）。
+ * 每轮开始前检查上下文大小，超过阈值先折叠（见 compact.ts）；每轮结束后从这一轮里抽取记忆（见 memory.ts）。
  *
  *   npm run chat                    新会话
  *   npm run chat -- --continue      接着最近一个会话
@@ -10,15 +10,18 @@
  *   /new        开新会话
  *   /sessions   最近的会话
  *   /compact    马上折叠一次
+ *   /memory     看记忆
  *   /exit       退出
  */
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { compact, compactionSettings, contextTokens, type CompactResult } from "./compact.js";
-import { stableSystem, turnContext } from "./context.js";
+import { MemoryInjector, stableSystem, turnContext, userTextsOf } from "./context.js";
 import { runTurn } from "./loop.js";
 import { filesystemServer, fsRoot, loadMcp } from "./mcp.js";
+import { extractMemories, Memory, memoryTools, type MemoryEvent } from "./memory.js";
 import { brainFromEnv } from "./model.js";
-import { SessionStore, type Session } from "./session.js";
+import { dataDir, SessionStore, type Session } from "./session.js";
 import { BUILTIN_TOOLS } from "./tools.js";
 import { initTracing, shutdownTracing } from "./trace.js";
 import { c, fmtTokens, Indenter, link, Spinner, statusLine, toolCallLine, toolResultLines, traceUrl } from "./ui.js";
@@ -27,7 +30,19 @@ const argv = process.argv.slice(2);
 const brain = brainFromEnv();
 const root = fsRoot();
 const mcp = await loadMcp([filesystemServer(root)]);
-const tools = [...BUILTIN_TOOLS, ...mcp.tools];
+const memory = new Memory(join(dataDir(), "memory"));
+const injector = new MemoryInjector(memory);
+const extractOn = process.env.KOMO_MEMORY_EXTRACT !== "0";
+let currentLine = "";
+const memEvents: MemoryEvent[] = [];
+const tools = [
+  ...BUILTIN_TOOLS,
+  ...memoryTools({
+    memory, userTexts: () => [...userTextsOf(session.view().messages), currentLine], sessionId: () => session.id,
+    onChange: (e) => memEvents.push(e),
+  }),
+  ...mcp.tools,
+];
 const system = stableSystem({ fsRoot: root });
 const settings = compactionSettings(brain);
 const store = new SessionStore();
@@ -60,6 +75,13 @@ function printCompact(r: CompactResult) {
   } else say(c.gray(`  ⟳ 没折叠：${r.reason}（上下文 ${fmtTokens(r.tokensBefore)}）`));
 }
 
+function printMemory(e: MemoryEvent) {
+  const via = c.gray(e.via === "tool" ? " · 工具" : " · 轮后抽取");
+  if (e.type === "added") say(`  ${c.green("⊕")} ${c.green(`记住 ${e.fact.id}`)} ${e.fact.text}${via}`);
+  else if (e.type === "forgot") say(`  ${c.yellow("⊖")} ${c.yellow(`忘掉 ${e.fact.id}`)} ${e.fact.text} ${c.gray(`（${e.reason}）`)}${via}`);
+  else say(c.gray(`  ⊘ 没记 ${e.text || "(空)"}：原话里找不到「${e.quote}」${e.via === "tool" ? " · 工具" : " · 轮后抽取"}`));
+}
+
 async function runCompact(force: boolean) {
   const spin = new Spinner();
   try {
@@ -67,6 +89,7 @@ async function runCompact(force: boolean) {
     const r = await compact({ brain, session, settings, sessionId: `cli:${session.id}`, force });
     spin.stop();
     if (r.status === "skipped" && r.reason === "summary not smaller") autoCompactOff = true;
+    if (r.status === "done") injector.reset(); // 摘要里不一定有记忆，下一轮重新放
     if (force || r.status === "done" || r.reason !== "under threshold") printCompact(r);
   } catch (e) {
     spin.stop();
@@ -85,7 +108,8 @@ say(`  ${c.cyan("◆")} ${c.bold("komo")}  ${c.gray(brain.model.id)}`);
 say(c.gray(`    ${describe(session)}`));
 say(c.gray(`    工具 ${tools.length}（内置 ${BUILTIN_TOOLS.length}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}）· 文件 ${root.split("/").pop()}/ · 折叠阈值 ${fmtTokens(settings.triggerTokens)}`));
 say(c.gray(`    ${traced ? `Langfuse ${link(ui!, ui)}` : "未接 Langfuse"}`));
-say(c.gray("    /new 新会话 · /sessions 最近会话 · /compact 折叠 · /exit 退出"));
+say(c.gray(`    记忆 ${memory.facts.length} 条${extractOn ? "，每轮后自动抽取" : "，自动抽取已关"}`));
+say(c.gray("    /new 新会话 · /sessions 最近会话 · /compact 折叠 · /memory 记忆 · /exit 退出"));
 for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
 ask();
 for await (const raw of rl) {
@@ -93,7 +117,14 @@ for await (const raw of rl) {
   if (!tty) say(line);
   if (!line) { ask(); continue; }
   if (line === "/exit") break;
-  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; say(c.gray(`  新会话 ${session.id}`)); ask(); continue; }
+  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; injector.reset(); say(c.gray(`  新会话 ${session.id}`)); ask(); continue; }
+  if (line === "/memory") {
+    memory.load();
+    if (!memory.facts.length) say(c.gray("  （还没有记忆）"));
+    for (const f of memory.facts) say(`  ${c.cyan(f.id)} ${f.text} ${c.gray(`← "${f.quote}" · ${f.date}`)}`);
+    say(c.gray(`  ${memory.file}`));
+    ask(); continue;
+  }
   if (line === "/sessions") {
     for (const s of store.list().slice(0, 8)) say(`  ${s.id === session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
     ask(); continue;
@@ -103,6 +134,8 @@ for await (const raw of rl) {
   say();
   if (!autoCompactOff) await runCompact(false);
   const history = session.view().messages;
+  currentLine = line;
+  memEvents.length = 0;
   const spin = new Spinner();
   const text = new Indenter(out);
   let textOpen = false, afterTool = false;
@@ -110,7 +143,7 @@ for await (const raw of rl) {
   const t0 = Date.now();
   spin.start();
   const r = await runTurn({
-    brain, system, history, user: line, context: turnContext(new Date()), tools, sessionId: `cli:${session.id}`,
+    brain, system, history, user: line, context: turnContext({ now: new Date(), memory: injector.next() }), tools, sessionId: `cli:${session.id}`,
     onEvent: (e) => {
       if (e.type === "text") {
         spin.stop();
@@ -140,6 +173,18 @@ for await (const raw of rl) {
     steps: r.steps, ms: Date.now() - t0, input: r.usage.input, cacheRead: r.usage.cacheRead, output: r.usage.output,
     context: contextTokens(session.view()), contextLimit: settings.triggerTokens, traceId: r.traceId, traceUrl: traceUrl(r.traceId),
   })}`);
+  // 轮后抽取：这一轮已经用工具记过东西就跳过，免得重复
+  if (extractOn && !r.error && !memEvents.some((e) => e.via === "tool" && e.type !== "rejected")) {
+    const spin2 = new Spinner();
+    spin2.start("整理记忆");
+    try {
+      memEvents.push(...await extractMemories({ brain, memory, user: line, reply: r.reply, sessionId: `cli:${session.id}` }));
+    } catch (e) {
+      say(c.red(`  ✗ 记忆抽取失败：${e instanceof Error ? e.message : String(e)}`));
+    }
+    spin2.stop();
+  }
+  memEvents.forEach(printMemory);
   ask();
 }
 rl.close();

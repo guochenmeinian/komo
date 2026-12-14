@@ -110,3 +110,35 @@ Session cli:a5e6bb8b
 │  └─ generation   摘要调用：输入是被折掉的消息，输出是摘要
 └─ turn        折叠后缓存命中仍在（系统提示词和工具定义没变）
 ```
+
+## v3
+
+```
+cli.ts                 每轮：<context> 里放时间，记忆变了才附上记忆 → runTurn → 这一轮没用工具记过东西就做轮后抽取
+├─ memory.ts           data/memory/MEMORY.md，一条一行：- m5 [2026-12-14] 用户平时住在杭州 ← "其实我上个月搬去杭州了" (ab612016)
+│  ├─ remember         对话中的工具：fact、quote（用户原话）、replaces（替换哪条）
+│  ├─ forget           对话中的工具：id、reason；忘掉的移进 archive.md
+│  ├─ extractMemories  轮后一次不带工具的模型调用，输入是现有记忆和这一轮的问答，输出 {"facts":[{text, quote, replaces?}]}
+│  └─ quoteFound       原话检查：去掉空白后必须是用户某句话的子串，对不上就拒，工具和抽取都过这一关
+└─ context.ts          <context> 块拼在用户消息前面；MemoryInjector 记着这个会话放过哪个版本，没变就不再放，折叠后重放
+```
+
+记忆不放系统提示词，放在变了之后的那一条用户消息前面，系统提示词照样命中缓存。原话检查只看去掉 `<context>` 之后的用户原话，所以模型不能拿记忆块里的字冒充原话。id 永不复用，归档里用过的也算。`KOMO_MEMORY_EXTRACT=0` 关掉轮后抽取，`/memory` 看当前记忆。
+
+一个例子：第一个会话说"我叫阿明，对花生过敏，平时住在上海"，模型调了三次 `remember`；`/new` 开新会话问"我叫什么？给我推荐一个零食"，答"你叫阿明"，推荐的是海苔；再说"其实我上个月搬去杭州了"，`remember` 带 `replaces=m3`，上海那条进了 archive.md；让它写周末计划时顺口提到"我女儿朵朵喜欢画画"，模型没调工具，轮后抽取记下了 m6、m7。
+
+在 Langfuse 里，轮后抽取是同一个 Session 里紧跟在 turn 后面的一条 memory trace：
+
+```
+Session cli:ab612016
+├─ turn            我叫什么？给我推荐一个零食
+├─ memory          输出 []，这一轮没有值得记的
+│  └─ generation
+├─ turn            其实我上个月搬去杭州了
+│  ├─ generation
+│  ├─ remember     source: memory，参数里有 replaces=m3
+│  └─ generation
+├─ turn            帮我写周末计划…我女儿朵朵喜欢画画
+└─ memory          komo.memory.added=2，komo.memory.rejected=0；输出里每条事实带原话
+   └─ generation
+```

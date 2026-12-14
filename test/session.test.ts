@@ -137,16 +137,17 @@ test("上下文大小：有模型回复就用它的真实用量，刚折叠完�
   assert.equal(contextTokens(s.view()), estimateMessages(s.view().messages));
 });
 
-test("可变段：时间行拼在用户消息前面交给模型，trace 输入只记原话", async () => {
-  assert.equal(turnContext(new Date("2026-12-14T08:04:00Z")), "[now: 2026-12-14 周一 16:04 Asia/Shanghai]");
+test("可变段：<context> 拼在用户消息前面交给模型，trace 输入只记原话", async () => {
+  const ctx = turnContext({ now: new Date("2026-12-14T08:04:00Z") });
+  assert.equal(ctx, "<context>\nnow: 2026-12-14 周一 16:04 Asia/Shanghai\n</context>");
   const exporter = new InMemorySpanExporter();
   initTracing({}, new SimpleSpanProcessor(exporter));
   try {
     const { brain, faux } = fakeBrain();
     let seen: Context | null = null;
-    faux.setResponses([(ctx) => { seen = ctx; return a("周一"); }]);
-    await runTurn({ brain, system: "s", history: [], user: "今天周几", context: "[now: 2026-12-14 周一 16:04 Asia/Shanghai]", tools: BUILTIN_TOOLS });
-    assert.equal(seen!.messages[0].content, "[now: 2026-12-14 周一 16:04 Asia/Shanghai]\n今天周几");
+    faux.setResponses([(c) => { seen = c; return a("周一"); }]);
+    await runTurn({ brain, system: "s", history: [], user: "今天周几", context: ctx, tools: BUILTIN_TOOLS });
+    assert.equal(seen!.messages[0].content, `${ctx}\n今天周几`);
     assert.equal(seen!.systemPrompt, "s");
     assert.equal(exporter.getFinishedSpans().find((x) => x.name === "turn")!.attributes["langfuse.trace.input"], "今天周几");
   } finally {
