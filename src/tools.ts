@@ -15,6 +15,8 @@ export interface ToolDef<P extends TSchema = any> {
   name: string;
   description: string;
   parameters: P;
+  /** 工具从哪来：内置不写，MCP 是 mcp:<server>；记到 tool 观测的 metadata 里 */
+  source?: string;
   run: (args: Static<P>, ctx: ToolContext) => Promise<string> | string;
 }
 

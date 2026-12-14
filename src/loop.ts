@@ -105,8 +105,9 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
     const m = await s.result();
     span.setAttributes({
       "langfuse.observation.output": json(m.content),
-      "langfuse.observation.usage_details": JSON.stringify({ input: m.usage.input - m.usage.cacheRead, input_cached_tokens: m.usage.cacheRead, output: m.usage.output }),
-      "gen_ai.usage.input_tokens": m.usage.input, "gen_ai.usage.output_tokens": m.usage.output,
+      // pi-ai 的 usage.input 已经不含缓存命中的部分，不要再减 cacheRead
+      "langfuse.observation.usage_details": JSON.stringify({ input: m.usage.input, input_cached_tokens: m.usage.cacheRead, output: m.usage.output }),
+      "gen_ai.usage.input_tokens": m.usage.input + m.usage.cacheRead, "gen_ai.usage.output_tokens": m.usage.output,
     });
     if (m.stopReason === "error") {
       span.setAttributes({ "langfuse.observation.level": "ERROR", "langfuse.observation.status_message": (m.errorMessage ?? "").slice(0, 500) });
@@ -120,6 +121,7 @@ function callTool(input: TurnInput, call: ToolCall, ctx: ToolContext, piTools: R
   return inSpan(`tool ${call.name}`, {
     "langfuse.observation.type": "tool", "gen_ai.tool.name": call.name, "komo.step": step,
     "langfuse.observation.input": json(call.arguments),
+    "langfuse.observation.metadata.source": input.tools.find((t) => t.name === call.name)?.source ?? "builtin",
   }, async (span) => {
     input.onEvent?.({ type: "tool_start", id: call.id, name: call.name, args: call.arguments });
     let ok = true;

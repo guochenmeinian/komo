@@ -6,7 +6,7 @@ komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://
 
 ```bash
 npm install
-npm run chat          # 命令行对话，模型和 Langfuse 读 .env
+npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
 npm test
 ```
 
@@ -38,5 +38,31 @@ cli.ts            读一行 → runTurn → 流式打印 → 历史接着用
 turn                trace：session、用户输入、最终回复
 ├─ generation       每次模型调用：输入消息、输出、token 用量、首 token 时间
 ├─ get_time         tool 观测，名字取 gen_ai.tool.name：参数、结果、是否出错
+└─ generation
+```
+
+## v1
+
+```
+cli.ts              启动时 fsRoot() → loadMcp([filesystemServer(root)]) → 内置工具和 MCP 工具合在一起交给 runTurn
+└─ loadMcp          mcp.ts：每个服务一个子进程（stdio），并行连，连不上的记下错误跳过
+   └─ connectMcp    client.connect → listTools（翻页）→ 每个工具变成 ToolDef
+      ├─ name        <server>__<tool>，例如 fs__write_file
+      ├─ parameters  服务给的 JSON Schema 原样用，validateToolCall 照样校验和转类型
+      └─ run         callTool → 文本内容用换行拼起来；isError 就抛，循环把错误交回模型
+```
+
+文件系统服务是官方的 `@modelcontextprotocol/server-filesystem`，根目录取 `KOMO_FS_ROOT`，没给就是仓库里的 `sandbox/`，家目录和它的上级目录直接拒绝。测试用 SDK 的 `InMemoryTransport` 接一个进程内的假服务，不起子进程也不走网络。
+
+在 Langfuse 里还是一轮一条 trace，MCP 工具和内置工具一样是 tool 观测，名字带服务前缀，metadata 里的 `source` 区分来源：
+
+```
+turn
+├─ generation
+├─ fs__list_directory   source: mcp:fs
+├─ generation
+├─ get_time             source: builtin
+├─ generation
+├─ fs__write_file       source: mcp:fs
 └─ generation
 ```

@@ -97,6 +97,7 @@ test("trace：一轮一条，turn 下面是 generation、tool、generation，带
   initTracing({}, new SimpleSpanProcessor(exporter));
   try {
     const { brain, faux } = fakeBrain();
+    brain.options = { sessionId: "cache" }; // faux 带 sessionId 时模拟缓存，第二次调用会有 cacheRead
     faux.setResponses([
       fauxAssistantMessage([fauxToolCall("calculate", { expression: "1+1" })], { stopReason: "toolUse" }),
       fauxAssistantMessage([fauxText("2")]),
@@ -110,7 +111,11 @@ test("trace：一轮一条，turn 下面是 generation、tool、generation，带
       .sort((a, b) => Number(a.startTime[1]) - Number(b.startTime[1]) || a.startTime[0] - b.startTime[0]);
     assert.deepEqual(kids.map((s) => [s.name, s.attributes["langfuse.observation.type"]]),
       [["generation", "generation"], ["tool calculate", "tool"], ["generation", "generation"]]);
-    assert.ok(JSON.parse(String(kids[0].attributes["langfuse.observation.usage_details"])).output >= 0);
+    // pi-ai 的 usage.input 本来就不含 cacheRead，报给 Langfuse 时不能再减一次
+    const u = kids.filter((s) => s.name === "generation").map((s) => JSON.parse(String(s.attributes["langfuse.observation.usage_details"])));
+    assert.ok(u[1].input_cached_tokens > 0, JSON.stringify(u));
+    assert.deepEqual([u[0].input + u[1].input, u[0].input_cached_tokens + u[1].input_cached_tokens, u[0].output + u[1].output],
+      [r.usage.input, r.usage.cacheRead, r.usage.output]);
   } finally {
     await shutdownTracing();
   }
