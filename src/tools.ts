@@ -1,0 +1,45 @@
+/**
+ * 工具：名字、说明、参数（TypeBox 写的 JSON Schema，模型看到的就是它）、run。
+ * run 返回字符串，出错就抛，循环会把错误当成工具结果交回模型，让它自己改。
+ */
+import { Type, type Static, type TSchema, type Tool } from "@earendil-works/pi-ai";
+
+export interface ToolContext {
+  /** 当前时间；测试里可以固定 */
+  now: () => Date;
+  signal?: AbortSignal;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface ToolDef<P extends TSchema = any> {
+  name: string;
+  description: string;
+  parameters: P;
+  run: (args: Static<P>, ctx: ToolContext) => Promise<string> | string;
+}
+
+/** 写工具时用它，参数类型从 schema 推出来 */
+export const defineTool = <P extends TSchema>(t: ToolDef<P>): ToolDef => t;
+
+export const toTool = (t: ToolDef): Tool => ({ name: t.name, description: t.description, parameters: t.parameters });
+
+export const getTime = defineTool({
+  name: "get_time",
+  description: "Get the current date and time, optionally in a given IANA timezone such as Asia/Shanghai.",
+  parameters: Type.Object({ timezone: Type.Optional(Type.String({ description: "IANA timezone, default Asia/Shanghai" })) }),
+  run: ({ timezone }, ctx) => ctx.now().toLocaleString("zh-CN", { timeZone: timezone || "Asia/Shanghai", dateStyle: "full", timeStyle: "short" }),
+});
+
+export const calculate = defineTool({
+  name: "calculate",
+  description: "Evaluate an arithmetic expression with + - * / % ** and parentheses, e.g. (54 + 12.5) / 3.",
+  parameters: Type.Object({ expression: Type.String() }),
+  run: ({ expression }) => {
+    if (!/^[\d\s+\-*/%.()]+$/.test(expression)) throw new Error("only numbers, spaces and + - * / % ** ( ) are allowed");
+    const v = Function(`"use strict"; return (${expression});`)() as unknown;
+    if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`not a finite number: ${String(v)}`);
+    return String(v);
+  },
+});
+
+export const BUILTIN_TOOLS: ToolDef[] = [getTime, calculate];
