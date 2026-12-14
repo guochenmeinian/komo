@@ -24,7 +24,7 @@ import { brainFromEnv } from "./model.js";
 import { dataDir, SessionStore, type Session } from "./session.js";
 import { BUILTIN_TOOLS } from "./tools.js";
 import { initTracing, shutdownTracing } from "./trace.js";
-import { c, fmtTokens, Indenter, link, Spinner, statusLine, toolCallLine, toolResultLines, traceUrl } from "./ui.js";
+import { c, fmtTokens, header, Indenter, link, Spinner, statusLine, toolCallLine, toolResultLines, traceUrl } from "./ui.js";
 
 const argv = process.argv.slice(2);
 const brain = brainFromEnv();
@@ -65,13 +65,13 @@ let autoCompactOff = false;
 
 const describe = (s: Session) => {
   const v = s.view();
-  return `会话 ${c.bold(s.id)} · ${s.messageCount} 条消息${v.compaction ? ` · 已折叠，保留 ${v.kept.length} 条原文` : ""} · 上下文 ${fmtTokens(contextTokens(v))}`;
+  return `${c.bold(s.id)} · ${s.messageCount} 条消息${v.compaction ? ` · 已折叠，保留 ${v.kept.length} 条原文` : ""} · 上下文 ${fmtTokens(contextTokens(v))} / ${fmtTokens(settings.triggerTokens)}`;
 };
 
 function printCompact(r: CompactResult) {
   if (r.status === "done") {
     say(c.magenta(`  ⟳ 折叠 ${r.summarized} 条消息 → 摘要 · 保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}`) +
-      c.gray(` · trace ${link(c.blue(r.traceId.slice(0, 8)), traceUrl(r.traceId))}`));
+      c.gray(` · 追踪 ${link(c.blue(r.traceId.slice(0, 8)), traceUrl(r.traceId))}`));
   } else say(c.gray(`  ⟳ 没折叠：${r.reason}（上下文 ${fmtTokens(r.tokensBefore)}）`));
 }
 
@@ -103,13 +103,19 @@ rl.setPrompt(`\n${c.cyan(c.bold("›"))} `);
 // 逐行读：交互输入和管道输入（一次给好几行）都能用；跑一轮的时候后面的行先排着
 const ask = () => rl.prompt();
 
+const home = process.env.HOME ?? "";
+const tilde = (p: string) => (home && p.startsWith(home) ? `~${p.slice(home.length)}` : p);
+const memToolCount = tools.filter((t) => t.source === "memory").length;
 say();
-say(`  ${c.cyan("◆")} ${c.bold("komo")}  ${c.gray(brain.model.id)}`);
-say(c.gray(`    ${describe(session)}`));
-say(c.gray(`    工具 ${tools.length}（内置 ${BUILTIN_TOOLS.length}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}）· 文件 ${root.split("/").pop()}/ · 折叠阈值 ${fmtTokens(settings.triggerTokens)}`));
-say(c.gray(`    ${traced ? `Langfuse ${link(ui!, ui)}` : "未接 Langfuse"}`));
-say(c.gray(`    记忆 ${memory.facts.length} 条${extractOn ? "，每轮后自动抽取" : "，自动抽取已关"}`));
-say(c.gray("    /new 新会话 · /sessions 最近会话 · /compact 折叠 · /memory 记忆 · /exit 退出"));
+header("komo", [
+  ["模型", brain.model.id],
+  ["会话", describe(session)],
+  ["工具", `${tools.length} 个 · 内置 ${BUILTIN_TOOLS.length} · 记忆 ${memToolCount}${mcp.connections.map((m) => ` · ${m.name === "fs" ? "文件" : m.name} ${m.tools.length}`).join("")}`],
+  ["文件", tilde(root)],
+  ["记忆", `${memory.facts.length} 条 · ${extractOn ? "每轮结束后自动整理" : "自动整理已关闭"}`],
+  ["追踪", traced ? link(ui!, ui) : "未连接"],
+  ["命令", c.gray("/new 新会话  /sessions 会话列表  /compact 折叠  /memory 记忆  /exit 退出")],
+]).forEach((l) => say(l));
 for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
 ask();
 for await (const raw of rl) {
@@ -129,7 +135,7 @@ for await (const raw of rl) {
     for (const s of store.list().slice(0, 8)) say(`  ${s.id === session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
     ask(); continue;
   }
-  if (line === "/compact") { say(); await runCompact(true); say(c.gray(`  ${describe(session)}`)); ask(); continue; }
+  if (line === "/compact") { say(); await runCompact(true); say(c.gray(`  会话 ${describe(session)}`)); ask(); continue; }
 
   say();
   if (!autoCompactOff) await runCompact(false);

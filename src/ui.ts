@@ -10,7 +10,7 @@
  *
  *   sandbox 里有这两个文件：…
  *
- *   ── 2 步 · 3.4s · 输入 605 · 缓存 2.8k (82%) · 输出 50 · 上下文 2.0k/102k · trace ee46b7b2 ──
+ *   ── 2 步 · 3.4s · 输入 605 · 缓存 2.8k (82%) · 输出 50 · 上下文 2.0k/102k · 追踪 ee46b7b2 ──
  */
 
 const env = process.env;
@@ -81,10 +81,24 @@ export function statusLine(s: TurnStats): string {
     `${s.steps} 步`, `${(s.ms / 1000).toFixed(1)}s`,
     `输入 ${fmtTokens(s.input)}`, `缓存 ${fmtTokens(s.cacheRead)} (${hit}%)`, `输出 ${fmtTokens(s.output)}`,
     ctxPct >= 0.8 ? c.yellow(ctx) : ctx,
-    `trace ${link(c.blue(s.traceId.slice(0, 8)), s.traceUrl)}`,
+    `追踪 ${link(c.blue(s.traceId.slice(0, 8)), s.traceUrl)}`,
   ];
   // 里面嵌的颜色结束时会回到默认色，换成回到灰色，整行才是暗的
   return c.gray(`── ${parts.join(" · ")} ──`.replaceAll("\x1b[39m", "\x1b[90m"));
+}
+
+/** 终端里的显示宽度：中日韩字符占两格 */
+export const width = (s: string) => [...stripAnsi(s)].reduce((n, ch) => n + (ch.codePointAt(0)! >= 0x2e80 ? 2 : 1), 0);
+
+/**
+ * 启动时的信息块：一行一项，标签对齐
+ *   ◆ komo
+ *     模型  turing/gpt-5.4-mini
+ *     会话  ab612016 · 4 条消息 · 上下文 2.0k / 102k
+ */
+export function header(title: string, rows: [string, string][]): string[] {
+  const w = Math.max(...rows.map(([k]) => width(k)));
+  return [`  ${c.cyan("◆")} ${c.bold(title)}`, ...rows.map(([k, v]) => `    ${c.gray(k + " ".repeat(w - width(k)))}  ${v}`)];
 }
 
 /** 流式文本：每行前面缩进两格 */
