@@ -21,6 +21,7 @@ import { brainFromEnv } from "./model.js";
 import { SessionStore, type Session } from "./session.js";
 import { BUILTIN_TOOLS } from "./tools.js";
 import { initTracing, shutdownTracing } from "./trace.js";
+import { c, fmtTokens, Indenter, link, Spinner, statusLine, toolCallLine, toolResultLines, traceUrl } from "./ui.js";
 
 const argv = process.argv.slice(2);
 const brain = brainFromEnv();
@@ -33,6 +34,8 @@ const store = new SessionStore();
 
 const traced = initTracing();
 const ui = process.env.LANGFUSE_UI || process.env.LANGFUSE_HOST;
+const out = (s: string) => process.stdout.write(s);
+const say = (s = "") => out(`${s}\n`);
 
 function openSession(): Session {
   const i = argv.indexOf("--session");
@@ -47,58 +50,96 @@ let autoCompactOff = false;
 
 const describe = (s: Session) => {
   const v = s.view();
-  return `session ${s.id} · ${s.messageCount} 条消息${v.compaction ? `（已折叠，保留 ${v.kept.length} 条原文）` : ""} · 上下文约 ${contextTokens(v)} token`;
+  return `会话 ${c.bold(s.id)} · ${s.messageCount} 条消息${v.compaction ? ` · 已折叠，保留 ${v.kept.length} 条原文` : ""} · 上下文 ${fmtTokens(contextTokens(v))}`;
 };
 
 function printCompact(r: CompactResult) {
-  if (r.status === "done") console.log(`  [折叠] ${r.summarized} 条消息 → 摘要，保留 ${r.kept} 条原文 · ${r.tokensBefore} → 约 ${r.tokensAfter} token · trace ${r.traceId}`);
-  else console.log(`  [没折叠] ${r.reason}（约 ${r.tokensBefore} token）`);
+  if (r.status === "done") {
+    say(c.magenta(`  ⟳ 折叠 ${r.summarized} 条消息 → 摘要 · 保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}`) +
+      c.gray(` · trace ${link(c.blue(r.traceId.slice(0, 8)), traceUrl(r.traceId))}`));
+  } else say(c.gray(`  ⟳ 没折叠：${r.reason}（上下文 ${fmtTokens(r.tokensBefore)}）`));
 }
 
 async function runCompact(force: boolean) {
+  const spin = new Spinner();
   try {
+    spin.start("折叠中");
     const r = await compact({ brain, session, settings, sessionId: `cli:${session.id}`, force });
+    spin.stop();
     if (r.status === "skipped" && r.reason === "summary not smaller") autoCompactOff = true;
     if (force || r.status === "done" || r.reason !== "under threshold") printCompact(r);
   } catch (e) {
-    console.log(`  [折叠失败] ${e instanceof Error ? e.message : String(e)}`);
+    spin.stop();
+    say(c.red(`  ✗ 折叠失败：${e instanceof Error ? e.message : String(e)}`));
   }
 }
 
-const rl = createInterface({ input: process.stdin, terminal: false });
+const tty = !!process.stdin.isTTY;
+const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: tty });
+rl.setPrompt(`\n${c.cyan(c.bold("›"))} `);
 // 逐行读：交互输入和管道输入（一次给好几行）都能用；跑一轮的时候后面的行先排着
-const ask = () => process.stdout.write("\n你 › ");
-console.log(`komo · ${brain.model.id}${traced ? ` · Langfuse ${ui}` : " · 未接 Langfuse"}`);
-console.log(`工具 ${tools.length} 个：内置 ${BUILTIN_TOOLS.length}，MCP ${mcp.tools.length}（${mcp.connections.map((c) => `${c.name} ${c.tools.length}`).join("、") || "无"}）· 文件根目录 ${root}`);
-console.log(`${describe(session)} · 折叠阈值 ${settings.triggerTokens}，保留 ${settings.keepTokens}`);
-for (const e of mcp.errors) console.log(`  MCP 没连上 ${e}`);
+const ask = () => rl.prompt();
+
+say();
+say(`  ${c.cyan("◆")} ${c.bold("komo")}  ${c.gray(brain.model.id)}`);
+say(c.gray(`    ${describe(session)}`));
+say(c.gray(`    工具 ${tools.length}（内置 ${BUILTIN_TOOLS.length}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}）· 文件 ${root.split("/").pop()}/ · 折叠阈值 ${fmtTokens(settings.triggerTokens)}`));
+say(c.gray(`    ${traced ? `Langfuse ${link(ui!, ui)}` : "未接 Langfuse"}`));
+say(c.gray("    /new 新会话 · /sessions 最近会话 · /compact 折叠 · /exit 退出"));
+for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
 ask();
 for await (const raw of rl) {
   const line = raw.trim();
-  if (!process.stdin.isTTY) process.stdout.write(`${line}\n`);
+  if (!tty) say(line);
   if (!line) { ask(); continue; }
   if (line === "/exit") break;
-  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; console.log(`新会话 ${session.id}`); ask(); continue; }
+  if (line === "/new") { session = store.create(brain.model.id); autoCompactOff = false; say(c.gray(`  新会话 ${session.id}`)); ask(); continue; }
   if (line === "/sessions") {
-    for (const s of store.list().slice(0, 8)) console.log(`  ${s.id}  ${s.mtime.toLocaleString("zh-CN")}${s.id === session.id ? "  ← 当前" : ""}`);
+    for (const s of store.list().slice(0, 8)) say(`  ${s.id === session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
     ask(); continue;
   }
-  if (line === "/compact") { await runCompact(true); console.log(`  ${describe(session)}`); ask(); continue; }
+  if (line === "/compact") { say(); await runCompact(true); say(c.gray(`  ${describe(session)}`)); ask(); continue; }
 
+  say();
   if (!autoCompactOff) await runCompact(false);
   const history = session.view().messages;
-  process.stdout.write("komo › ");
+  const spin = new Spinner();
+  const text = new Indenter(out);
+  let textOpen = false, afterTool = false;
+  const args = new Map<string, unknown>(); // tool_end 不带参数，从 tool_start 记下来
+  const t0 = Date.now();
+  spin.start();
   const r = await runTurn({
     brain, system, history, user: line, context: turnContext(new Date()), tools, sessionId: `cli:${session.id}`,
     onEvent: (e) => {
-      if (e.type === "text") process.stdout.write(e.delta);
-      if (e.type === "tool_start") process.stdout.write(`\n  · ${e.name}(${JSON.stringify(e.args)})`);
-      if (e.type === "tool_end") process.stdout.write(` → ${e.ok ? "" : "✗ "}${e.output.slice(0, 120)}\n        `);
+      if (e.type === "text") {
+        spin.stop();
+        if (afterTool) { say(); afterTool = false; }
+        textOpen = true; text.write(e.delta); return;
+      }
+      if (e.type === "tool_start") {
+        args.set(e.id, e.args);
+        spin.stop();
+        if (textOpen) { if (!text.fresh) out("\n"); say(); text.reset(); textOpen = false; }
+        spin.start(`运行 ${e.name}`);
+        return;
+      }
+      spin.stop();
+      say(`  ${e.ok ? c.green("⏺") : c.red("⏺")} ${toolCallLine(e.name, args.get(e.id), root)}`);
+      toolResultLines(e.output, e.ok, root).forEach((l, i) => say(`    ${i ? " " : c.gray("⎿")} ${l}`));
+      afterTool = true;
+      spin.start();
     },
   });
+  spin.stop();
+  if (textOpen && !text.fresh) out("\n");
   session.appendMessages(r.messages.slice(history.length));
-  if (r.error) console.log(`\n[${r.stop}] ${r.error}`);
-  console.log(`\n  (${r.steps} 步 · 输入 ${r.usage.input} / 缓存 ${r.usage.cacheRead} / 输出 ${r.usage.output} token · 上下文约 ${contextTokens(session.view())} · trace ${r.traceId})`);
+  if (r.error) say(c.red(`  ✗ [${r.stop}] ${r.error}`));
+  say();
+  say(`  ${statusLine({
+    steps: r.steps, ms: Date.now() - t0, input: r.usage.input, cacheRead: r.usage.cacheRead, output: r.usage.output,
+    context: contextTokens(session.view()), contextLimit: settings.triggerTokens, traceId: r.traceId, traceUrl: traceUrl(r.traceId),
+  })}`);
   ask();
 }
 rl.close();
