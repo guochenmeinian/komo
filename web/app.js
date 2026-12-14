@@ -208,23 +208,86 @@ function select(i) {
   for (const [k, val] of entries) kv.append(el("span", "k", k), el("span", "v", typeof val === "string" ? rel(val) : JSON.stringify(val, null, 2)));
   argBox.appendChild(kv);
   v.appendChild(argBox);
+  const file = fileOf(s.args);
+  if (file && !s.running) {
+    const b = el("button", "ghost open-file", `预览 ${file}`);
+    b.type = "button";
+    b.onclick = () => { switchTab("files"); preview(file); };
+    v.appendChild(b);
+  }
   v.appendChild(el("div", "label", "输出"));
   v.appendChild(el("pre", `term${s.ok || s.running ? "" : " bad"}`, s.running ? "…" : s.output || "(空)"));
 }
 
+// ── 文件页（参考 OpenManus 网页的文件预览；只能看文件目录里的）────────────
+
+/** 工具参数里指向文件目录的路径（写、读、移动的目标），转成相对路径 */
+function fileOf(args) {
+  if (!args || typeof args !== "object" || !S) return null;
+  for (const k of ["destination", "path", "source"]) {
+    const v = args[k];
+    if (typeof v !== "string" || !v.startsWith(S.root + "/")) continue;
+    const r = v.slice(S.root.length + 1);
+    if (r && !r.split("/").some((p) => p.startsWith("."))) return r;
+  }
+  return null;
+}
+
+const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const IMG = /\.(png|jpe?g|gif|webp)$/i;
+const fileUrl = (p) => `/api/file?path=${encodeURIComponent(p)}`;
+
+async function loadFiles() {
+  const r = await fetch("/api/files").then((x) => x.json()).catch(() => ({ files: [] }));
+  const box = $("files");
+  box.textContent = "";
+  $("fileCount").textContent = r.files.length || "";
+  if (!r.files.length) box.appendChild(el("div", "empty", "文件目录还是空的。可以说「在 sandbox 里建一个 todo.md」"));
+  for (const f of r.files) {
+    const row = el("div", "item");
+    const g = el("div", "grow");
+    g.append(el("div", null, f.path), el("div", "sub", `${fmtSize(f.size)} · ${new Date(f.mtime).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`));
+    row.append(el("span", "id", IMG.test(f.path) ? "🖼" : /\.md$/i.test(f.path) ? "📝" : "📄"), g);
+    row.onclick = () => preview(f.path);
+    box.appendChild(row);
+  }
+}
+
+let previewing = null;
+async function preview(path) {
+  previewing = path;
+  $("preview").hidden = false;
+  $("files").classList.add("short");
+  $("previewName").textContent = path;
+  $("previewRaw").href = fileUrl(path);
+  const body = $("previewBody");
+  body.textContent = "";
+  if (IMG.test(path)) { const img = el("img"); img.src = `${fileUrl(path)}&t=${Date.now()}`; body.appendChild(img); $("previewMeta").textContent = ""; return; }
+  const r = await fetch(fileUrl(path));
+  if (!r.ok) { const j = await r.json().catch(() => ({})); body.appendChild(el("div", "note err", `✗ ${j.error || r.status}`)); $("previewMeta").textContent = ""; return; }
+  const text = await r.text();
+  $("previewMeta").textContent = `${text.split("\n").length} 行`;
+  if (/\.(md|markdown)$/i.test(path)) { const d = el("div", "assistant"); d.innerHTML = md(text); body.appendChild(d); }
+  else body.appendChild(el("pre", null, text));
+}
+$("previewClose").onclick = () => { previewing = null; $("preview").hidden = true; $("files").classList.remove("short"); };
+
 function switchTab(name) {
+  if (name === "files") loadFiles();
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === name));
 }
 
 function renderSide() {
   $("model").textContent = S.model;
-  const sel = $("sessions");
-  sel.textContent = "";
+  const list = $("sessions");
+  list.textContent = "";
   for (const s of S.sessions) {
-    const o = el("option", null, `${s.id} · ${new Date(s.mtime).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`);
-    o.value = s.id; o.selected = s.id === S.session.id;
-    sel.appendChild(o);
+    const b = el("button", `sess${s.id === S.session.id ? " on" : ""}`);
+    b.type = "button";
+    b.append(el("div", "t", s.title || "（还没说话）"), el("div", "d", `${s.id} · ${new Date(s.mtime).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${s.messages} 条`));
+    b.onclick = () => { if (s.id !== S.session.id) api("/api/session", { id: s.id }).catch(() => {}); };
+    list.appendChild(b);
   }
   const modes = $("modes");
   modes.textContent = "";
@@ -347,6 +410,8 @@ function onEvent(e) {
       paintTool(s);
       if (steps[current] === s) select(current);
       setActivity("思考中");
+      const f = fileOf(s.args);
+      if (f) { loadFiles(); if (previewing === f) preview(f); }
       return;
     }
     case "approval": closeText(); approvalCard(e); setActivity("等你确认"); return;
@@ -413,7 +478,6 @@ $("composer").addEventListener("submit", async (e) => {
 });
 $("new").onclick = () => api("/api/new").catch(() => {});
 $("compact").onclick = () => api("/api/compact").catch(() => {});
-$("sessions").onchange = (e) => api("/api/session", { id: e.target.value }).catch(() => renderSide());
 $("notify").onclick = async () => {
   if (!("Notification" in window)) return note("err", "这个浏览器不支持通知");
   const p = await Notification.requestPermission();
@@ -426,3 +490,4 @@ $("scrub").oninput = (e) => { follow = Number(e.target.value) === steps.length -
 $("live").onclick = () => { follow = true; select(steps.length - 1); };
 
 connect();
+loadFiles();

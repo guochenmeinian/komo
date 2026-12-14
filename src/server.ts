@@ -10,6 +10,7 @@
  *   POST /api/session      {id}            换到旧会话
  *   POST /api/compact      马上折叠
  *   POST /api/task/cancel  {id}
+ *   GET  /api/files        文件目录里的文件列表；GET /api/file?path=相对路径 预览一个（见 files.ts）
  *
  * 防别的网站借浏览器调用本机接口：Host 必须是 localhost / 127.0.0.1 加本端口（挡 DNS rebinding），
  * POST 必须是 application/json（跨站要先过预检，这里不答预检），带 Origin 时必须和 Host 一致。
@@ -21,6 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { App, AppEvent } from "./app.js";
 import { contextTokens } from "./compact.js";
+import { listFiles, readForPreview } from "./files.js";
 import { MODE_LABEL, MODES, RISK_LABEL, type Answer, type Mode } from "./permission.js";
 import { repeatLabel } from "./schedule.js";
 
@@ -46,7 +48,7 @@ export function snapshot(app: App, o: ServerOptions = {}) {
     root: app.root,
     traceBase: o.traceBase ?? null,
     session: { id: app.session.id, messages: app.session.messageCount, compacted: !!v.compaction, context: contextTokens(v), contextLimit: app.settings.triggerTokens },
-    sessions: app.store.list().slice(0, 20).map((s) => ({ id: s.id, mtime: s.mtime.getTime() })),
+    sessions: app.sessionList(),
     mode: app.perms.mode,
     modes: MODES.map((m) => ({ id: m, label: MODE_LABEL[m] })),
     riskLabels: RISK_LABEL,
@@ -114,6 +116,17 @@ export function komoServer(app: App, o: ServerOptions = {}): Server {
         return;
       }
       if (url.pathname === "/api/state") return send(res, 200, snapshot(app, o));
+      if (url.pathname === "/api/files") return send(res, 200, { files: listFiles(app.root) });
+      if (url.pathname === "/api/file") {
+        try {
+          const f = readForPreview(app.root, url.searchParams.get("path") ?? "");
+          // nosniff + sandbox：就算文件内容像网页，浏览器也不会当网页执行
+          res.writeHead(200, { "content-type": f.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+          return res.end(f.body);
+        } catch (e) {
+          return send(res, 404, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
       return send(res, 404, { error: "not found" });
     }
 

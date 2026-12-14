@@ -9,12 +9,8 @@
 <body>
   <header class="top">
     <div class="brand"><span class="logo">◆</span> komo <span id="model" class="muted"></span></div>
-    <div class="top-mid">
-      <select id="sessions" title="会话"></select>
-      <button id="new" class="ghost" title="开新会话">＋ 新会话</button>
-      <button id="compact" class="ghost" title="马上折叠上下文">折叠</button>
-    </div>
     <div class="top-right">
+      <button id="compact" class="ghost" title="马上折叠上下文">折叠</button>
       <div id="modes" class="seg" title="权限模式"></div>
       <button id="notify" class="ghost icon" title="定时任务到点时发系统通知">🔔</button>
       <a id="langfuse" class="ghost" target="_blank" rel="noopener">Langfuse ↗</a>
@@ -22,6 +18,12 @@
   </header>
 
   <main>
+    <nav class="sidebar">
+      <button id="new" class="new-session" title="开新会话">＋ 新会话</button>
+      <div class="side-label muted">会话</div>
+      <div id="sessions" class="sessions"></div>
+    </nav>
+
     <section class="chat">
       <div id="log" class="log"></div>
       <form id="composer" class="composer">
@@ -39,6 +41,7 @@
         <button data-tab="pc" class="on">komo 的电脑</button>
         <button data-tab="tasks">定时 <span id="taskCount" class="count"></span></button>
         <button data-tab="memory">记忆 <span id="memCount" class="count"></span></button>
+        <button data-tab="files">文件 <span id="fileCount" class="count"></span></button>
         <button data-tab="tools">工具 <span id="toolCount" class="count"></span></button>
       </nav>
 
@@ -55,6 +58,14 @@
       </div>
       <div class="pane" data-pane="tasks"><div id="tasks" class="list"></div></div>
       <div class="pane" data-pane="memory"><div id="memory" class="list"></div></div>
+      <div class="pane" data-pane="files">
+        <div id="files" class="list files"></div>
+        <div id="preview" class="preview" hidden>
+          <div class="preview-head"><b id="previewName"></b><span id="previewMeta" class="muted"></span>
+            <a id="previewRaw" class="ghost" target="_blank" rel="noopener">原文件 ↗</a><button id="previewClose" class="ghost icon" title="关闭">✕</button></div>
+          <div id="previewBody" class="preview-body"></div>
+        </div>
+      </div>
       <div class="pane" data-pane="tools"><div id="tools" class="list"></div></div>
     </aside>
   </main>

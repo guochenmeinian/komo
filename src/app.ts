@@ -265,6 +265,25 @@ export class App {
 
   // ── 给界面看的 ───────────────────────────────────────────────────
 
+  /** 左侧会话列表：每个会话的第一句话当标题（参考 OpenManus 网页的历史任务栏） */
+  sessionList(limit = 30): { id: string; mtime: number; title: string; messages: number }[] {
+    return this.store.list().slice(0, limit).map(({ id, mtime }) => {
+      let title = "", messages = 0;
+      try {
+        const s = id === this.session.id ? this.session : this.store.open(id);
+        messages = s.messageCount;
+        for (const e of s.entries) {
+          if (e.type !== "message" || e.message.role !== "user") continue;
+          const c = e.message.content;
+          const t = stripContext(typeof c === "string" ? c : c.map((x) => (x.type === "text" ? x.text : "")).join(" "))
+            .replace(/^\[now: [^\]\n]*\]\s*/, "").trim(); // v1 时的旧格式：[now: 2026-12-14 周一 16:31 Asia/Shanghai]
+          if (t && !t.startsWith("[scheduled task ") && !t.startsWith(SUMMARY_HEADER)) { title = t.split("\n")[0].slice(0, 40); break; }
+        }
+      } catch { /* 坏掉的会话文件只显示 id */ }
+      return { id, mtime: mtime.getTime(), title, messages };
+    });
+  }
+
   get facts(): readonly Fact[] { this.memory.load(); return this.memory.facts; }
 
   /** 当前会话摊平成显示用的条目：折叠过的先放摘要 */

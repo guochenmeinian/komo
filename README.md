@@ -225,11 +225,17 @@ app.ts                 核心：会话、工具、记忆、定时任务、权限
    ├─ POST /api/send       回复中也能发，进收件箱排队，结束后连续几条合成一轮
    ├─ POST /api/approve    {id, answer: y / a / n}
    ├─ POST /api/mode / new / session / compact / task/cancel
+   ├─ GET  /api/files、/api/file?path=   files.ts：只认文件目录里的普通文件，realpath 后必须还在根目录里，跳过隐藏文件，最多 2MB；
+   │                       图片按图片返回，其余一律纯文本，带 nosniff 和 CSP sandbox
    └─ 安全                 Host 必须是 localhost / 127.0.0.1 加本端口；POST 必须 application/json；带 Origin 必须同源
 web/                   index.html + style.css + app.js，不用框架、不用构建
+├─ 最左                会话列表，第一句话当标题，点了切换
 ├─ 左边                对话；工具调用一行一个，点开在右边看；确认卡片三个按钮；每轮末尾的统计行链到 Langfuse trace
-└─ 右边 komo 的电脑     参考 Manus / OpenManus 的布局：默认跟着最新一步，显示参数和完整输出；底下拖动条前后翻；另有定时、记忆、工具三页
+└─ 右边 komo 的电脑     参考 Manus / OpenManus 的布局：默认跟着最新一步，显示参数和完整输出；底下拖动条前后翻；另有定时、记忆、文件、工具四页；
+│                      文件页列出文件目录，markdown 渲染、图片直接显示，写过文件的那一步有"预览"按钮
 ```
+
+OpenManus 的网页在它的 front-end 分支（FastAPI + SSE + 原生 JS），desktop 分支是 Wails + Vue 的桌面版。从里面搬了两样和 komo 有关的：左侧历史列表、产出文件的预览。没搬的：网页里填 API Key（komo 读 `.env`）、多语言、模拟运行 Python。它的 `/download?file_path=` 不限制目录、页面用 innerHTML 直接拼模型输出，komo 的文件接口限定在文件目录，页面上模型输出先转义再渲染。
 
 命令行和网页用同一个 App，所以 v0 到 v5 的东西（折叠、记忆、权限、定时任务）在网页里都一样有，不用写第二遍。会话文件也是同一份，命令行聊过的在网页里能接着聊。Langfuse session 按界面分开：命令行是 `cli:<id>`，网页是 `web:<id>`，turn 的 metadata 带 `channel`。
 

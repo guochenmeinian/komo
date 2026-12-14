@@ -1,7 +1,7 @@
 /** v6：App 核心和网页后端。模型用 faux，数据写在 test/.tmp-*（跑完删掉）。 */
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type } from "@earendil-works/pi-ai";
 import { App, type AppEvent } from "../src/app.js";
 import type { Brain } from "../src/model.js";
+import { listFiles, readForPreview } from "../src/files.js";
 import { komoServer } from "../src/server.js";
 import { defineTool, type ToolDef } from "../src/tools.js";
 
@@ -168,5 +169,55 @@ test("网页后端：Host / Content-Type / Origin 检查；SSE 先给 snapshot �
     server.closeAllConnections();
     server.close();
     await running;
+  }
+});
+
+test("文件预览：只认文件目录里的普通文件；../、指向外面的软链接、隐藏文件都拒绝；列表跳过隐藏目录", () => {
+  const dir = join(TMP, `f${++n}`);
+  const root = join(dir, "sandbox");
+  mkdirSync(join(root, "notes"), { recursive: true });
+  mkdirSync(join(root, ".tmp"), { recursive: true });
+  writeFileSync(join(root, "notes", "todo.md"), "- 买牛奶\n");
+  writeFileSync(join(root, ".tmp", "cache"), "x");
+  writeFileSync(join(root, "page.html"), "<script>alert(1)</script>");
+  writeFileSync(join(dir, "secret.txt"), "不该看到");
+  symlinkSync(join(dir, "secret.txt"), join(root, "link.txt"));
+
+  assert.deepEqual(listFiles(root).map((f) => f.path).sort(), ["notes/todo.md", "page.html"]); // 软链接不列出
+  assert.deepEqual(readForPreview(root, "notes/todo.md"), { body: Buffer.from("- 买牛奶\n"), type: "text/plain; charset=utf-8" });
+  assert.equal(readForPreview(root, "page.html").type, "text/plain; charset=utf-8"); // html 也当纯文本
+  assert.throws(() => readForPreview(root, "../secret.txt"), /outside/);
+  assert.throws(() => readForPreview(root, "link.txt"), /outside/);
+  assert.throws(() => readForPreview(root, ".tmp/cache"), /hidden/);
+  assert.throws(() => readForPreview(root, "notes"), /not a file/);
+  assert.throws(() => readForPreview(root, "nope.md"), /ENOENT/);
+});
+
+test("会话列表：第一句用户的话当标题，跳过 <context> 和定时任务消息", async () => {
+  const { app, faux } = makeApp();
+  faux.setResponses([fauxAssistantMessage("好的。")]);
+  await app.turn("[scheduled task t1, 一次, set 12-14 16:00] 提醒用户喝水", "task", 1);
+  faux.setResponses([fauxAssistantMessage("好的。")]);
+  await app.turn("帮我规划周末\n第二行不要", "user", 1);
+  const first = app.session.id;
+  app.newSession();
+  const list = app.sessionList();
+  assert.deepEqual(list.map((s) => [s.id, s.title, s.messages]).sort(), [[app.session.id, "", 0], [first, "帮我规划周末", 4]].sort());
+});
+
+test("网页后端：/api/file 读文件目录里的文件，带 nosniff 和 sandbox；越界返回 404", async () => {
+  const { app } = makeApp();
+  writeFileSync(join(app.root, "hello.md"), "# 你好");
+  const server = komoServer(app);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const ok = await fetch(`${base}/api/file?path=hello.md`);
+    assert.deepEqual([ok.status, ok.headers.get("x-content-type-options"), ok.headers.get("content-security-policy"), await ok.text()], [200, "nosniff", "sandbox", "# 你好"]);
+    assert.equal((await fetch(`${base}/api/file?path=${encodeURIComponent("../../package.json")}`)).status, 404);
+    assert.deepEqual(((await (await fetch(`${base}/api/files`)).json()) as { files: { path: string }[] }).files.map((f: { path: string }) => f.path), ["hello.md"]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
   }
 });
