@@ -8,6 +8,8 @@ export interface ToolContext {
   /** 当前时间；测试里可以固定 */
   now: () => Date;
   signal?: AbortSignal;
+  /** 这次调用在模型那边的编号，和界面上的工具条目对得上 */
+  callId?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,9 +32,9 @@ export const toTool = (t: ToolDef): Tool => ({ name: t.name, description: t.desc
 export const getTime = defineTool({
   name: "get_time",
   risk: "read",
-  description: "Get the current date and time, optionally in a given IANA timezone such as Asia/Shanghai.",
-  parameters: Type.Object({ timezone: Type.Optional(Type.String({ description: "IANA timezone, default Asia/Shanghai" })) }),
-  run: ({ timezone }, ctx) => ctx.now().toLocaleString("zh-CN", { timeZone: timezone || "Asia/Shanghai", dateStyle: "full", timeStyle: "short" }),
+  description: "Get the current date and time, optionally in a given IANA timezone such as Europe/London.",
+  parameters: Type.Object({ timezone: Type.Optional(Type.String({ description: "IANA timezone, default this computer's" })) }),
+  run: ({ timezone }, ctx) => ctx.now().toLocaleString("zh-CN", { timeZone: timezone || undefined, dateStyle: "full", timeStyle: "short" }),
 });
 
 export const calculate = defineTool({

@@ -10,7 +10,7 @@ import { userTextsOf } from "../src/context.js";
 import { runTurn } from "../src/loop.js";
 import type { Brain } from "../src/model.js";
 import { Inbox } from "../src/runtime.js";
-import { fmtLocal, parseLocal, repeatLabel, Scheduler, scheduleTools, taskMessage } from "../src/schedule.js";
+import { fmtLocal, nextCron, nextRun, parseLocal, Scheduler, scheduleTools, taskMessage, type Task } from "../src/schedule.js";
 import { initTracing, shutdownTracing } from "../src/trace.js";
 
 const TMP = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), ".tmp-"));
@@ -28,66 +28,42 @@ function fakeBrain() {
   return { brain, faux };
 }
 
-test("本地时间按时区解析成 UTC，显示时再转回来", () => {
+test("本地时间按时区解析成 UTC；cron 和每周规则算出下一次", () => {
   assert.equal(parseLocal("2026-12-14 17:10").toISOString(), "2026-12-14T09:10:00.000Z");
-  assert.equal(parseLocal("2026-07-01T09:00", "America/New_York").toISOString(), "2026-07-01T13:00:00.000Z"); // 夏令时 -4
-  assert.equal(parseLocal("2026-12-01 09:00", "America/New_York").toISOString(), "2026-12-01T14:00:00.000Z"); // 冬令时 -5
   assert.equal(fmtLocal(new Date("2026-12-14T09:10:00Z")), "12-14 17:10");
-  assert.throws(() => parseLocal("明天下午"), /2026-12-14 17:10/);
-  assert.deepEqual([0, 60, 1440, 10080, 90].map(repeatLabel), ["一次", "每 1 小时", "每天", "每周", "每 90 分钟"]);
+  assert.equal(nextCron("0 9 L * *", "Asia/Shanghai", NOW).toISOString(), "2026-12-31T01:00:00.000Z");
+  assert.equal(nextCron("0 9 * * MON#2", "Asia/Shanghai", NOW).toISOString(), "2027-01-11T01:00:00.000Z");
+  assert.equal(nextRun({ type: "weekly", time: "09:00", weekdays: ["wednesday"] }, NOW, "Asia/Shanghai")!.toISOString(), "2026-12-16T01:00:00.000Z");
 });
 
-test("到期：一次性的取出后删掉；重复的排到下一次；没到的不动；存进文件", () => {
+test("到期：once 跑完停下，daily 排到明天；错过多次只补一次；webhook 不排时间", () => {
   const s = newScheduler();
-  s.add({ prompt: "喝水", at: min(10) }, NOW);
-  s.add({ prompt: "站起来走走", at: min(30), everyMinutes: 60 }, NOW);
-  s.add({ prompt: "明天的事", at: min(1440) }, NOW);
+  s.create({ name: "喝水", prompt: "提醒喝水", when: "schedule", schedule: { type: "once", at: "2026-12-14 16:10" } }, NOW);
+  s.create({ name: "日报", prompt: "看 todo", when: "schedule", schedule: { type: "daily", time: "17:00" } }, NOW);
+  const hook = s.create({ name: "订单", prompt: "看订单", when: "webhook" }, NOW);
   assert.deepEqual(s.takeDue(min(5)), []);
-  assert.deepEqual(s.takeDue(min(10)).map((d) => [d.task.id, d.late]), [["t1", 0]]);
-  assert.deepEqual(s.takeDue(min(31)).map((d) => [d.task.id, d.late]), [["t2", 1]]);
-  assert.deepEqual(s.list().map((t) => [t.id, t.next, t.runs]), [["t2", min(90).toISOString(), 1], ["t3", min(1440).toISOString(), 0]]);
-  assert.deepEqual(new Scheduler(s.file).list().map((t) => t.id), ["t2", "t3"]);
+  const due = s.takeDue(min(60 * 24 * 3));
+  assert.deepEqual(due.map((d) => d.task.id), ["t1", "t2"]);
+  assert.match(taskMessage(due[1]), /^\[automation t2 "日报", 每天 17:00, \d+ min late because komo was not running\] 看 todo$/);
+  assert.deepEqual(s.list().map((t) => [t.id, t.next !== null]), [["t2", true], ["t3", false]]);
+  assert.equal(hook.secret?.length, 32);
+  assert.throws(() => s.create({ name: "x", prompt: "x", when: "schedule", schedule: { type: "once", at: "2026-12-14 15:00" } }, NOW), /already passed/);
 });
 
-test("komo 没开着时错过的：重复任务错过好几次也只补一次，然后排到下一个未来的时间", () => {
+test("工具：trigger 建、暂停；trigger_info 列出；check_back 单独列", async () => {
   const s = newScheduler();
-  s.add({ prompt: "整点提醒", at: min(60), everyMinutes: 60 }, NOW);
-  const due = s.takeDue(min(60 * 5 + 20));
-  assert.deepEqual(due.map((d) => [d.task.id, d.late]), [["t1", 260]]);
-  assert.equal(s.list()[0].next, min(60 * 6).toISOString());
-  assert.match(taskMessage(due[0]), /^\[scheduled task t1, 每 1 小时, set 12-14 16:00, 260 min late because komo was not running\] 整点提醒$/);
-});
-
-test("不合理的时间：过去的一次性任务、间隔太短都拒绝；过去的重复任务从下一个未来时间开始", () => {
-  const s = newScheduler();
-  assert.throws(() => s.add({ prompt: "x", at: min(-1) }, NOW), /already passed/);
-  assert.throws(() => s.add({ prompt: "x", at: min(10), everyMinutes: 2 }, NOW), /at least 5 minutes/);
-  assert.equal(s.add({ prompt: "每天 9 点", at: parseLocal("2026-12-14 09:00"), everyMinutes: 1440 }, NOW).next, parseLocal("2026-12-15 09:00").toISOString());
-});
-
-test("工具：模型用本地时间安排、列出、取消；取消不存在的报错", async () => {
-  const s = newScheduler();
-  const tools = scheduleTools(s);
-  const { brain, faux } = fakeBrain();
-  faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("schedule_task", { prompt: "提醒用户喝水", at: "2099-01-01 17:10" }, { id: "1" })], { stopReason: "toolUse" }),
-    fauxAssistantMessage([fauxToolCall("list_tasks", {}, { id: "2" }), fauxToolCall("cancel_task", { id: "t9" }, { id: "3" })], { stopReason: "toolUse" }),
-    fauxAssistantMessage("好了。"),
-  ]);
-  const r = await runTurn({ brain, system: "s", history: [], user: "x", tools });
-  const out = r.messages.filter((m) => m.role === "toolResult").map((m) => [m.isError, m.content[0].type === "text" ? m.content[0].text : ""]);
-  assert.deepEqual(out, [
-    [false, "scheduled t1: 01-01 17:10 (一次) — 提醒用户喝水"],
-    [false, "t1 · 01-01 17:10 · 一次 · 提醒用户喝水"],
-    [true, "Error: no task with id t9"],
-  ]);
-  assert.equal(JSON.parse(readFileSync(s.file, "utf8"))[0].next, "2099-01-01T09:10:00.000Z");
-  assert.deepEqual(tools.map((t) => [t.name, t.risk, t.source]), [["schedule_task", "write", "schedule"], ["list_tasks", "read", "schedule"], ["cancel_task", "write", "schedule"]]);
+  const tools = scheduleTools({ scheduler: s });
+  const run = (name: string, args: object) => tools.find((t) => t.name === name)!.run(args as never, { now: () => NOW });
+  assert.match(await run("trigger", { action: "create", name: "日报", instructions: "看 todo", schedule: { type: "daily", time: "09:00" } }), /^created t1 · 日报 · 每天 09:00 · next/);
+  assert.match(await run("trigger", { action: "pause", trigger_id: "t1" }), /paused t1 .* paused/);
+  assert.match(await run("check_back", { when: "2099-01-01 17:10", note: "看看构建" }), /will check back 01-01 17:10 \(t2\)/);
+  assert.match(await run("check_back", {}), /^t2 · 看看构建 · 回来看一次/);
+  assert.match(await run("trigger_info", {}), /t1 · 日报/);
 });
 
 test("收件箱：忙时排队，连续的用户消息合成一轮，定时任务单独一轮；管道输入不合并", async () => {
   const inbox = new Inbox();
-  const due = { task: { id: "t1", prompt: "喝水", next: "", everyMinutes: 0, created: NOW.toISOString(), runs: 0 }, late: 0 };
+  const due = { task: { id: "t1", name: "喝水", prompt: "喝水", when: "schedule", enabled: true, next: null, created: NOW.toISOString(), runs: 0, fires: [] } as Task, late: 0 };
   for (const e of [{ kind: "user", text: "帮我查一下" }, { kind: "user", text: "算了，换个问题" }, { kind: "task", due }, { kind: "user", text: "现在几点" }] as const) {
     inbox.push({ ...e, at: 0 } as never);
   }
@@ -131,14 +107,14 @@ test("定时任务那一轮：模型看到 [scheduled task …]，trace 带 sche
   initTracing({}, new SimpleSpanProcessor(exporter));
   try {
     const s = newScheduler();
-    s.add({ prompt: "提醒用户喝水", at: min(10) }, NOW);
+    s.create({ name: "喝水", prompt: "提醒用户喝水", when: "schedule", schedule: { type: "once", at: "2026-12-14 16:10" } }, NOW);
     const [due] = s.takeDue(min(10));
     const { brain, faux } = fakeBrain();
     let seen: Context | null = null;
     faux.setResponses([(ctx) => { seen = ctx; return fauxAssistantMessage("该喝水啦。"); }]);
     const msg = taskMessage(due);
     const r = await runTurn({ brain, system: "s", history: [], user: msg, tools: [], tags: ["schedule"], metadata: { trigger: "task", task: "t1" } });
-    assert.equal(seen!.messages[0].content, "[scheduled task t1, 一次, set 12-14 16:00] 提醒用户喝水");
+    assert.equal(seen!.messages[0].content, "[automation t1 \"喝水\", 一次] 提醒用户喝水");
     const root = exporter.getFinishedSpans().find((x) => x.name === "turn")!;
     assert.deepEqual(root.attributes["langfuse.trace.tags"], ["schedule"]);
     assert.deepEqual([root.attributes["langfuse.trace.metadata.trigger"], root.attributes["langfuse.trace.metadata.task"]], ["task", "t1"]);

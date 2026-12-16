@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type } from "@earendil-works/pi-ai";
 import { App, type AppEvent } from "../src/app.js";
+import { Conversations } from "../src/conversations.js";
+import { desktopActions } from "../src/desktop.js";
 import type { Brain } from "../src/model.js";
 import { listFiles, readForPreview } from "../src/files.js";
 import { komoServer } from "../src/server.js";
@@ -55,14 +57,15 @@ test("一轮：事件顺序、会话落盘、history 把工具调用和结果配
   await running;
 
   const types = events.map((e) => e.type).filter((t) => t !== "text" && t !== "status" && t !== "compact");
-  assert.deepEqual(types, ["input", "turn_start", "tool_start", "tool_end", "turn_end", "state"]);
+  assert.deepEqual(types, ["input", "turn_start", "tool_start", "tool_running", "tool_end", "turn_end", "state"]);
   const end = events.find((e) => e.type === "tool_end");
   assert.deepEqual(end && end.type === "tool_end" && [end.args, end.output], [{ text: "买牛奶" }, "saved: 买牛奶"]);
   assert.equal(app.session.messageCount, 4);
+  const messages = app.session.view().messages;
   assert.deepEqual(app.history(), [
-    { role: "user", text: "记一下买牛奶" },
+    { role: "user", text: "记一下买牛奶", timestamp: messages[0].timestamp },
     { role: "tool", id: "c1", name: "note", args: { text: "买牛奶" }, ok: true, output: "saved: 买牛奶" },
-    { role: "assistant", text: "记好了。" },
+    { role: "assistant", text: "记好了。", timestamp: messages[3].timestamp },
   ]);
   assert.equal(app.sessionKey, `web:${app.session.id}`);
 });
@@ -147,7 +150,7 @@ test("网页后端：Host / Content-Type / Origin 检查；SSE 先给 snapshot �
     assert.equal((await fetch(`${base}/api/send`, { method: "POST", body: "text=hi", headers: { "content-type": "application/x-www-form-urlencoded" } })).status, 415);
     assert.equal((await fetch(`${base}/api/send`, { method: "POST", body: '{"text":"hi"}', headers: { "content-type": "application/json", origin: "http://evil.com" } })).status, 403);
     const page = await fetch(`${base}/`);
-    assert.match(await page.text(), /komo 的电脑/);
+    assert.match(await page.text(), /工具记录/);
 
     const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", origin: base } });
     assert.equal((await post("/api/mode", { mode: "nope" })).status, 400);
@@ -162,13 +165,72 @@ test("网页后端：Host / Content-Type / Origin 检查；SSE 先给 snapshot �
     assert.equal(got[0].event, "snapshot");
     assert.deepEqual([got[0].data.channel, got[0].data.mode, got[0].data.traceBase, got[0].data.history], ["web", "ask", "http://lf/traces/", []]);
     const types = got.filter((g) => g.event === "event").map((g) => g.data.type).filter((t: string) => !["text", "status", "compact"].includes(t));
-    assert.deepEqual(types, ["input", "turn_start", "tool_start", "approval", "approval_done", "tool_end", "turn_end"]);
+    assert.deepEqual(types, ["input", "turn_start", "tool_start", "approval", "approval_done", "tool_running", "tool_end", "turn_end"]);
     assert.deepEqual(notes, ["网页"]);
   } finally {
     app.inbox.close();
     server.closeAllConnections();
     server.close();
     await running;
+  }
+});
+
+test("后台等待确认时能打开别的会话，各自的排队消息、同意操作和回复归原会话", async () => {
+  const { app, faux } = makeApp("ask", "desktop");
+  const conversations = new Conversations(app);
+  const actions = desktopActions(app, conversations);
+  const a = conversations.selectedId;
+  const b = actions.newSession();
+  actions.openSession(a);
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("note", { text: "交接单" }, { id: "write" })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("已写入交接单。"),
+    fauxAssistantMessage("整理了两张发票。"),
+    fauxAssistantMessage("回滚记录已整理。"),
+  ]);
+  const running = conversations.run();
+  try {
+    const asked = waitFor(app, (e) => e.type === "approval");
+    actions.send("编写发布交接单", a);
+    const approval = await asked;
+    assert.equal(approval.type, "approval");
+    assert.deepEqual(conversations.snapshot().live.filter((e) => e.type.startsWith("tool_")).map((e) => e.type), ["tool_start"]);
+
+    actions.openSession(b);
+    assert.equal(conversations.snapshot().busy, false);
+    assert.deepEqual(conversations.snapshot().approvals, []);
+    assert.deepEqual(conversations.snapshot().history, []);
+    assert.equal(conversations.snapshot().sessions.find((s) => s.id === a)?.status, "approval");
+    assert.throws(() => actions.approve(approval.id, "y", b), /不属于/);
+    assert.throws(() => actions.trashSession(a), /处理完/);
+    actions.send("核对两张发票", b);
+    actions.send("补充发票编号", b);
+    const c = actions.newSession();
+    actions.send("整理回滚记录", c);
+    actions.openSession(b);
+    assert.deepEqual(conversations.snapshot().queued, ["核对两张发票", "补充发票编号"]);
+    assert.equal(conversations.snapshot().waitingOn, a);
+    actions.openSession(a);
+    assert.deepEqual(conversations.snapshot().approvals.map((p) => p.id), [approval.id]);
+    assert.equal(conversations.snapshot().live.find((e) => e.type === "input")?.text, "编写发布交接单");
+    actions.approve(approval.id, "y", a);
+    actions.openSession(c);
+    const settled = waitFor(app, (e) => e.type === "state" && app.session.id === c && !app.busy);
+    await settled;
+
+    assert.deepEqual(conversations.snapshot().history.map((h) => h.role === "tool" ? h.name : h.text), ["整理回滚记录", "回滚记录已整理。"]);
+    assert.equal(conversations.snapshot().sessions.find((s) => s.id === b)?.status, "completed");
+    actions.openSession(b);
+    assert.equal(conversations.snapshot().sessions.find((s) => s.id === b)?.status, "idle");
+    assert.deepEqual(conversations.snapshot().history.map((h) => h.role === "tool" ? h.name : h.text), ["核对两张发票\n补充发票编号", "整理了两张发票。"]);
+    actions.openSession(a);
+    assert.deepEqual(conversations.snapshot().history.map((h) => h.role === "tool" ? h.name : h.text), ["编写发布交接单", "note", "已写入交接单。"]);
+    assert.equal(conversations.snapshot().busy, false);
+  } finally {
+    for (const { id } of app.pendingApprovals) app.answer(id, "n");
+    app.inbox.close();
+    await running;
+    conversations.dispose();
   }
 });
 
@@ -218,7 +280,7 @@ test("桌面：草稿不会落盘或出现在历史；删除已保存对话后�
   faux.setResponses([fauxAssistantMessage("发布检查表整理好了。")]);
   await app.turn("整理发布检查表", "user", 1);
   const saved = app.session;
-  assert.deepEqual(app.store.open(saved.id).entries.map((e) => e.type), ["meta", "message", "message"]);
+  assert.deepEqual(app.store.open(saved.id).entries.map((e) => e.type), ["meta", "folder", "message", "message"]);
   app.newSession();
   assert.deepEqual(app.sessionList().map((s) => s.id), [saved.id]);
   assert.equal(app.store.latest({ withMessages: true })?.id, saved.id);
@@ -247,5 +309,41 @@ test("网页后端：/api/file 读文件目录里的文件，带 nosniff 和 san
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+test("浏览器标签页分别导航，共用同一个持久队列，重复发送可查回执，冲突返回 409", { timeout: 5000 }, async () => {
+  const { app } = makeApp();
+  const server = komoServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (client: string, path: string, body: unknown) => fetch(`${base}/api/${path}?client=${client}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const state = async (client: string) => (await fetch(`${base}/api/state?client=${client}`)).json() as Promise<{ session: { id: string }; queued: string[] }>;
+  const a = await fetch(base + "/api/events?client=a");
+  const b = await fetch(base + "/api/events?client=b");
+  try {
+    const first = (await state("a")).session.id;
+    const next = await (await post("b", "new", {})).json() as { id: string };
+    assert.notEqual(next.id, first);
+    const input = { sessionId: first, text: "核对 12 月退款记录", sendId: "refund-12" };
+    const receipt = await (await post("a", "send", input)).json() as { sendId: string; duplicate: boolean };
+    assert.deepEqual([receipt.sendId, receipt.duplicate], ["refund-12", false]);
+    const retry = await (await post("a", "send", input)).json() as { duplicate: boolean };
+    assert.equal(retry.duplicate, true);
+    assert.equal((await post("a", "send", { ...input, text: "发起退款" })).status, 409);
+    const current = await state("a");
+    assert.deepEqual([current.session.id, current.queued], [first, [input.text]]);
+    assert.deepEqual((await state("b")).queued, []);
+    assert.equal((await post("b", "send/cancel", { sendId: receipt.sendId })).status, 400);
+    assert.equal((await post("a", "send/cancel", { sendId: receipt.sendId })).status, 200);
+    assert.deepEqual((await state("a")).queued, []);
+  } finally {
+    await a.body?.cancel();
+    await b.body?.cancel();
+    server.closeAllConnections();
+    server.close();
+    app.turns?.close();
   }
 });

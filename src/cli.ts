@@ -18,9 +18,10 @@
 import { createInterface } from "node:readline";
 import { appFromEnv, type AppEvent } from "./app.js";
 import { contextTokens, type CompactResult } from "./compact.js";
+import { DRIVERS } from "./engine-id.js";
 import type { MemoryEvent } from "./memory.js";
 import { MODE_LABEL, MODES, parseAnswer, RISK_LABEL, type Mode } from "./permission.js";
-import { fmtLocal, repeatLabel } from "./schedule.js";
+import { fmtLocal, ruleLabel } from "./schedule.js";
 import type { Session } from "./session.js";
 import { BUILTIN_TOOLS } from "./tools.js";
 import { initTracing, shutdownTracing } from "./trace.js";
@@ -35,7 +36,7 @@ const { app, mcp } = await appFromEnv("cli", {
     if (argv.includes("--continue")) return store.latest() ?? undefined;
   },
 });
-const root = app.root;
+const root = app.workspaceOf(app.session);
 const traced = initTracing();
 const ui = process.env.LANGFUSE_UI || process.env.LANGFUSE_HOST;
 const out = (s: string) => process.stdout.write(s);
@@ -45,7 +46,7 @@ const spin = new Spinner();
 
 const describe = (s: Session) => {
   const v = s.view();
-  return `${c.bold(s.id)} · ${s.messageCount} 条消息${v.compaction ? ` · 已折叠，保留 ${v.kept.length} 条原文` : ""} · 上下文 ${fmtTokens(contextTokens(v))} / ${fmtTokens(app.settings.triggerTokens)}`;
+  return `${c.bold(s.id)} · ${s.messageCount} 条消息${v.compaction ? ` · 已折叠，保留 ${v.kept.length} 条原文` : ""} · 上下文 ${fmtTokens(contextTokens(v))} / ${fmtTokens(app.settingsOf().triggerTokens)}`;
 };
 
 function printCompact(r: CompactResult) {
@@ -57,8 +58,8 @@ function printCompact(r: CompactResult) {
 
 function printMemory(e: MemoryEvent) {
   const via = c.gray(e.via === "tool" ? " · 工具" : " · 轮后抽取");
-  if (e.type === "added") say(`  ${c.green("⊕")} ${c.green(`记住 ${e.fact.id}`)} ${e.fact.text}${via}`);
-  else if (e.type === "forgot") say(`  ${c.yellow("⊖")} ${c.yellow(`忘掉 ${e.fact.id}`)} ${e.fact.text} ${c.gray(`（${e.reason}）`)}${via}`);
+  if (e.type === "added") say(`  ${c.green("⊕")} ${c.green(e.fact.topic ? `记到 ${e.fact.topic}` : "记住")} ${e.fact.text}${via}`);
+  else if (e.type === "forgot") say(`  ${c.yellow("⊖")} ${c.yellow("忘掉")} ${e.fact.text} ${c.gray(`（${e.reason}）`)}${via}`);
   else say(c.gray(`  ⊘ 没记 ${e.text || "(空)"}：原话里找不到「${e.quote}」${via}`));
 }
 
@@ -84,7 +85,7 @@ async function onEvent(e: AppEvent) {
       if (e.kind === "task" && e.due) {
         if (tty) out("\r\x1b[K\x07"); // 清掉提示符，响一声
         const t = e.due.task;
-        say(`  ${c.magenta("⏰")} ${c.magenta(`定时任务 ${t.id}`)} ${c.gray(`${repeatLabel(t.everyMinutes)}${e.due.late >= 2 ? ` · 晚了 ${e.due.late} 分钟` : ""}`)} ${t.prompt}`);
+        say(`  ${c.magenta("⏰")} ${c.magenta(`自动化 ${t.id}`)} ${c.gray(`${ruleLabel(t)}${e.due.late >= 2 ? ` · 晚了 ${e.due.late} 分钟` : ""}`)} ${t.prompt}`);
       }
       say();
       text = new Indenter(out); textOpen = false; afterTool = false;
@@ -119,7 +120,7 @@ async function onEvent(e: AppEvent) {
     case "approval": {
       spin.stop();
       say(`  ${c.yellow("?")} ${toolCallLine(e.tool, e.args, root)}`);
-      say(c.gray(`    ${RISK_LABEL[e.risk]} · 模式 ${e.mode} · y 允许 · a 本会话都允许 · n 拒绝`));
+      say(c.gray(`    ${RISK_LABEL[e.risk]} · y 允许 · ${e.once ? "" : "a 本会话都允许 · "}n 拒绝`));
       rl.setPrompt(`  ${c.yellow("允许？›")} `);
       rl.prompt();
       const raw = (await app.inbox.takeAnswer()) ?? "n";
@@ -154,13 +155,21 @@ app.on((e) => { void onEvent(e); });
 
 const tasksLine = () => {
   const list = app.scheduler.list();
-  return `${list.length} 个${list[0] ? ` · 下一个 ${fmtLocal(new Date(list[0].next))} ${list[0].prompt}` : ""}`;
+  return `${list.length} 个${list[0] ? ` · 下一个 ${(list[0].next ? fmtLocal(new Date(list[0].next)) : "—")} ${list[0].name}` : ""}`;
 };
 
 /** 斜杠命令；处理了返回 true，/exit 返回 "exit" */
 async function command(line: string): Promise<boolean | "exit"> {
   if (line === "/exit") return "exit";
   if (line === "/new") { app.newSession(); say(c.gray(`  新会话 ${app.session.id}`)); return true; }
+  if (line === "/engine" || line.startsWith("/engine ")) {
+    const requested = line.slice(7).trim();
+    try { if (requested) app.setEngine(requested); } catch (error) { say(c.red(String(error))); }
+    for (const engine of new Set([...DRIVERS, ...Object.keys(app.engines)])) {
+      say(`  ${engine === app.engineFor() ? "●" : "○"} ${engine} · ${app.labelOf(engine)}${app.engines[engine] ? "" : "（未安装或未配置）"}`);
+    }
+    return true;
+  }
   if (line === "/mode" || line.startsWith("/mode ")) {
     const m = line.slice(5).trim() as Mode;
     if (m && !MODES.includes(m)) say(c.red(`  没有这个模式：${m}，可选 ${MODES.join(" / ")}`));
@@ -169,21 +178,24 @@ async function command(line: string): Promise<boolean | "exit"> {
     return true;
   }
   if (line === "/memory") {
-    if (!app.facts.length) say(c.gray("  （还没有记忆）"));
-    for (const f of app.facts) say(`  ${c.cyan(f.id)} ${f.text} ${c.gray(`← "${f.quote}" · ${f.date}`)}`);
+    if (!app.memory.all.length) say(c.gray("  （还没有记忆）"));
+    for (const f of app.memory.all) say(`  ${c.cyan(f.id)} ${f.text} ${c.gray(`· ${f.date}${f.until ? ` · 到 ${f.until}` : ""}`)}`);
     say(c.gray(`  ${app.memory.file}`));
     return true;
   }
   if (line === "/tasks") {
     if (!app.scheduler.list().length) say(c.gray("  （没有定时任务）"));
-    for (const t of app.scheduler.list()) say(`  ${c.cyan(t.id)} ${fmtLocal(new Date(t.next))} ${c.gray(repeatLabel(t.everyMinutes))} ${t.prompt}`);
+    for (const t of app.scheduler.list()) say(`  ${c.cyan(t.id)} ${(t.next ? fmtLocal(new Date(t.next)) : t.enabled ? "等待中" : "已暂停")} ${c.gray(ruleLabel(t))} ${t.prompt}`);
     return true;
   }
   if (line === "/sessions") {
     for (const s of app.store.list().slice(0, 8)) say(`  ${s.id === app.session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
     return true;
   }
-  if (line === "/compact") { say(); await app.compactNow(); say(c.gray(`  会话 ${describe(app.session)}`)); return true; }
+  if (line === "/compact") {
+    try { await app.compactNow(); say(c.gray(`  会话 ${describe(app.session)}`)); } catch (error) { say(c.red(String(error))); }
+    return true;
+  }
   return false;
 }
 
@@ -192,16 +204,17 @@ const tilde = (p: string) => (home && p.startsWith(home) ? `~${p.slice(home.leng
 const count = (src: string) => app.tools.filter((t) => t.source === src).length;
 say();
 header("komo", [
-  ["模型", app.brain.model.id],
+  ["引擎", app.labelOf(app.engineFor())],
+  ["模型", app.brainOf()?.model.id ?? "使用引擎的模型设置"],
   ["会话", describe(app.session)],
-  ["工具", `${app.tools.length} 个 · 内置 ${BUILTIN_TOOLS.length}${app.hasBash ? " · bash 1" : ""} · 记忆 ${count("memory")} · 定时 ${count("schedule")}${mcp.connections.map((m) => ` · ${m.name === "fs" ? "文件" : m.name} ${m.tools.length}`).join("")}`],
-  ["文件", tilde(root)],
-  ["记忆", `${app.facts.length} 条 · ${app.extract ? "每轮结束后自动整理" : "自动整理已关闭"}`],
+  ["工具", `${app.tools.length} 个 · 文件 ${count("workspace")}${app.hasBash ? " · bash 1" : ""} · 联网 ${count("web")} · 内置 ${BUILTIN_TOOLS.length} · 记忆 ${count("memory")} · 定时 ${count("schedule")}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}`],
+  ["目录", tilde(root)],
+  ["记忆", `${app.memory.all.length} 条 · ${app.extract ? "聊完安静两分钟后自动整理" : "自动整理已关闭"}`],
   ["定时", tasksLine()],
   ["权限", `${app.perms.mode} · ${MODE_LABEL[app.perms.mode]}`],
-  ["沙盒", app.hasBash ? "bash 只能写文件目录、不能联网（macOS sandbox-exec）" : "不可用，没有 bash 工具"],
+  ["沙盒", app.hasBash ? "bash 只能写工作目录、不能联网、读不了凭据（macOS sandbox-exec）" : "不可用，没有 bash 工具"],
   ["追踪", traced ? link(ui!, ui) : "未连接"],
-  ["命令", c.gray("/new 新会话  /sessions 会话列表  /compact 折叠  /memory 记忆  /tasks 定时  /mode 权限  /exit 退出")],
+  ["命令", c.gray("/new 新会话  /engine 引擎  /sessions 会话  /compact 折叠  /memory 记忆  /tasks 定时  /mode 权限  /exit 退出")],
 ]).forEach((l) => say(l));
 for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
 
@@ -213,7 +226,7 @@ await app.run({
   command,
   idle: () => { if (!app.inbox.size) rl.prompt(); },
   keepAlive: () => {
-    const n = app.scheduler.nextAt();
+    const n = app.scheduler.nextAt((task) => !task.target);
     const k = !!n && n.getTime() - Date.now() < SOON_MS;
     if (k && !announcedWait) { announcedWait = true; say(c.gray(`\n  输入已结束，等即将到期的定时任务（${tasksLine()}）`)); }
     return k;

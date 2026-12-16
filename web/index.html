@@ -60,11 +60,13 @@
           <div class="menu-wrap">
             <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu"><i data-icon="more" data-size="16"></i></button>
             <div id="moreMenu" class="menu" role="menu" hidden>
+              <div id="engineOptions" class="engine-options" role="group" aria-label="执行引擎"></div>
+              <button type="button" role="menuitem" id="stopTurn" hidden>停止本轮</button>
               <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
               <button type="button" role="menuitem" id="notify"><i data-icon="bell" data-size="16"></i>定时任务到点发系统通知</button>
             </div>
           </div>
-          <button id="screen" class="icon-btn float" type="button" title="komo 的电脑" aria-label="komo 的电脑"><i data-icon="monitor" data-size="16"></i><span class="live-dot" hidden></span></button>
+          <button id="screen" class="icon-btn float" type="button" title="工作面板" aria-label="工作面板"><i data-icon="monitor" data-size="16"></i><span class="live-dot" hidden></span></button>
           <button id="newThread" class="icon-btn" type="button" title="新会话 ⌘T" aria-label="新会话"><i data-icon="square-pen" data-size="16"></i></button>
         </div>
       </header>
@@ -82,13 +84,13 @@
         <div id="pending" class="pending column"></div>
         <form id="composer" class="composer column-dock">
           <div class="composer-shell">
-            <textarea id="input" rows="1" placeholder="给 komo 发消息" autofocus></textarea>
+            <textarea id="input" rows="1" aria-label="消息" disabled placeholder="给 komo 发消息" autofocus></textarea>
             <div class="composer-end">
               <div class="menu-wrap up">
                 <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" title="权限模式"><i data-icon="shield" data-size="14"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
                 <div id="modeMenu" class="menu" role="menu" hidden></div>
               </div>
-              <button id="send" class="send" type="submit" title="发送（回复中也能发，会排队合并）" aria-label="发送"><i data-icon="arrow-up" data-size="16"></i></button>
+              <button id="send" class="send" type="submit" disabled title="发送（回复中也能发，会排队合并）" aria-label="发送"><i data-icon="arrow-up" data-size="16"></i></button>
             </div>
           </div>
         </form>
@@ -100,7 +102,7 @@
     <aside class="panel" id="panel" aria-label="komo 的电脑">
       <header class="panel-head">
         <div class="seg" id="tabs" role="tablist">
-          <button type="button" data-tab="pc" class="on"><i data-icon="monitor" data-size="13"></i>屏幕</button>
+          <button type="button" data-tab="pc" class="on"><i data-icon="monitor" data-size="13"></i>工具记录</button>
           <button type="button" data-tab="tasks"><i data-icon="calendar-clock" data-size="13"></i>定时</button>
           <button type="button" data-tab="memory"><i data-icon="brain" data-size="13"></i>记忆</button>
           <button type="button" data-tab="files"><i data-icon="folder" data-size="13"></i>文件</button>
@@ -136,6 +138,6 @@
       <div class="pane" data-pane="tools"><div id="tools" class="list"></div></div>
     </aside>
   </div>
-  <script src="/app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

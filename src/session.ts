@@ -13,9 +13,11 @@ import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Message } from "@earendil-works/pi-ai";
+import type { EngineId } from "./engine-id.js";
+import type { EngineChoice } from "./engines/contract.js";
 
 export interface MetaEntry { type: "meta"; id: string; ts: number; model?: string }
-export interface MessageEntry { type: "message"; id: string; ts: number; message: Message }
+export interface MessageEntry { type: "message"; turnId?: string; id: string; ts: number; message: Message }
 export interface CompactionEntry {
   type: "compaction"; id: string; ts: number;
   summary: string;
@@ -24,7 +26,12 @@ export interface CompactionEntry {
   tokensBefore: number;
   tokensAfter: number;
 }
-export type Entry = MetaEntry | MessageEntry | CompactionEntry;
+export interface EngineEntry { type: "engine"; id: string; engine: EngineId; cursor?: string; workspace?: string; ts: number }
+/** 这个会话在某个引擎上用的模型、推理强度；别的会话改了不影响它 */
+export interface ChoiceEntry { type: "choice"; id: string; engine: EngineId; choice: EngineChoice; ts: number }
+/** 会话的工作目录：引擎从这里启动，文件工具的相对路径从这里算 */
+export interface FolderEntry { type: "folder"; id: string; path: string; ts: number }
+export type Entry = MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry;
 
 export interface SessionView {
   /** 交给模型的消息：有摘要时第一条是摘要 */
@@ -49,6 +56,15 @@ export class Session {
     this.seq = entries.filter((e) => e.type !== "meta").length;
   }
 
+  /** Another local worker may have advanced the same transcript while we were queued. */
+  refresh() {
+    if (this.draft) return;
+    const records = readEntries(this.file);
+    this.entries.length = 0;
+    for (const entry of records) this.entries.push(entry);
+    this.seq = records.filter((e) => e.type !== "meta").length;
+  }
+
   private nextId(prefix: string) { return `${prefix}${++this.seq}`; }
 
   private write(e: Entry) {
@@ -64,8 +80,59 @@ export class Session {
     else this.write(meta);
   }
 
-  appendMessages(messages: Message[]) {
-    for (const message of messages) this.write({ type: "message", id: this.nextId("m"), ts: Date.now(), message });
+  /** A send receipt must point to a session which can be reopened after a restart. */
+  persistDraft() {
+    if (!this.draft) return;
+    appendFileSync(this.file, this.entries.map((record) => JSON.stringify(record)).join("\n") + "\n", { flag: "wx", mode: 0o600 });
+    this.draft = false;
+  }
+
+  appendMessages(messages: Message[], turnId?: string) {
+    for (const message of messages) this.write({ type: "message", id: this.nextId("m"), ts: Date.now(), ...(turnId && { turnId }), message });
+  }
+
+  get execution(): EngineEntry | undefined {
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index];
+      if (entry.type === "engine") return entry;
+    }
+  }
+
+  setExecution(engine: EngineId, cursor?: string, workspace?: string) {
+    const current = this.execution;
+    if (current?.engine === engine && current.cursor === cursor && current.workspace === workspace) return;
+    const entry: EngineEntry = { type: "engine", id: this.nextId("e"), engine, cursor, workspace, ts: Date.now() };
+    if (this.draft) this.entries.push(entry);
+    else this.write(entry);
+  }
+
+  choiceFor(engine: EngineId): EngineChoice | undefined {
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index];
+      if (entry.type === "choice" && entry.engine === engine) return entry.choice;
+    }
+  }
+
+  setChoice(engine: EngineId, choice: EngineChoice) {
+    const current = this.choiceFor(engine);
+    if (current && JSON.stringify(current) === JSON.stringify(choice)) return;
+    const entry: ChoiceEntry = { type: "choice", id: this.nextId("h"), engine, choice, ts: Date.now() };
+    if (this.draft) this.entries.push(entry);
+    else this.write(entry);
+  }
+
+  get folder(): string | undefined {
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index];
+      if (entry.type === "folder") return entry.path;
+    }
+  }
+
+  setFolder(path: string) {
+    if (this.folder === path) return;
+    const entry: FolderEntry = { type: "folder", id: this.nextId("f"), path, ts: Date.now() };
+    if (this.draft) this.entries.push(entry);
+    else this.write(entry);
   }
 
   appendCompaction(c: Omit<CompactionEntry, "type" | "id" | "ts">): CompactionEntry {
@@ -95,6 +162,9 @@ export class Session {
   }
 }
 
+const readEntries = (file: string) =>
+  readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry);
+
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** 数据目录：KOMO_DATA_DIR，默认仓库里的 data/（不进 git） */
@@ -119,10 +189,10 @@ export class SessionStore {
   }
 
   open(id: string): Session {
+    if (!/^[a-f0-9]{8}$/.test(id)) throw new Error(`没有这个会话：${id}`);
     const file = this.path(id);
     if (!existsSync(file)) throw new Error(`没有这个会话：${id}`);
-    const entries = readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Entry);
-    return new Session(id, file, entries);
+    return new Session(id, file, readEntries(file));
   }
 
   /** 按修改时间从新到旧 */
@@ -150,5 +220,14 @@ export class SessionStore {
     mkdirSync(dir, { recursive: true });
     if (existsSync(destination)) throw new Error("回收站里已有同编号的会话");
     renameSync(this.path(id), destination);
+  }
+
+  /** 从回收站拿回来（删除后的「撤销」） */
+  restore(id: string) {
+    if (!/^[a-f0-9]{8}$/.test(id)) throw new Error("无效的会话编号");
+    const source = join(this.dir, "trash", `${id}.jsonl`);
+    if (!existsSync(source)) throw new Error("回收站里没有这段对话");
+    if (existsSync(this.path(id))) throw new Error("这段对话已经在列表里了");
+    renameSync(source, this.path(id));
   }
 }

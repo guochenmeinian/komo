@@ -1,7 +1,8 @@
 /** v1：MCP 工具。服务是进程内的假服务（InMemoryTransport），不走网络、不起子进程。 */
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -10,13 +11,16 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { runTurn } from "../src/loop.js";
 import { connectMcp, fsRoot, toolName } from "../src/mcp.js";
+import { configuredMcpServers, serverFromConfig } from "../src/mcp-config.js";
+import { DesktopSettings } from "../src/desktop-settings.js";
+import { McpManager } from "../src/mcp-manager.js";
 import type { Brain } from "../src/model.js";
 import { initTracing, shutdownTracing } from "../src/trace.js";
 
 const ECHO_SCHEMA = { type: "object", properties: { text: { type: "string" }, times: { type: "number" } }, required: ["text"] };
 
 /** 假服务：echo 把 text 重复 times 次，分两段文本返回；fail 总是返回 isError */
-async function fakeServer() {
+async function fakeServer(allowTools?: readonly string[]) {
   const server = new Server({ name: "fake", version: "1.0.0" }, { capabilities: { tools: {} } });
   const calls: unknown[] = [];
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -35,7 +39,7 @@ async function fakeServer() {
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
-  const conn = await connectMcp("fake", clientSide);
+  const conn = await connectMcp("fake", clientSide, allowTools);
   return { conn, calls };
 }
 
@@ -60,6 +64,35 @@ test("MCP 工具变成 ToolDef：名字带服务前缀，参数就是服务给�
 test("工具名里不合规则的字符换成 _，最长 64", () => {
   assert.equal(toolName("my.server", "read file"), "my_server__read_file");
   assert.equal(toolName("s", "x".repeat(100)).length, 64);
+});
+
+test("MCP 工具白名单按服务的原名过滤，漏配的工具给出错误", async () => {
+  const { conn } = await fakeServer(["echo"]);
+  try {
+    assert.deepEqual(conn.tools.map((tool) => tool.name), ["fake__echo"]);
+  } finally {
+    await conn.close();
+  }
+  await assert.rejects(fakeServer(["nonexistent"]), /服务未找到已配置的工具：nonexistent/);
+});
+
+test("MCP 配置只注入声明的变量，个别缺凭据或禁用的服务不影响其他连接", () => {
+  const dir = mkdtempSync(join(tmpdir(), "komo-mcp-config-"));
+  try {
+    const path = join(dir, "mcp.json");
+    writeFileSync(path, JSON.stringify({ mcpServers: {
+      feishu: { command: "some-mcp", args: ["mcp"], env: { APP_SECRET: "${FEISHU_APP_SECRET}" }, allowTools: ["docx.v1.document.rawContent"] },
+      disabled: { enabled: false },
+      missing: { command: "some-mcp", env: { KEY: "${MISSING_KEY}" } },
+    } }));
+    const result = configuredMcpServers({ KOMO_MCP_CONFIG: path, FEISHU_APP_SECRET: "fixture", LLM_API_KEY: "unrelated" });
+    assert.deepEqual(result.servers.map((server) => ({
+      name: server.name, tools: server.allowTools, env: Object.fromEntries(Object.entries("env" in server ? server.env ?? {} : {})),
+    })), [{ name: "feishu", tools: ["docx.v1.document.rawContent"], env: { APP_SECRET: "fixture" } }]);
+    assert.deepEqual(result.errors, ["missing: 缺少环境变量 MISSING_KEY"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("循环里调 MCP 工具：参数先校验（字符串转数字），文本内容拼起来交回模型；tool 观测带 source", async () => {
@@ -105,4 +138,32 @@ test("文件系统根目录：默认是仓库里的 sandbox；家目录和它的
   assert.throws(() => fsRoot({ KOMO_FS_ROOT: home }), /家目录/);
   assert.throws(() => fsRoot({ KOMO_FS_ROOT: "/" }), /家目录/);
   assert.throws(() => fsRoot({ KOMO_FS_ROOT: join(home, "..") }), /家目录/);
+});
+
+test("网址服务：http 和 sse 都认，headers 里的 ${VAR} 会替换；地址不完整就拒绝", () => {
+  const env = { NOTION_TOKEN: "secret" };
+  const notion = serverFromConfig("notion", { url: "https://mcp.notion.com/mcp", headers: { Authorization: "Bearer ${NOTION_TOKEN}" } }, env) as { url: string; type: string; headers: Record<string, string> };
+  assert.deepEqual([notion.url, notion.type, { ...notion.headers }], ["https://mcp.notion.com/mcp", "http", { Authorization: "Bearer secret" }]);
+  assert.equal((serverFromConfig("old", { type: "sse", url: "https://x.example/sse" }, env) as { type: string }).type, "sse");
+  assert.throws(() => serverFromConfig("bad", { url: "mcp.example.com" }, env), /http:\/\/ 或 https:\/\//);
+});
+
+test("设置里的 MCP：界面只拿到密钥名字，改的时候留空沿用已存的值", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "komo-mcp-settings-"));
+  try {
+    const file = join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ mcpServers: { github: { command: "definitely-not-a-command", args: ["x"], env: { GITHUB_TOKEN: "ghp_saved" }, enabled: false } } }));
+    const settings = new DesktopSettings(file);
+    const manager = new McpManager(settings, () => {});
+    const view = manager.list().find((server) => server.name === "github")!;
+    assert.deepEqual(view.envKeys, ["GITHUB_TOKEN"]);
+    assert.ok(!JSON.stringify(manager.list()).includes("ghp_saved"));
+    await manager.save("github", { transport: "stdio", command: "still-not-a-command", args: ["y"], env: { GITHUB_TOKEN: "" } }, "github");
+    assert.equal(settings.mcpServers.github.env?.GITHUB_TOKEN, "ghp_saved");
+    assert.equal(settings.mcpServers.github.command, "still-not-a-command");
+    await assert.rejects(manager.save("github", { transport: "stdio", command: "x", env: { NEW_KEY: "" } }, "github"), /NEW_KEY/);
+    await manager.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

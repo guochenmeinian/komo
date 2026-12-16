@@ -11,11 +11,13 @@
     "chat": "node --env-file-if-exists=.env --import tsx src/cli.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p .",
+    "mcp:check": "node --env-file-if-exists=.env --import tsx src/mcp-check.ts",
     "obs:up": "docker compose up -d --wait",
     "obs:down": "docker compose down",
     "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
     "web": "node --env-file-if-exists=.env --import tsx src/web.ts",
     "desktop": "electron electron/main.mjs",
+    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-path=web --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
     "desktop:obs": "npm run obs:up && npm run desktop --"
   },
   "dependencies": {

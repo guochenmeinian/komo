@@ -1,7 +1,7 @@
 /**
  * 折叠：上下文太长时，把较早的消息交给模型写成一段结构化摘要，只保留最近的原文。
  *
- *   什么时候    contextTokens(view) > triggerTokens（默认模型窗口的 80%），每轮开始前检查；/compact 手动
+ *   什么时候    contextTokens(view) > triggerTokens（默认模型窗口的 80%，最多 400k），每轮开始前检查；/compact 手动
  *   切在哪      从最新往回数，攒够 keepTokens 后停在那里或更早的第一条用户消息上；切点只能是用户消息，
  *               所以工具调用和它的结果不会被拆开，最后一轮总是整轮保留
  *   摘要        一次模型调用，固定六节；上一次的摘要也在输入里，会被合并
@@ -11,7 +11,8 @@
  * 每次折叠在 Langfuse 里是一条 compact trace，下面一个 generation。
  */
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
-import type { Brain } from "./model.js";
+import { streamBrain, type Brain } from "./model.js";
+import { DEFAULT_WINDOW } from "./model-window.js";
 import { summaryMessage, type Session, type SessionView } from "./session.js";
 import { inSpan, json, traceIdOf } from "./trace.js";
 
@@ -20,10 +21,13 @@ export interface CompactionSettings {
   keepTokens: number;
 }
 
-export function compactionSettings(brain: Brain, env: NodeJS.ProcessEnv = process.env): CompactionSettings {
-  const window = brain.model.contextWindow || 128_000;
+/** 窗口再大也到这里就折：每次调用都要重发全部历史，1M 窗口等到 800k 才折又慢又贵 */
+const MAX_TRIGGER = 400_000;
+
+export function compactionSettings(brain?: Brain, env: NodeJS.ProcessEnv = process.env): CompactionSettings {
+  const window = brain?.model.contextWindow || DEFAULT_WINDOW;
   return {
-    triggerTokens: Number(env.KOMO_COMPACT_TOKENS) || Math.floor(window * 0.8),
+    triggerTokens: Number(env.KOMO_COMPACT_TOKENS) || Math.min(Math.floor(window * 0.8), MAX_TRIGGER),
     keepTokens: Number(env.KOMO_KEEP_TOKENS) || 20_000,
   };
 }
@@ -150,7 +154,7 @@ async function summarize(brain: Brain, older: Message[], signal?: AbortSignal): 
     "langfuse.observation.type": "generation", "langfuse.observation.model.name": brain.model.id, "gen_ai.request.model": brain.model.id,
     "langfuse.observation.input": json([{ role: "system", content: SUMMARY_SYSTEM }, user], 60_000),
   }, async (span) => {
-    const s = brain.models.stream(brain.model, { systemPrompt: SUMMARY_SYSTEM, messages: [user] }, { ...brain.options, signal } as never);
+    const s = streamBrain(brain, { systemPrompt: SUMMARY_SYSTEM, messages: [user] }, { signal });
     for await (const _ of s) { /* 摘要不需要流式显示 */ }
     const m: AssistantMessage = await s.result();
     if (m.stopReason === "error" || m.stopReason === "aborted") throw new Error(`summary failed: ${m.errorMessage ?? m.stopReason}`);

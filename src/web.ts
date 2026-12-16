@@ -3,6 +3,7 @@
  * 默认接着最近一个会话，所以命令行里聊过的在网页里能接着聊；Langfuse session 是 web:<id>。
  */
 import { appFromEnv } from "./app.js";
+import { Conversations } from "./conversations.js";
 import { komoServer } from "./server.js";
 import { initTracing, shutdownTracing } from "./trace.js";
 
@@ -13,7 +14,8 @@ const { app, mcp } = await appFromEnv("web", {
 const traced = initTracing();
 const ui = process.env.LANGFUSE_UI || process.env.LANGFUSE_HOST;
 const port = Number(process.env.KOMO_PORT) || 3300;
-const server = komoServer(app, { traceBase: traced && ui ? `${ui}/project/${process.env.LANGFUSE_PROJECT_ID || "komo"}/traces/` : undefined });
+const conversations = new Conversations(app);
+const server = komoServer(app, { traceBase: traced && ui ? `${ui}/project/${process.env.LANGFUSE_PROJECT_ID || "komo"}/traces/` : undefined }, conversations);
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`\n  ◆ komo 网页  http://localhost:${port}`);
@@ -25,7 +27,7 @@ let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
-  app.inbox.close();
+  app.shutdown();
   server.closeAllConnections();
   server.close();
   await mcp.close();
@@ -36,4 +38,4 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
 // 网页的收件箱不会关，一直跑；多条排队的消息合成一轮
-await app.run({ merge: true });
+await conversations.run();

@@ -40,7 +40,7 @@ export function riskFromAnnotations(a?: { readOnlyHint?: boolean; destructiveHin
 }
 
 export type Answer = "y" | "n" | "a";
-export interface ApprovalRequest { tool: ToolDef; args: unknown; risk: Risk; mode: Mode }
+export interface ApprovalRequest { tool: string; args: unknown; risk: Risk; mode: Mode; itemId?: string }
 
 /** 这次调用怎么放行的，记到 tool 观测的 metadata.permission */
 export type Verdict = "not-needed" | "approved" | "always" | "denied";
@@ -52,12 +52,22 @@ export class Permissions {
 
   constructor(public mode: Mode, private ask: (req: ApprovalRequest) => Promise<Answer>) {}
 
-  async check(tool: ToolDef, args: unknown): Promise<PermitResult> {
-    const risk = riskOf(tool, args);
-    if (!needsApproval(this.mode, risk)) return { allowed: true, verdict: "not-needed", risk };
-    if (this.always.has(tool.name)) return { allowed: true, verdict: "always", risk };
-    const a = await this.ask({ tool, args, risk, mode: this.mode });
-    if (a === "a") this.always.add(tool.name);
+  /** An accepted message keeps its permission ceiling even if the session mode is later relaxed. */
+  effectiveMode(ceiling?: Mode) {
+    return ceiling && MODES.indexOf(ceiling) < MODES.indexOf(this.mode) ? ceiling : this.mode;
+  }
+
+  check(tool: ToolDef, args: unknown, itemId?: string, ceiling?: Mode): Promise<PermitResult> {
+    return this.decide(tool.name, riskOf(tool, args), args, itemId, ceiling);
+  }
+
+  /** 引擎发来的 request.opened 只有工具名和风险等级 */
+  async decide(tool: string, risk: Risk, args: unknown, itemId?: string, ceiling?: Mode): Promise<PermitResult> {
+    const mode = this.effectiveMode(ceiling);
+    if (!needsApproval(mode, risk)) return { allowed: true, verdict: "not-needed", risk };
+    if (this.always.has(tool)) return { allowed: true, verdict: "always", risk };
+    const a = await this.ask({ tool, args, risk, mode, itemId });
+    if (a === "a") this.always.add(tool);
     return { allowed: a !== "n", verdict: a === "n" ? "denied" : a === "a" ? "always" : "approved", risk };
   }
 

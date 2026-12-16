@@ -41,6 +41,7 @@ test("工具调用：执行后把结果交回模型，第二步给出回复；�
   assert.equal(result.role === "toolResult" && result.content[0].type === "text" && result.content[0].text, "22");
   assert.deepEqual(events.filter((e) => e.type !== "text"), [
     { type: "tool_start", id: "c1", name: "calculate", args: { expression: "(54 + 12) / 3" } },
+    { type: "tool_running", id: "c1" },
     { type: "tool_end", id: "c1", name: "calculate", ok: true, output: "22" },
   ]);
 });

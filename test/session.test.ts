@@ -6,10 +6,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type AssistantMessage, type Context, type Message } from "@earendil-works/pi-ai";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { compact, contextTokens, estimateMessages, findCut } from "../src/compact.js";
+import { compact, compactionSettings, contextTokens, estimateMessages, findCut } from "../src/compact.js";
 import { turnContext } from "../src/context.js";
 import { runTurn } from "../src/loop.js";
 import type { Brain } from "../src/model.js";
+import { brainFrom } from "../src/model.js";
+import { contextWindowFor } from "../src/model-window.js";
 import { SUMMARY_HEADER, SessionStore } from "../src/session.js";
 import { BUILTIN_TOOLS } from "../src/tools.js";
 import { initTracing, shutdownTracing } from "../src/trace.js";
@@ -139,7 +141,7 @@ test("上下文大小：有模型回复就用它的真实用量，刚折叠完�
 
 test("可变段：<context> 拼在用户消息前面交给模型，trace 输入只记原话", async () => {
   const ctx = turnContext({ now: new Date("2026-12-14T08:04:00Z") });
-  assert.equal(ctx, "<context>\nnow: 2026-12-14 周一 16:04 Asia/Shanghai\n</context>");
+  assert.equal(ctx, "<context>\nnow: 2026-12-14 周一 16:04 UTC+8\n</context>");
   const exporter = new InMemorySpanExporter();
   initTracing({}, new SimpleSpanProcessor(exporter));
   try {
@@ -153,4 +155,15 @@ test("可变段：<context> 拼在用户消息前面交给模型，trace 输入�
   } finally {
     await shutdownTracing();
   }
+});
+
+test("窗口按模型名查目录，折叠线跟着走", () => {
+  assert.equal(contextWindowFor("turing/gpt-5.4-mini", {}), 272_000);
+  assert.equal(contextWindowFor("deepseek-v4-pro-0813", {}), 1_000_000);
+  assert.equal(contextWindowFor("my-own-model", {}), 128_000);
+  assert.equal(contextWindowFor("my-own-model", { KOMO_CONTEXT_WINDOW: "64000" }), 64_000);
+  const trigger = (model: string, env = {}) => compactionSettings(brainFrom({ baseUrl: "http://localhost", apiKey: "k", model }), env).triggerTokens;
+  assert.equal(trigger("turing/gpt-5.4-mini"), 217_600);
+  assert.equal(trigger("deepseek-v4-pro"), 400_000);
+  assert.equal(trigger("turing/gpt-5.4-mini", { KOMO_COMPACT_TOKENS: "5000" }), 5000);
 });

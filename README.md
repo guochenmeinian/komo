@@ -1,33 +1,106 @@
 # komo core
 
-komo core 是从头写的个人助手 harness：模型调用用 [pi-ai](https://github.com/earendil-works/pi)，其余的循环、工具、上下文、记忆、runtime、追踪都自己写，每一版只加一样东西，并且在 Langfuse 里能看到它的效果。架构上参考 OpenMausBot（拆解见 [openmausbot-notes.md](openmausbot-notes.md)）。当前由单个 agent 直接调用工具并处理结果。
+Komo 是一套可接不同执行引擎的个人助手。Komo 管会话、收件箱、确认、记忆和定时任务，执行引擎负责一轮内的模型和工具循环。架构参考 OpenMausBot（拆解见 [openmausbot-notes.md](openmausbot-notes.md)）。
 
 ## 开始
 
 ```bash
 npm install
 npm run obs:up        # 起 Langfuse（docker compose，项目名 komo），界面 http://localhost:3200，账号密码见 docker-compose.yml
-npm run chat          # 命令行对话，模型和 Langfuse 读 .env；文件工具只能动 KOMO_FS_ROOT，默认是仓库里的 sandbox/
+npm run chat          # 命令行对话，模型和 Langfuse 读 .env；工作目录是 KOMO_FS_ROOT，没给就是 data/workspaces/<会话>
 npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
 npm run chat -- --mode ask   # 权限模式 ask / auto / full，默认 auto
 npm run desktop       # 启动 Electron 桌面端，继续最近的会话；--new 开新会话
+npm run desktop:dev   # 开发模式，保存源码后自动重开桌面端（macOS 已验证）
 npm run desktop:obs   # 等 Docker 里的 Langfuse 健康检查通过后，再打开桌面端
 npm run web           # 网页 http://localhost:3300，默认接着最近一个会话；--new 开新会话，KOMO_PORT 换端口
 npm test
 npm run obs:down      # 停 Langfuse，数据留在 komo_langfuse-* 卷里
 ```
 
-`.env` 要有 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`（或 `KOMO_MODEL`），以及 `LANGFUSE_HOST=http://localhost:3200` 和 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`。Langfuse 第一次启动时用这对 key 建项目 komo，没写就用 `pk-lf-komo-local` / `sk-lf-komo-local`。
+默认的 Komo 内置引擎需要在 `.env` 配置 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`（或 `KOMO_MODEL`）。使用 Langfuse 时设置 `LANGFUSE_HOST=http://localhost:3200`、`LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY`。Langfuse 第一次启动时用这对 key 建项目 komo，没写就用 `pk-lf-komo-local` / `sk-lf-komo-local`。
+
+## 执行引擎
+
+桌面从输入框旁的模型菜单选择当前会话的执行引擎，网页从「更多」选择，CLI 用 `/engine` 或 `/engine codex`。新启动的默认值由 `KOMO_ENGINE` 决定。外部引擎使用各自已有的登录或模型配置。
+
+桌面端在「管理 AI 账户」里接 AI，做法照 OpenMausBot。一个账号或一个接口就是一个引擎实例，可以同时开几个：
+
+| 接什么 | 怎么接 | 例子 |
+| --- | --- | --- |
+| Claude、ChatGPT 订阅 | 点登录，在浏览器里完成；登录由官方 CLI 自己做，Komo 不经手密码 | `claude` 用这台电脑的登录；「添加账号」得到 `claude-1a2b3c4d`，登录存在自己的目录里 |
+| 让 Claude Code、Codex 用别的接口 | 填地址和 key，模型列表自动取 | Claude Code 接 `https://api.deepseek.com/anthropic`，Haiku 的活交给另一个模型 |
+| API 服务 | 选服务、填 key，由 Pi 运行 | DeepSeek、Kimi、GLM、OpenAI、OpenRouter，或自定义的 OpenAI 兼容地址 |
+
+模型和推理强度选在会话上：A 会话用 Opus，B 会话换成 Haiku，互不影响；新会话沿用最近一次的选择。账号和 key 存在 `userData/settings.json`（只有本用户能读），界面只知道有没有 key。另加的账号不继承环境里的 `ANTHROPIC_*`、`OPENAI_*`。移除账号不会退出登录，也不删它的目录。
+
+| 配置值 | 运行方式 |
+| --- | --- |
+| `pi` | Komo 内置引擎，使用 `pi-ai` 和 Komo 工具 |
+| `codex` | 通过 `codex app-server` 运行 Codex，使用 Codex 工作区和审批协议 |
+| `claude` | 通过 Claude Code 的双向 JSON 流运行，使用支持 `--restricted` 和手动审批模式的版本 |
+
+例如装好 Codex 后用 `KOMO_ENGINE=codex npm run desktop` 启动。命令默认从 `PATH` 查找，也可以在 `.env` 设置 `KOMO_CODEX_BIN` 或 `KOMO_CLAUDE_BIN`；Codex 配置里的默认模型当前账号用不了时，用 `KOMO_CODEX_MODEL` 指定。
+
+三个引擎实现同一个接口（`src/engines/contract.ts`：`sendTurn`、`interruptTurn`、`respondToRequest`、`steer`，事件统一成 RuntimeEvent）。Komo 自己的工具（时间、计算、定时任务、记忆、外接 MCP、`delegate`）经 agents 服务交给每个引擎：Pi 在进程内直接调用，Codex 和 Claude Code 通过 stdio MCP 代理 `src/agents/mcp-proxy.mjs` 挂成 `komo` 服务。每一轮有自己的 token，轮结束即失效，token 只经环境变量或 0600 临时文件传递，不进进程参数。Codex 和 Claude Code 自带的读写文件、命令仍用各自的工具，审批回到 Komo。
+
+## 插话和委派
+
+一轮还在跑时，同一会话再发的消息由 `src/admission.ts` 决定：引擎支持插话、引擎和权限上限与这一轮相同、前面没有排队的消息，就插进这一轮（Pi 在两次模型调用之间取走，Codex 用 `turn/steer`，Claude Code 写入同一个输入流）；否则排队。引擎没收下时消息回到队列原位置。
+
+桌面和网页里，模型可以调用 `delegate {task, done_when?}` 把独立的子任务交给新会话。子会话跑完（它自己派出去的活也都回来后），最后的回复作为新消息回到发起的会话，发起方接着跑一轮。一次人发起的请求连同它派生的所有活是一棵树，预算记在 `runtime.sqlite`（`src/coordinator.ts`）：深度至多 4 层，自上次有活做完以来至多委派 24 次、执行 48 轮，整棵树至多 300 轮，连续失败 5 次停树。人停掉树里正在跑的一轮，整棵树停下，排着的子任务撤回。
+
+每段会话保存所选引擎和原生续接编号。换引擎后，Komo 将最近的对话作为背景交给新引擎启动新线程。运行中可以切到别的会话，也可以在「更多」里停止当前轮。这一版仍使用一个执行队列。每段会话第一次运行时固定工作目录（桌面端选的文件夹、KOMO_FS_ROOT，或者 `data/workspaces/<会话>`），之后不再变；换文件夹会新开一个会话。
+
+## 消息从发送到交付
+
+桌面和网页参考 [OpenMausBot 的接收策略](https://github.com/milind-soni/OpenMausBot/blob/c02f615769/server/admission.ts) 和 [运行状态存储](https://github.com/milind-soni/OpenMausBot/blob/c02f615769/server/runtime/store.ts)。界面只保留当前选中的会话、草稿和展示状态。执行器从 SQLite 认领工作，独立于当前打开的窗口。
+
+```text
+Electron IPC / Web HTTP                  定时任务 schedule.ts
+          ↓                                     ↓
+    Conversations.send ──────────→ App.submit(sessionId, sendId)
+                                        ↓
+                     runtime.sqlite / sends  排队、去重、撤回
+                                        ↓ claim
+                           turnId + sendIds + engine + mode
+                                        ↓
+                    Pi  /  Codex app-server  /  Claude Code
+                          ↙                           ↘
+       turn_events 工具状态与审批记录             sessions/<id>.jsonl 消息与续接编号
+                          ↘                           ↙
+                        IPC / SSE 事件与会话快照
+```
+
+例如在 A 里提交“写入发布清单”，引擎申请写文件权限。切到 B 连发“核对退款明细”和“按订单号排序”，两次发送会分配不同的 `sendId`。同一工作区已有任务时，B 可以撤回其中一条，也可以点提示跳回 A 审批。如果两条都保留，A 结束后，B 的两条消息会合成一个 `turnId`，回复写回 B。合并要求会话、引擎和权限模式都相同，相邻消息间隔至多两分钟，每轮至多 30 条。定时任务单独执行。
+
+如果等审批时进程退出，重开同一端后，A 会显示中断指令和最近的工具状态。旧审批作废，A 的后续消息暂停到你核对结果为止。B 里尚未认领的消息可以继续执行。核对按钮只放行后续队列。需要重新执行原指令时，点「放回输入框」检查后再发送。SQLite 和 JSONL 分别落盘，外部工具可能已经生效，不能保证外部操作恰好执行一次。
+
+- 网页客户端用 `POST /api/send` 提交 `{ sessionId, sendId, text }`。同一工作区、入口和会话内重试相同编号与正文，只返回已有状态。同编号不同正文返回 HTTP 409。撤回和核对分别走 `/api/send/cancel` 与 `/api/turn/review`。
+- 新建的桌面和网页定时任务绑定来源会话、工作目录和入口。会话进回收站后到期的任务暂停，恢复后补跑。旧任务缺少来源信息，沿用触发时执行器的会话。
+- `KOMO_DATA_DIR` 下的 `runtime.sqlite` 会保存请求正文和运行记录，备份时要和 `sessions/`、`tasks.json` 一起保护。同一个数据目录、同一路径的工作区一次只交给一个桌面或网页执行器。CLI 的管道、斜杠命令和审批输入继续使用内存收件箱。
 
 ## 桌面端
 
-桌面窗口从 Electron 加载本地界面资源。渲染进程通过 preload 发送消息和操作，主进程直接订阅 Komo 核心的事件。左侧可以搜索和切换会话，中间显示消息、工具步骤和权限确认，右侧工作面板可以回看每步的参数与结果，也能查看定时任务、记忆、文件和工具。桌面端与命令行、网页共用会话目录，Langfuse 会话标记为 `desktop:<会话 id>`。
+开发时用 `npm run desktop:dev` 启动一次，保存 `electron/`、`src/` 或 `web/` 的源码后会自动重开。重启会结束正在进行的回合，已经保存的会话会保留。在启动终端按 `Ctrl+C` 停止监听并退出桌面端。
 
-桌面端的新会话从空白草稿开始，一轮对话保存后才进入历史。会话行右侧的删除按钮会将历史移动到 `data/sessions/trash/`，使用 `KOMO_DATA_DIR` 时以该目录为准。要恢复，把对应的 JSONL 文件移回 `sessions/`。
+桌面窗口从 Electron 加载本地界面资源。渲染进程通过 preload 发送消息和操作，主进程直接订阅 Komo 核心的事件。桌面和网页都可以在任务运行或等待确认时切换会话。左侧会话显示进行中、排队或待确认状态。执行器一次处理一轮，其他会话提交的消息按各自的会话排队。桌面端与命令行、网页共用会话目录，Langfuse 会话标记为 `desktop:<会话 id>`。
+
+桌面端的新会话从空白草稿开始。发出消息后，左侧就能看到该会话的运行状态，发送回执返回前，指令已经保存到磁盘。一轮结束后再写入对话历史。会话行右侧的删除按钮会将历史移动到 `data/sessions/trash/`，使用 `KOMO_DATA_DIR` 时以该目录为准。要恢复，把对应的 JSONL 文件移回 `sessions/`。
 
 装好 Docker 和 Node.js 后，可以从 `.env.example` 创建 `.env` 并填写模型配置，再执行 `npm run desktop:obs`。Langfuse 在容器里运行，Electron 在本机运行。桌面侧栏有「Langfuse 追踪」入口，默认地址为 `http://localhost:3200`。
 
-例如在 `ask` 模式下要求 Komo 把本周待办写进 `todo.md`，写入工具会先出现在对话的步骤中，输入框上方会显示权限确认。允许后可以在右侧查看工具结果，再切到「文件」核对 Markdown 内容，或在系统文件管理器里定位文件。macOS 上关闭窗口后，Komo 会留在后台处理定时任务。用 `⌘Q` 退出。
+例如在 `ask` 模式下要求 Komo 把本周待办写进 `todo.md`，聊天会显示写文件正在等确认。期间可以切去别的会话，回来再点「允许一次」。写入完成后，点聊天中的文件卡片即可打开预览。点开活动可以查看工具参数与输出，右侧工作面板还能查看定时任务、记忆、文件和工具。macOS 上关闭窗口后，Komo 会留在后台处理定时任务。用 `⌘Q` 退出。
+
+## 接入 MCP
+
+内置文件工具继续可用。CLI、Web 和桌面端都可通过 `KOMO_MCP_CONFIG` 加载指定的 JSON 配置。每个服务可以声明启动命令、参数、要传递的环境变量，以及 `allowTools` 工具白名单。环境变量可以写成 `${变量名}`，凭据留在本机 `.env`。配置只加载你信任的命令。
+
+飞书示例使用应用身份，开放一个读取新版云文档正文的工具。先在飞书开发者后台为测试应用开通新版文档只读权限 `docx:document:readonly`，发布或使用已具备权限的测试应用，再让该应用有权读取一篇测试文档。[飞书文档 API](https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/docs) · [应用身份的文档授权](https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/docs-faq)
+
+按 `.env.example` 填好 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，并将 `KOMO_MCP_CONFIG` 设为 `./mcp.feishu.example.json`。第一次可先运行 `npx --yes @larksuiteoapi/lark-mcp@0.5.1 --version` 下载依赖，避免首次安装占用握手时间。随后运行 `npm run mcp:check -- feishu` 检查连接和工具列表。重启桌面端后，可以贴一篇已获授权的测试文档链接，请 Komo 提取其中的待办事项。
+
+`mcp:check` 只列工具，实际文档读取用于验证凭据与资源授权。对话时工具结果会进入配置的模型上下文，打开 Langfuse 时也会产生追踪。首次验证适合使用专门的测试文档。
 
 ## 迭代
 
@@ -94,7 +167,7 @@ cli.ts                 打开会话 → 每轮：compact 检查 → runTurn(hist
 ├─ session.ts          data/sessions/<id>.jsonl，只追加：meta、message、compaction 三种条目
 │  └─ view()           最近一次 compaction 的摘要 + firstKeptId 之后的原始消息；没折叠过就是全部
 ├─ context.ts          稳定段：系统提示词，一次启动内不变；可变段：[now: 2026-12-14 周一 16:25 Asia/Shanghai] 拼在用户消息前面
-└─ compact.ts          上下文超过阈值（默认窗口 80%）时折叠
+└─ compact.ts          上下文超过阈值（默认窗口 80%，最多 400k）时折叠
    ├─ contextTokens    最后一次模型回复的真实用量（输入 + 缓存 + 输出）；刚折叠完没有回复时用估算
    ├─ findCut          从最新往回攒够 keepTokens（默认 20000），停在用户消息上，工具调用和结果不拆开，最后一轮整轮保留
    ├─ summarize        一次模型调用，六节：Goal、Constraints & preferences、Progress、Key decisions、Next steps、Critical context；上次的摘要一起合并
@@ -110,7 +183,7 @@ cli.ts                 打开会话 → 每轮：compact 检查 → runTurn(hist
 {"type":"compaction","id":"c15","ts":...,"summary":"## Goal\n- 为阿明的 komo 项目…","firstKeptId":"m14","tokensBefore":2041,"tokensAfter":...}
 ```
 
-阈值可以用 `KOMO_COMPACT_TOKENS`、`KOMO_KEEP_TOKENS` 调小来演示；`/compact` 手动折，`/sessions` 列最近的会话。阈值比较的是含系统提示词和工具定义的真实用量，`keepTokens` 只算消息本身。
+窗口按模型名查 pi-ai 自带的目录（`turing/gpt-5.4-mini` → 272k 输入，到 217k 折叠），查不到按 128k，可以用 `KOMO_CONTEXT_WINDOW` 指定。阈值可以用 `KOMO_COMPACT_TOKENS`、`KOMO_KEEP_TOKENS` 调小来演示；`/compact` 手动折，`/sessions` 列最近的会话。阈值比较的是含系统提示词和工具定义的真实用量，`keepTokens` 只算消息本身。
 
 在 Langfuse 里，同一个会话重启多少次都在同一个 Session 下，折叠是夹在两轮之间的一条 compact trace：
 

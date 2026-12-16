@@ -1,0 +1,189 @@
+const filesystemActions = {
+  read_file: "读取文件",
+  read_text_file: "读取文件",
+  read_media_file: "读取文件",
+  read_multiple_files: "读取多个文件",
+  write_file: "写入文件",
+  edit_file: "修改文件",
+  move_file: "移动文件",
+  get_file_info: "查看文件信息",
+  create_directory: "创建目录",
+  list_directory: "查看目录",
+  list_directory_with_sizes: "查看目录",
+  directory_tree: "查看目录结构",
+  search_files: "搜索文件",
+  list_allowed_directories: "查看工作区",
+};
+
+const actions = {
+  bash: "运行命令",
+  calculate: "计算",
+  get_time: "查看时间",
+  remember: "更新记忆",
+  forget: "删除记忆",
+  schedule_task: "设置定时任务",
+  list_tasks: "查看定时任务",
+  cancel_task: "取消定时任务",
+  komo_native__codex__command: "运行项目命令",
+  komo_native__codex__changes: "修改项目文件",
+  komo_native__codex__mcp: "调用应用工具",
+  komo_native__claude__Bash: "运行项目命令",
+  komo_native__claude__Read: "读取文件",
+  komo_native__claude__Glob: "查找文件",
+  komo_native__claude__Grep: "搜索项目内容",
+  komo_native__claude__Write: "写入文件",
+  komo_native__claude__Edit: "修改文件",
+};
+
+const clip = (s, n = 60) => { s = String(s).replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const shortPath = (p) => { const parts = String(p).split(/[/\\]/).filter(Boolean); return p === "." || !parts.length ? "工作目录" : parts.length > 2 && /^([/~]|[A-Za-z]:)/.test(p) ? "…/" + parts.slice(-2).join("/") : parts.join("/"); };
+const quoted = (s) => `“${clip(s, 40)}”`;
+
+/** 一步写成「动作 + 对象」，像 Claude / Codex 的「Read src/app.ts」「Searched for vite」 */
+const verbs = {
+  read: (a) => `读取 ${shortPath(a.path)}`,
+  write: (a) => `写入 ${shortPath(a.path)}`,
+  edit: (a) => `修改 ${shortPath(a.path)}`,
+  ls: (a) => `查看 ${shortPath(a.path ?? ".")}`,
+  find: (a) => `查找 ${clip(a.pattern ?? "文件", 40)}${a.path && a.path !== "." ? ` · ${shortPath(a.path)}` : ""}`,
+  grep: (a) => `搜索 ${quoted(a.pattern ?? "")}${a.path && a.path !== "." ? ` · ${shortPath(a.path)}` : ""}`,
+  bash: (a) => `运行 ${clip(a.command ?? "命令")}`,
+  web_search: (a) => `搜索网页 ${quoted(a.query ?? "")}`,
+  web_fetch: (a) => { try { return `打开 ${new URL(a.url).host}`; } catch { return "打开网页"; } },
+  memory_update: (a) => ({ forget: "删除记忆", remove: "删除记忆", supersede: "更新记忆" })[a.action] ?? "记住一件事",
+  memory_log: () => "记一笔日志",
+  session_search: (a) => a.query ? `翻以前的对话 ${quoted(a.query)}` : "翻以前的对话",
+  find_tool: (a) => `找工具 ${quoted(a.query ?? "")}`,
+  delegate: (a) => `交给助手 ${quoted(a.task ?? "")}`,
+  trigger: () => "设置自动化",
+  check_back: () => "约好稍后回来看",
+  wait_until: () => "等一个变化",
+};
+
+export function toolLabel(name, args) {
+  name = name.replace(/^komo_native__pi-rpc__/, "");
+  args = args ?? {};
+  if (name === "use_tool" && typeof args.name === "string") return toolLabel(args.name, args.arguments);
+  if (Object.hasOwn(verbs, name)) return verbs[name](args);
+  const mcp = /^([^_]+)__(.+)$/.exec(name);
+  if (mcp && !name.startsWith("komo_native__") && !name.startsWith("fs__")) return `${mcp[1]} · ${mcp[2].replace(/^[^-]+-/, "").replace(/[-_]/g, " ")}`;
+  const label = name.startsWith("fs__") ? filesystemActions[name.slice(4)] || "操作文件"
+    : Object.hasOwn(actions, name) ? actions[name] : name;
+  const path = args.destination ?? args.path ?? args.file_path ?? args.changes?.[0]?.path;
+  return typeof path === "string" ? `${label} ${shortPath(path)}` : typeof args.command === "string" ? `${label} ${clip(args.command)}` : label;
+}
+
+export function approvalTarget(name, args, root) {
+  name = name.replace(/^komo_native__pi-rpc__/, "");
+  if (name.startsWith("fs__") || args?.file_path) {
+    const path = workspaceFile(args, root);
+    return path?.includes("/") ? path : "";
+  }
+  if (args?.networkApprovalContext?.host) return args.networkApprovalContext.host;
+  if (typeof args?.command === "string") return args.command;
+  return Object.hasOwn(actions, name) ? "" : name;
+}
+
+export function workspaceFile(args, root) {
+  if (!args || !root) return null;
+  const prefix = root.replaceAll("\\", "/").replace(/\/$/, "") + "/";
+  for (const target of [args.destination, args.path, args.source, args.file_path]) {
+    if (typeof target !== "string") continue;
+    const path = target.replaceAll("\\", "/");
+    if (!path.startsWith(prefix)) continue;
+    const relativePath = path.slice(prefix.length);
+    if (relativePath && relativePath.split("/").every((part) => part && !part.startsWith("."))) return relativePath;
+  }
+  return null;
+}
+
+export function producedFiles(name, args, root) {
+  name = name.replace(/^komo_native__pi-rpc__/, "");
+  if (name === "komo_native__codex__changes" && Array.isArray(args?.changes)) {
+    return [...new Set(args.changes.flatMap((change) => {
+      if (change?.kind?.type === "delete") return [];
+      const target = change?.kind?.move_path || change?.path;
+      if (typeof target !== "string") return [];
+      const absolute = /^[/\\]|^[A-Za-z]:/.test(target) ? target : `${root}/${target}`;
+      const file = workspaceFile({ path: absolute }, root);
+      return file ? [file] : [];
+    }))];
+  }
+  if (["fs__write_file", "fs__edit_file", "komo_native__claude__Write", "komo_native__claude__Edit"].includes(name)) {
+    const file = workspaceFile(args, root);
+    return file ? [file] : [];
+  }
+  return [];
+}
+
+export const sessionStatus = {
+  approval: "等你确认",
+  running: "进行中",
+  queued: "排队中",
+  completed: "已完成",
+  failed: "未完成",
+  interrupted: "执行中断 · 待核对",
+};
+
+// A transport failure can lose the receipt after the server has already accepted the send.
+const unconfirmed = new Map();
+export async function submitOnce(sessionId, text, send) {
+  const previous = unconfirmed.get(sessionId);
+  const sendId = previous?.text === text ? previous.sendId : crypto.randomUUID();
+  try {
+    const result = await send(sendId);
+    unconfirmed.delete(sessionId);
+    return result;
+  } catch (error) {
+    unconfirmed.set(sessionId, { text, sendId });
+    throw error;
+  }
+}
+
+export function renderOutbox({ state, log, rows, el, append, userBubble, cancel, review, draft, open }) {
+  const sessionId = state.session.id;
+  for (const card of log.querySelectorAll(".turn-review")) {
+    if (!state.reviews.some((r) => r.turnId === card.dataset.turn)) card.remove();
+  }
+  for (const item of state.reviews) {
+    if (log.querySelector(`.turn-review[data-turn="${item.turnId}"]`)) continue;
+    const interrupted = item.state === "interrupted";
+    const card = el("section", "ask-card turn-review");
+    card.dataset.turn = item.turnId;
+    const actions = el("div", "btns");
+    const copy = el("button", "btn quiet", "放回输入框");
+    copy.onclick = () => draft(item.text);
+    const done = el("button", "btn secondary", interrupted && state.queue.length ? "已核对，继续排队消息" : "已知晓");
+    done.onclick = () => review(item.turnId, sessionId).catch(() => {});
+    actions.append(copy, done);
+    card.append(el("div", "t", interrupted ? "执行中断 · 请先核对结果" : "本轮未完成"),
+      el("div", "q", item.text), el("div", "approval-target", item.error || "请检查执行记录。"));
+    if (interrupted) {
+      const last = item.events.findLast((e) => e.type === "tool_start");
+      const result = last && item.events.findLast((e) => e.type === "tool_end" && e.id === last.id);
+      const detail = last ? `最近操作 · ${toolLabel(last.name)}（${result ? result.ok ? "返回成功" : "返回错误" : "结果未知"}）` : "";
+      card.append(el("div", "approval-target", [detail, "本轮不会自动重试。后续消息会等你核对后再运行。"].filter(Boolean).join("\n")));
+    }
+    card.append(actions);
+    append(card);
+  }
+  const blocked = state.queue.length && state.waitingOn && !state.reviews.some((r) => r.state === "interrupted");
+  const link = log.querySelector(".queue-wait");
+  if (!blocked || link?.dataset.session !== state.waitingOn) link?.remove();
+  if (blocked && !link?.isConnected) {
+    const jump = el("button", "queue-wait btn quiet", "另一段对话正等你确认 · 前往处理");
+    jump.dataset.session = state.waitingOn;
+    jump.onclick = () => open(state.waitingOn).catch(() => {});
+    append(jump);
+  }
+  if (rows.length === state.queue.length && state.queue.every((e, i) => rows[i].dataset.send === e.sendId)) return;
+  for (const row of rows.splice(0)) row.remove();
+  for (const { text, sendId } of state.queue) {
+    const row = userBubble(text, true);
+    row.dataset.send = sendId;
+    const remove = el("button", "withdraw", "撤回");
+    remove.onclick = () => cancel(sendId, sessionId).catch(() => {});
+    row.querySelector(".when").append(remove);
+    rows.push(row);
+  }
+}

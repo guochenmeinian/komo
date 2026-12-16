@@ -72,7 +72,7 @@ test("循环里的权限：拒绝的不执行、作为错误交回模型；回�
     ]);
     const r = await runTurn({ brain, system: "s", history: [], user: "x", tools, permit: (t, a) => perms.check(t, a) });
     assert.deepEqual(ran, ["peek", "wipe b", "wipe c"]);
-    assert.deepEqual(asked.map((q) => [q.tool.name, q.args, q.risk, q.mode]), [["wipe", { path: "a" }, "destructive", "auto"], ["wipe", { path: "b" }, "destructive", "auto"]]);
+    assert.deepEqual(asked.map((q) => [q.tool, q.args, q.risk, q.mode]), [["wipe", { path: "a" }, "destructive", "auto"], ["wipe", { path: "b" }, "destructive", "auto"]]);
     const results = r.messages.filter((m) => m.role === "toolResult");
     assert.deepEqual(results.map((m) => m.isError), [false, true, false, false]);
     assert.match(results[1].role === "toolResult" && results[1].content[0].type === "text" ? results[1].content[0].text : "", /user denied/);
@@ -84,27 +84,33 @@ test("循环里的权限：拒绝的不执行、作为错误交回模型；回�
   }
 });
 
-test("沙盒规则：写只放行根目录，家目录下只能读根目录", () => {
-  const p = sandboxProfile("/Users/me/proj/sandbox", "/Users/me", "/var/folders/x/T");
+test("沙盒规则：写只放行工作目录和临时目录；凭据目录读写都挡，而且排在后面覆盖前面的放行", () => {
+  const p = sandboxProfile("/Users/me/proj", ["/Users/me/.ssh", "/Users/me/komo-data"], "/var/folders/x/T");
   assert.ok(p.includes("(deny network*)"));
-  assert.ok(p.includes('(allow file-write* (subpath "/Users/me/proj/sandbox") (subpath "/var/folders/x/T") (subpath "/private/var/folders/x/T")'));
-  assert.ok(p.includes('(deny file-read* (subpath "/Users/me"))'));
-  assert.ok(p.includes('(allow file-read* (subpath "/Users/me/proj/sandbox") (literal "/Users/me/proj") (literal "/Users/me"))'));
+  assert.ok(p.includes('(allow file-write* (subpath "/Users/me/proj") (subpath "/var/folders/x/T") (subpath "/private/var/folders/x/T")'));
+  assert.ok(!p.includes('(deny file-read* (subpath "/Users/me"))'));
+  const lines = p.split("\n");
+  const allow = lines.findIndex((l) => l.startsWith("(allow file-write*"));
+  assert.ok(lines.indexOf('(deny file-read* (subpath "/Users/me/.ssh") (subpath "/Users/me/komo-data"))') > allow);
+  assert.ok(lines.indexOf('(deny file-write* (subpath "/Users/me/.ssh") (subpath "/Users/me/komo-data"))') > allow);
 });
 
-test("沙盒里真的跑：根目录能写，外面写不了，家目录读不了，超时会杀掉", { skip: !sandboxAvailable() && "需要 macOS sandbox-exec" }, async () => {
+test("沙盒里真的跑：工作目录能写，外面写不了，凭据目录读不了，超时会杀掉", { skip: !sandboxAvailable() && "需要 macOS sandbox-exec" }, async () => {
   const root = join(TMP, "box");
   const outside = join(TMP, "outside.txt");
   writeFileSync(join(TMP, "secret.txt"), "s3cret");
   const { mkdirSync } = await import("node:fs");
   mkdirSync(root);
-  const w = await runSandboxed("echo hi > in.txt && cat in.txt", root);
+  const blocked = [join(TMP, "secret.txt")];
+  const w = await runSandboxed("echo hi > in.txt && cat in.txt", root, blocked);
   assert.deepEqual([w.code, w.output.trim()], [0, "hi"]);
-  const e = await runSandboxed(`echo x > ${JSON.stringify(outside)}`, root);
+  const e = await runSandboxed(`echo x > ${JSON.stringify(outside)}`, root, blocked);
   assert.ok(e.code !== 0 && /Operation not permitted/.test(e.output) && !existsSync(outside), e.output);
-  const rd = await runSandboxed(`cat ${JSON.stringify(join(TMP, "secret.txt"))}`, root);
+  const rd = await runSandboxed(`cat ${JSON.stringify(join(TMP, "secret.txt"))}`, root, blocked);
   assert.ok(rd.code !== 0 && !rd.output.includes("s3cret"), rd.output);
+  const ok = await runSandboxed(`cat ${JSON.stringify(join(root, "in.txt"))} /etc/hosts >/dev/null && echo readable`, root, blocked);
+  assert.equal(ok.output.trim(), "readable");
   assert.ok(root.startsWith(homedir()));
-  const t = await runSandboxed("sleep 5", root, 300);
+  const t = await runSandboxed("sleep 5", root, blocked, 300);
   assert.equal(t.timedOut, true);
 });

@@ -11,16 +11,22 @@ const pageUrl = "komo://app/";
 const frameHeight = 32;
 const renderer = join(here, "renderer");
 const fonts = join(root, "node_modules", "@fontsource-variable");
+const appIcon = join(here, "komo.png");
 const assets = new Map([
   ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
   ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
+  ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
+  ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
+  ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
+  ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
+  ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
   ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
   ["/fonts/geist.woff2", [join(fonts, "geist", "files", "geist-latin-wght-normal.woff2"), "font/woff2"]],
   ["/fonts/geist-mono.woff2", [join(fonts, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"), "font/woff2"]],
 ]);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } }]);
 app.setName("Komo");
 if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(app.getPath("appData"), "Komo"));
 
@@ -60,21 +66,45 @@ function wireRuntime() {
   const { fileLocation, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
-    async trashSession(id) {
-      const session = runtime.snapshot().sessions.find((entry) => entry.id === id);
-      if (!session) throw new Error("这段对话已不在会话列表中");
-      const { response } = await dialog.showMessageBox(win, {
-        type: "warning",
-        title: "删除对话",
-        message: session.title || "删除这段对话？",
-        detail: "对话会移到 Komo 的本地回收站。工作区文件、记忆、定时任务和 Langfuse 追踪会保留。",
-        buttons: ["取消", "删除对话"],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (response === 1) actions.trashSession(id);
+    async scanCodingAgents() {
+      const result = await runtime.scanCodingAgents();
+      publish({ snapshot: runtime.snapshot() });
+      return result;
+    },
+    async chooseCodingAgent(id, automatic = false) {
+      if (!["codex", "claude"].includes(id) || typeof automatic !== "boolean") {
+        throw new Error("无效的 Coding Agent");
+      }
+      if (automatic) await runtime.chooseCodingAgent(id, null);
+      else {
+        const choice = await dialog.showOpenDialog(win, { title: "选择 Coding Agent 的可执行文件", properties: ["openFile"] });
+        if (choice.canceled || !choice.filePaths[0]) return false;
+        await runtime.chooseCodingAgent(id, choice.filePaths[0]);
+      }
+      publish({ snapshot: runtime.snapshot() });
+      return true;
     },
     revealFile: (path) => shell.showItemInFolder(fileLocation(path)),
+    async chooseWorkspace(sessionId, asDefault = false) {
+      if (typeof asDefault !== "boolean") throw new Error("无效的选项");
+      const choice = await dialog.showOpenDialog(win, {
+        title: asDefault ? "新会话默认的工作目录" : "这个会话的工作目录", properties: ["openDirectory", "createDirectory"],
+      });
+      if (choice.canceled || !choice.filePaths[0]) return null;
+      return asDefault ? runtime.actions.setDefaultWorkspace(choice.filePaths[0]) : runtime.actions.setWorkspace(choice.filePaths[0], sessionId);
+    },
+    async chooseFiles(sessionId) {
+      const choice = await dialog.showOpenDialog(win, { title: "附加文件", properties: ["openFile", "multiSelections"] });
+      if (choice.canceled || !choice.filePaths.length) return [];
+      return runtime.actions.attach(choice.filePaths, sessionId);
+    },
+    attach: (paths, sessionId) => runtime.actions.attach(paths, sessionId),
+    async chooseVault() {
+      const choice = await dialog.showOpenDialog(win, { title: "选择 Obsidian vault 文件夹", properties: ["openDirectory"] });
+      if (choice.canceled || !choice.filePaths[0]) return null;
+      await runtime.actions.mcpPreset("obsidian", { vault: choice.filePaths[0] });
+      return choice.filePaths[0];
+    },
     setNotifications(enabled) {
       if (typeof enabled !== "boolean") throw new Error("无效的通知选项");
       notifications = enabled && Notification.isSupported();
@@ -111,17 +141,17 @@ function wireRuntime() {
 }
 
 function createWindow() {
-  const dark = nativeTheme.shouldUseDarkColors;
   win = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 720,
     minHeight: 520,
     title: "Komo",
+    icon: appIcon,
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
-    trafficLightPosition: isMac ? { x: 14, y: 10 } : undefined,
-    titleBarOverlay: isMac ? undefined : { height: frameHeight, color: "#00000000", symbolColor: dark ? "#f5f5f5" : "#11151a" },
-    backgroundColor: dark ? "#14171c" : "#edf0f3",
+    trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
+    titleBarOverlay: isMac ? undefined : { height: frameHeight, color: "#00000000", symbolColor: "#f5f5f5" },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121211" : "#f5f4f1",
     autoHideMenuBar: !isMac,
     show: false,
     webPreferences: {
@@ -178,6 +208,7 @@ async function start() {
   await app.whenReady();
   protocol.handle("komo", serveAsset);
   if (isMac) {
+    app.dock.setIcon(appIcon);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: "appMenu" }, { role: "editMenu" },
       { label: "显示", submenu: [{ role: "togglefullscreen" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
@@ -185,7 +216,7 @@ async function start() {
     ]));
   } else {
     const syncButtons = () => win?.setTitleBarOverlay({
-      height: frameHeight, color: "#00000000", symbolColor: nativeTheme.shouldUseDarkColors ? "#f5f5f5" : "#11151a",
+      height: frameHeight, color: "#00000000", symbolColor: nativeTheme.shouldUseDarkColors ? "#ecebe6" : "#151514",
     });
     nativeTheme.on("updated", syncButtons);
   }
@@ -196,7 +227,7 @@ async function start() {
   }
   register();
   const { createDesktopRuntime } = await import("../src/desktop.ts");
-  runtime = await createDesktopRuntime();
+  runtime = await createDesktopRuntime(app.getPath("userData"));
   wireRuntime();
   await createWindow();
 }

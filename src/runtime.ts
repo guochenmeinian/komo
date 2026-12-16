@@ -7,15 +7,20 @@
  *   确认        权限确认要的回答也从这里拿：队首是用户消息就用它，否则等下一条
  *   结束        输入关了且队列空了才结束；keepAlive 返回 true 时继续等（例如几分钟内有定时任务要到期）
  */
+import type { Claim } from "./turn-store.js";
 import type { Due } from "./schedule.js";
+import type { Session } from "./session.js";
 
 export type InEvent =
-  | { kind: "user"; text: string; at: number }
-  | { kind: "task"; due: Due; at: number };
+  | { kind: "user"; text: string; at: number; session?: Session }
+  | { kind: "task"; due: Due; at: number; session?: Session }
+  | { kind: "compact"; session: Session; finish: () => void };
 
 export type Turn =
-  | { kind: "user"; text: string; merged: number }
-  | { kind: "task"; due: Due };
+  | { kind: "claim"; claim: Claim }
+  | { kind: "user"; text: string; merged: number; session?: Session }
+  | { kind: "task"; due: Due; session?: Session }
+  | Extract<InEvent, { kind: "compact" }>;
 
 export const MAX_MERGE = 30;
 
@@ -26,6 +31,7 @@ export class Inbox {
   private closed = false;
 
   get size() { return this.q.length; }
+  get pending(): readonly InEvent[] { return this.q; }
   get isClosed() { return this.closed; }
 
   push(e: InEvent) {
@@ -43,17 +49,24 @@ export class Inbox {
   /** 让等着的 nextTurn 重新看一眼（定时器每次检查完调用） */
   poke() { const w = this.wake; this.wake = null; w?.(); }
 
-  async nextTurn(merge: boolean, keepAlive: () => boolean = () => false): Promise<Turn | null> {
+  async nextTurn(merge: boolean, keepAlive: () => boolean = () => false, take?: () => Claim | undefined): Promise<Turn | null> {
     for (;;) {
       const first = this.q[0];
       if (first) {
         this.q.shift();
-        if (first.kind === "task") return { kind: "task", due: first.due };
+        if (first.kind === "compact") return first;
+        if (first.kind === "task") return { kind: "task", due: first.due, ...(first.session && { session: first.session }) };
         const texts = [first.text];
-        while (merge && texts.length < MAX_MERGE && this.q[0]?.kind === "user") texts.push((this.q.shift() as { text: string }).text);
-        return { kind: "user", text: texts.join("\n"), merged: texts.length };
+        for (const next of this.q) {
+          if (!merge || texts.length === MAX_MERGE || next.kind !== "user" || next.session !== first.session) break;
+          texts.push(next.text);
+        }
+        this.q.splice(0, texts.length - 1);
+        return { kind: "user", text: texts.join("\n"), merged: texts.length, ...(first.session && { session: first.session }) };
       }
       if (this.closed && !keepAlive()) return null;
+      const claim = take?.();
+      if (claim) return { kind: "claim", claim };
       await new Promise<void>((r) => { this.wake = r; });
     }
   }

@@ -3,7 +3,7 @@
  *
  *   GET  /                 web/index.html（还有 /app.js /style.css）
  *   GET  /api/events       SSE：连上先发 snapshot（会话历史、模式、任务、记忆、待确认），之后是 App 的事件原样转发
- *   POST /api/send         {text}          发一条消息；正在回复时排队，结束后合并处理
+ *   POST /api/send         {text, sessionId, sendId}          发一条消息；正在回复时排队，结束后合并处理
  *   POST /api/approve      {id, answer}    回答权限确认 y / a / n
  *   POST /api/mode         {mode}
  *   POST /api/new          开新会话
@@ -20,10 +20,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { App, AppEvent } from "./app.js";
+import type { App } from "./app.js";
 import { listFiles, readForPreview } from "./files.js";
 import type { Answer, Mode } from "./permission.js";
-import { snapshot } from "./presentation.js";
+import { SendConflict } from "./turn-store.js";
+import { Conversations } from "./conversations.js";
 
 export { snapshot } from "./presentation.js";
 
@@ -31,6 +32,7 @@ export const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "web"
 const STATIC: Record<string, [string, string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/activity.js": ["activity.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
 // 界面字体 Geist（和 OpenMausBot 一样用 @fontsource-variable 的可变字重版本，只发拉丁字符集，中文走系统字体）
@@ -67,23 +69,22 @@ const str = (v: unknown, name: string) => {
   return v;
 };
 
-export function komoServer(app: App, o: ServerOptions = {}): Server {
-  const clients = new Set<ServerResponse>();
+export function komoServer(app: App, o: ServerOptions = {}, shared = new Conversations(app)): Server {
+  const views = new Map<string, Conversations>();
   const webDir = o.webDir ?? WEB_DIR;
   const write = (res: ServerResponse, event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-
-  // App 的事件原样转发；state 事件换成一份新的 snapshot（会话、模式、任务、记忆可能都变了）
-  const off = app.on((e: AppEvent) => {
-    for (const res of clients) {
-      if (e.type === "state") write(res, "snapshot", snapshot(app, o));
-      else write(res, "event", { ...e, queued: app.inbox.size });
-    }
-  });
 
   const server = createServer(async (req, res) => {
     const port = (server.address() as AddressInfo).port;
     if (!sameHost(req.headers.host, port)) return send(res, 403, { error: "bad host" });
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+
+    // Each browser tab owns its navigation. Commands without a client ID retain the original API.
+    const client = url.searchParams.get("client");
+    if (client && !/^[a-zA-Z0-9-]{1,64}$/.test(client)) return send(res, 400, { error: "bad client" });
+    const subscribing = req.method === "GET" && url.pathname === "/api/events";
+    if (client && !subscribing && !views.has(client)) return send(res, 409, { error: "等待会话重新连接" });
+    const conversations = client ? subscribing ? shared.fork() : views.get(client)! : shared;
 
     if (req.method === "GET") {
       const file = STATIC[url.pathname];
@@ -101,17 +102,38 @@ export function komoServer(app: App, o: ServerOptions = {}): Server {
       }
       if (url.pathname === "/api/events") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-        write(res, "snapshot", snapshot(app, o));
-        clients.add(res);
+        if (client) {
+          views.set(client, conversations);
+          const last = req.headers["last-event-id"];
+          if (typeof last === "string") {
+            try { conversations.openSession(last); } catch { /* Archived or expired draft. */ }
+          }
+        }
+        const publish = () => {
+          if (client) res.write(`id: ${conversations.selectedId}\n`);
+          write(res, "snapshot", conversations.snapshot(o));
+        };
+        publish();
+        const off = conversations.on((e) => {
+          if (e.type === "state") publish();
+          else write(res, "event", e);
+        });
         const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
-        req.on("close", () => { clearInterval(ping); clients.delete(res); });
+        req.on("close", () => {
+          clearInterval(ping);
+          off();
+          if (client) {
+            if (views.get(client) === conversations) views.delete(client);
+            conversations.dispose();
+          }
+        });
         return;
       }
-      if (url.pathname === "/api/state") return send(res, 200, snapshot(app, o));
-      if (url.pathname === "/api/files") return send(res, 200, { files: listFiles(app.root) });
+      if (url.pathname === "/api/state") return send(res, 200, conversations.snapshot(o));
+      if (url.pathname === "/api/files") return send(res, 200, { files: listFiles(app.workspaceOf(app.session)) });
       if (url.pathname === "/api/file") {
         try {
-          const f = readForPreview(app.root, url.searchParams.get("path") ?? "");
+          const f = readForPreview(app.workspaceOf(app.session), url.searchParams.get("path") ?? "");
           // nosniff + sandbox：就算文件内容像网页，浏览器也不会当网页执行
           res.writeHead(200, { "content-type": f.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
           return res.end(f.body);
@@ -128,29 +150,35 @@ export function komoServer(app: App, o: ServerOptions = {}): Server {
 
     try {
       const body = await readJson(req);
+      const sessionId = body.sessionId === undefined ? undefined : str(body.sessionId, "sessionId");
       switch (url.pathname) {
         case "/api/send": {
           const text = str(body.text, "text").trim();
           if (!text) throw new Error("text is empty");
-          app.post(text);
-          return send(res, 200, { ok: true, queued: app.busy ? app.inbox.size : 0 });
+          const receipt = conversations.send(text, sessionId, body.sendId === undefined ? undefined : str(body.sendId, "sendId"));
+          return send(res, 200, { ok: true, ...receipt, queued: app.turns?.pending().length ?? 0 });
         }
+        case "/api/send/cancel": conversations.cancelSend(str(body.sendId, "sendId"), sessionId); return send(res, 200, { ok: true });
+        case "/api/turn/review": conversations.review(str(body.turnId, "turnId"), sessionId); return send(res, 200, { ok: true });
         case "/api/approve": {
           const answer = str(body.answer, "answer") as Answer;
           if (!["y", "a", "n"].includes(answer)) throw new Error("answer must be y, a or n");
-          return send(res, app.answer(str(body.id, "id"), answer) ? 200 : 404, { ok: true });
+          const ok = conversations.approve(str(body.id, "id"), answer, sessionId);
+          return send(res, ok ? 200 : 404, ok ? { ok } : { error: "这条确认已处理或不属于当前会话" });
         }
-        case "/api/mode": app.setMode(str(body.mode, "mode") as Mode); return send(res, 200, { ok: true });
-        case "/api/new": app.newSession(); return send(res, 200, { ok: true, id: app.session.id });
-        case "/api/session": app.openSession(str(body.id, "id")); return send(res, 200, { ok: true });
-        case "/api/compact": await app.compactNow(); return send(res, 200, { ok: true });
+        case "/api/mode": conversations.setMode(str(body.mode, "mode") as Mode, sessionId); return send(res, 200, { ok: true });
+        case "/api/engine": conversations.setEngine(body.engine, sessionId); return send(res, 200, { ok: true });
+        case "/api/stop": return send(res, 200, { ok: true, stopped: conversations.stop(sessionId, body.turnId === undefined ? undefined : str(body.turnId, "turnId")) });
+        case "/api/new": return send(res, 200, { ok: true, id: conversations.newSession() });
+        case "/api/session": conversations.openSession(str(body.id, "id")); return send(res, 200, { ok: true });
+        case "/api/compact": await conversations.compact(sessionId); return send(res, 200, { ok: true });
         case "/api/task/cancel": app.cancelTask(str(body.id, "id")); return send(res, 200, { ok: true });
         default: return send(res, 404, { error: "not found" });
       }
     } catch (e) {
-      return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+      return send(res, e instanceof SendConflict ? 409 : 400, { error: e instanceof Error ? e.message : String(e) });
     }
   });
-  server.on("close", () => { off(); for (const r of clients) r.end(); });
+  server.on("close", () => shared.dispose());
   return server;
 }
