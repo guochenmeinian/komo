@@ -19,7 +19,7 @@ import { createInterface } from "node:readline";
 import { appFromEnv, type AppEvent } from "../runtime/app.js";
 import { contextTokens, type CompactResult } from "../harness/compact.js";
 import { DRIVERS } from "../shared/engine-id.js";
-import type { MemoryEvent } from "../memory/index.js";
+import type { MemoryEvent } from "../memory/store.js";
 import { MODE_LABEL, MODES, parseAnswer, RISK_LABEL, type Mode } from "../tools/permission.js";
 import { fmtLocal, ruleLabel } from "../runtime/schedule.js";
 import type { Session } from "../runtime/session.js";

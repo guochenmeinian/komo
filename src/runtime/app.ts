@@ -24,7 +24,10 @@ import { deferred } from "../engines/transport.js";
 import { TurnFold } from "./fold.js";
 import { configuredMcpServers } from "../mcp/config.js";
 import { fsRoot, loadMcp } from "../mcp/client.js";
-import { conversationDocs, extractMemories, Memory, memoryTools, recall, type CaptureTurn, type Conversation, type Fact, type MemoryEvent } from "../memory/index.js";
+import { conversationDocs, recall, type Conversation } from "../memory/recall.js";
+import { extractMemories, type CaptureTurn } from "../memory/capture.js";
+import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
+import { memoryTools } from "../memory/tools.js";
 
 const CAPTURE_QUIET_MS = Number(process.env.KOMO_CAPTURE_QUIET_MS) || 120_000;
 const CAPTURE_MAX_TURNS = 6;
