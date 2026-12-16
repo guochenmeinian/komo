@@ -100,10 +100,14 @@ async function api(path, body = {}) {
 const log = $("log");
 const scroller = $("scroller");
 const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
-const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
-// 图片、表格是后来才读出来的：原本停在最底下的话，内容变高了继续贴着底
-let pinned = true;
-scroller.addEventListener("scroll", () => { pinned = nearBottom(); }, { passive: true });
+// 图片、表格是后来才读出来的：原本停在最底下的话，内容变高了继续贴着底；人往上翻过就不动
+let pinned = true, lastTop = 0;
+const scrollDown = () => { pinned = true; scroller.scrollTop = scroller.scrollHeight; };
+scroller.addEventListener("scroll", () => {
+  if (nearBottom()) pinned = true;
+  else if (scroller.scrollTop < lastTop) pinned = false;
+  lastTop = scroller.scrollTop;
+}, { passive: true });
 new ResizeObserver(() => { if (pinned) scrollDown(); }).observe(log);
 let presence = null; // "思考中"那一行，始终在最后
 

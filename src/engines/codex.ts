@@ -44,6 +44,9 @@ interface CodexConfig {
   env?: Record<string, string>;
   endpoint?: EndpointConfig;
 }
+/** 后台问一句时关掉它所有的工具：命令、搜索、连接器、插件、用户自己配的 MCP */
+const TEXT_ONLY_ARGS = ["shell_tool", "unified_exec", "apps", "plugins", "view_image"].map((f) => `features.${f}=false`)
+  .concat('web_search="disabled"', "mcp_servers={}").flatMap((c) => ["-c", c]);
 /** 空闲多久关掉常驻进程 */
 const IDLE_MS = 10 * 60_000;
 
@@ -66,10 +69,10 @@ class CodexProcess {
   dead = false;
   readonly closed: Promise<Error>;
 
-  constructor(readonly key: string, { command, home, env, endpoint }: CodexConfig, cwd: string, agents: AgentsMount | undefined, model: string | undefined) {
+  constructor(readonly key: string, { command, home, env, endpoint }: CodexConfig, cwd: string, agents: AgentsMount | undefined, model: string | undefined, private readonly textOnly = false) {
     const hidden = ["OPENAI_API_KEY", CODEX_KEY_ENV, ...Object.keys(agents?.env ?? {})];
     this.wire = spawnEngine(command, [
-      "app-server", "--listen", "stdio://", "-c", `shell_environment_policy.exclude=${toml(hidden)}`, "-c", 'web_search="live"',
+      "app-server", "--listen", "stdio://", "-c", `shell_environment_policy.exclude=${toml(hidden)}`, ...(textOnly ? TEXT_ONLY_ARGS : ["-c", 'web_search="live"']),
       ...(endpoint ? codexEndpointArgs(endpoint) : []),
       ...(model ? ["-c", `model=${toml(model)}`] : []),
       ...(agents ? codexAgentsArgs(agents) : []),
@@ -127,7 +130,7 @@ class CodexProcess {
       return { thread, resumed: false };
     }
     // developerInstructions 让 Codex 知道自己在 komo 里：记忆、自动化、应用这些工具和规矩（OMB 同样这样传）
-    const options = { cwd, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write", developerInstructions: instructions, ...(model && { model }) };
+    const options = { cwd, approvalPolicy: this.textOnly ? "never" : "on-request", approvalsReviewer: "user", sandbox: this.textOnly ? "read-only" : "workspace-write", ...(this.textOnly && { ephemeral: true }), developerInstructions: instructions, ...(model && { model }) };
     const start = () => this.request("thread/start", options);
     let resumed = !!cursor;
     const { thread } = cursor ? await this.request("thread/resume", { ...options, threadId: cursor, excludeTurns: true }).catch((error: Error) => {
@@ -272,10 +275,10 @@ async function codexTurn(proc: CodexProcess, model: string | undefined, turn: Li
     });
     const { turn: started } = await proc.request("turn/start", {
       threadId: cursor, cwd: input.cwd, input: [{ type: "text", text: prompt, text_elements: [] }],
-      approvalPolicy: "on-request", approvalsReviewer: "user", ...(model && { model }),
+      approvalPolicy: input.textOnly ? "never" : "on-request", approvalsReviewer: "user", ...(model && { model }),
       summary: "concise", ...(input.effort && { effort: input.effort }),
       ...(input.fast !== undefined && { serviceTierForTurn: input.fast ? "priority" : "default" }),
-      sandboxPolicy: { type: "workspaceWrite", writableRoots: [input.cwd], networkAccess: false },
+      sandboxPolicy: input.textOnly ? { type: "readOnly" } : { type: "workspaceWrite", writableRoots: [input.cwd], networkAccess: false },
     });
     activeTurn = started?.id ?? activeTurn;
     const done = await Promise.race([terminal.promise, proc.closed.then((error) => { throw error; })]);
@@ -302,13 +305,13 @@ export const codexDriver: ProviderDriver<CodexConfig> = {
     const table = new TurnTable(hub);
     const warm = new Map<string, CodexProcess>();
     const keyOf = (input: PrepareInput) => JSON.stringify([input.cwd, input.agents?.token ?? null, input.agents?.args ?? null]);
-    const take = (input: PrepareInput) => {
+    const take = (input: PrepareInput, textOnly = false) => {
       const key = keyOf(input);
       const kept = warm.get(input.threadId);
       warm.delete(input.threadId);
       if (kept && !kept.dead && kept.key === key) { kept.unpark(); return kept; }
       kept?.stop();
-      return new CodexProcess(key, config, input.cwd, input.agents, model);
+      return new CodexProcess(key, config, input.cwd, input.agents, model, textOnly);
     };
     const keep = (threadId: string, proc: CodexProcess) => {
       if (proc.dead) return;
@@ -346,9 +349,9 @@ export const codexDriver: ProviderDriver<CodexConfig> = {
         async sendTurn(input) {
           return table.start(input.threadId, (turn) => inSpan("turn", traceAttributes(id, input), async (span) => {
             turn.emit({ type: "turn.started" });
-            const proc = take(input);
+            const proc = take(input, input.textOnly);
             const result = await codexTurn(proc, input.model || model, turn, input, span);
-            if (result.stop === "done") keep(input.threadId, proc);
+            if (result.stop === "done" && !input.textOnly) keep(input.threadId, proc);
             else proc.stop();
             span.setAttribute("langfuse.observation.output", result.error ?? "");
             turn.complete(result.stop, result.usage, { error: result.error, traceId: traceIdOf(span) });

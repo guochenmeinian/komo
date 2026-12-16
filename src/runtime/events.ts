@@ -24,6 +24,8 @@ export type AppEvent = { turnId?: string; sessionId?: string } & (
   | { type: "compact"; result: CompactResult; force: boolean }
   | { type: "error"; message: string }
   | { type: "memory"; event: MemoryEvent }
+  /** 简报里多了几条；第一条的标题给系统通知用 */
+  | { type: "brief"; count: number; title: string }
   | { type: "state" });
 
 /** 网页显示历史用：把会话里的消息摊平成一条条 */

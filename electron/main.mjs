@@ -19,6 +19,7 @@ const assets = new Map([
   ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
   ["/render.js", [join(root, "web", "render.js"), "text/javascript; charset=utf-8"]],
   ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
+  ["/brief.js", [join(here, "renderer", "brief.js"), "text/javascript; charset=utf-8"]],
   ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
   ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
   ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
@@ -153,6 +154,9 @@ function wireRuntime() {
   runtime.on((event) => {
     if (event.type === "turn_start" && event.due && notifications && !win?.isFocused()) {
       new Notification({ title: "Komo 定时任务", body: event.due.task.prompt }).show();
+    }
+    if (event.type === "brief" && notifications && !win?.isFocused()) {
+      new Notification({ title: "今天的简报", body: event.count > 1 ? `${event.title}，还有 ${event.count - 1} 条` : event.title }).show();
     }
     publish(event.type === "state" ? { snapshot: runtime.snapshot() } : { event });
   });

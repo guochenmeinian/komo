@@ -1,5 +1,6 @@
 import { createAiPage } from "./ai-page.js";
 import { appMark } from "./app-marks.js";
+import { briefPage } from "./brief.js";
 import { readMcpPaste } from "./mcp-paste.js";
 
 // 设置：照 OpenMausBot 的 SettingsWindow / SettingsPrimitives 做（Apache-2.0）。
@@ -9,6 +10,7 @@ import { readMcpPaste } from "./mcp-paste.js";
 const PAGES = [
   { id: "ai", label: "AI", icon: "sparkle", keywords: "模型 接口 key pi codex claude chatgpt openai 登录 账号 api coding agent" },
   { id: "mcp", label: "MCP 与应用", icon: "puzzle", keywords: "mcp 服务 工具 连接 应用 server" },
+  { id: "brief", label: "每日简报", icon: "calendar-clock", keywords: "简报 早报 每天 来源 日程 邮件 brief" },
   { id: "appearance", label: "外观", icon: "contrast", keywords: "主题 深色 浅色 颜色" },
   { id: "notifications", label: "通知", icon: "bell", keywords: "通知 提醒 定时任务" },
   { id: "about", label: "快捷键与关于", icon: "help", keywords: "快捷键 关于 版本 langfuse 工作区" },
@@ -657,7 +659,7 @@ export function createSettings(ctx) {
     const focused = document.activeElement?.matches?.("input, textarea, select") && body.contains(document.activeElement) ? document.activeElement : null;
     const focusPath = focused ? indexPath(focused) : null;
     const column = el("div", "s-column");
-    const parts = page === "ai" ? aiPage(S) : page === "mcp" ? mcpPage(S) : page === "appearance" ? appearancePage() : page === "notifications" ? notificationsPage() : aboutPage(S);
+    const parts = page === "ai" ? aiPage(S) : page === "mcp" ? mcpPage(S) : page === "brief" ? briefPage(S.brief, { el, row, card, group, switchEl, button, textInput, pageHead, call, toast, stamp: ctx.stamp, setUp: () => { close(); ctx.draft("每天早上给我一份简报。先看我的 "); } }) : page === "appearance" ? appearancePage() : page === "notifications" ? notificationsPage() : aboutPage(S);
     column.append(...parts);
     body.replaceChildren(column);
     ctx.hydrate?.(body);

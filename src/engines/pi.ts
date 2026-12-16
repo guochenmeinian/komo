@@ -41,7 +41,7 @@ export const piDriver: ProviderDriver<PiConfig> = {
               return "steered";
             };
             const agents = input.agents ? await agentsClient(input.agents).tools(turn.signal) : [];
-            const native = tools(input);
+            const native = input.textOnly ? [] : tools(input);
             let prompted = false;
             const names = new Map<string, string>();
             const r = await runTurn({

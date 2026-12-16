@@ -10,6 +10,8 @@ export interface StableInput {
   search?: boolean | "native";
   /** MCP 工具藏在 find_tool / use_tool 后面（见 mcp/agents/bridge.ts） */
   bridged?: boolean;
+  /** 有没有每日简报（桌面） */
+  brief?: boolean;
 }
 
 /** 系统提示词的一节，照 OpenMausBot server/system-prompt.ts：text 为空的节整节不发，界面按 label 列出每节 */
@@ -17,7 +19,7 @@ export interface PromptPart { id: string; label: string; text: string }
 
 export const joinParts = (parts: readonly PromptPart[]) => parts.filter((p) => p.text).map((p) => p.text).join("\n");
 
-export function systemParts({ workspace, otherFiles, shell, search, bridged }: StableInput): PromptPart[] {
+export function systemParts({ workspace, otherFiles, shell, search, bridged, brief }: StableInput): PromptPart[] {
   const web = search === "native"
     ? "Use your native web search tools when available for recent or uncertain information and cite sources."
     : search
@@ -29,7 +31,7 @@ export function systemParts({ workspace, otherFiles, shell, search, bridged }: S
     { id: "tools", label: "工具", text: `Tools: get_time for another timezone, calculate for any arithmetic (never do math in your head). ${web} Never guess what a tool could tell you.` },
     { id: "tool-bridge", label: "工具查找", text: bridged ? "Your connected apps' tools (MCP) are reached through find_tool and use_tool: for a task they could do, call find_tool with a few words about it or a tool's name, which returns its description and exact input schema, then run it with use_tool, giving its name and its arguments. They do exactly what they would if called directly. A tool that is in your tool list is always called directly." : "" },
     { id: "memory-rules", label: "记忆规则", text: 'Memory: the "memory" list is your MEMORY.md. When the user asks you to remember something or states a lasting fact about themselves, call memory_update (append; supersede when a fact changed; forget when asked to forget). Before asking the user to repeat something or redoing earlier work, call session_search. memory_log records what happened, not what is true.' },
-    { id: "automations", label: "自动化", text: 'Automations: when the user describes recurring or event-based work ("every morning…", "when X happens…"), create it with trigger in this turn; for a one-time task in this chat use check_back with the task itself in note. For relative delays pass delay_seconds directly (e.g. 30 for "in 30 seconds"). Keep the requested action, only send a reminder if asked; to be told when a page, file or process changes use wait_until.' },
+    { id: "automations", label: "自动化", text: 'Automations: when the user describes recurring or event-based work ("every morning…", "when X happens…"), create it with trigger in this turn; for a one-time task in this chat use check_back with the task itself in note. For relative delays pass delay_seconds directly (e.g. 30 for "in 30 seconds"). Keep the requested action, only send a reminder if asked; to be told when a page, file or process changes use wait_until.' + (brief ? " A morning summary or \"tell me what matters today\" is daily_brief, not trigger." : "") },
     { id: "files", label: "文件位置", text: `File locations (absolute paths): ${JSON.stringify({ currentWorkingFolder: workspace, otherConversationFiles: otherFiles })}. Different conversations can have different working folders. Relative paths in read, write, edit, ls, find and grep start in currentWorkingFolder; absolute paths and ~ work too. For an existing file, use the exact path from the conversation; if it is missing here, check otherConversationFiles before saying it is gone.` },
     { id: "explore", label: "查文件和代码", text: "Explore before you answer questions about files or code: find files by name with find, search their contents with grep, then read the parts that matter. Do several independent searches at once when you can. Change files with edit (exact text) and create them with write; read a file before editing it.\nOnly say you did something if a tool result confirms it." },
     { id: "results", label: "展示结果", text: "Showing results: your replies render Markdown, including tables. Use a table when there are several items with the same few attributes, a sentence when there are one or two numbers. Use show_chart when the shape of the numbers is the point. When a command or script makes a file the person wants, save it in the working folder and call show_file." },

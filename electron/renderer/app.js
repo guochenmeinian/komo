@@ -4,6 +4,7 @@ import { engineLogo } from "./ai-page.js";
 import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
+import { renderBrief } from "./brief.js";
 
 "use strict";
 
@@ -126,10 +127,14 @@ async function command(action, ...args) {
 const log = $("log");
 const scroller = $("scroller");
 const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
-const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
-// 图片、表格是后来才读出来的：原本停在最底下的话，内容变高了继续贴着底
-let pinned = true;
-scroller.addEventListener("scroll", () => { pinned = nearBottom(); }, { passive: true });
+// 图片、表格是后来才读出来的：原本停在最底下的话，内容变高了继续贴着底；人往上翻过就不动
+let pinned = true, lastTop = 0;
+const scrollDown = () => { pinned = true; scroller.scrollTop = scroller.scrollHeight; };
+scroller.addEventListener("scroll", () => {
+  if (nearBottom()) pinned = true;
+  else if (scroller.scrollTop < lastTop) pinned = false;
+  lastTop = scroller.scrollTop;
+}, { passive: true });
 new ResizeObserver(() => { if (pinned) scrollDown(); }).observe(log);
 const jump = $("jumpLatest");
 function updateJump() { jump.hidden = nearBottom(); }
@@ -1091,7 +1096,8 @@ function renderSide() {
   $("memCount").textContent = S.memory.length || "";
   renderApps();
   $("accountDot").hidden = !settings.attention();
-  const settingsKey = JSON.stringify([S.engine, S.engines, S.mcp, S.root, S.session.id]);
+  renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
+  const settingsKey = JSON.stringify([S.brief, S.engine, S.engines, S.mcp, S.root, S.session.id]);
   if (settings.isOpen && settingsKey !== lastSettingsKey) settings.render();
   lastSettingsKey = settingsKey;
   const nextTask = S.tasks.filter((t) => t.enabled && t.next).reduce((next, task) => !next || task.next < next.next ? task : next, null);
@@ -1356,11 +1362,20 @@ $("composer").addEventListener("submit", async (e) => {
   }
 });
 
+/** 放进输入框，等人改完再发 */
+function fillInput(text) {
+  input.value = input.value ? `${input.value}\n${text}` : text;
+  grow();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 // 悬停或键盘聚焦先预览，点击只填入草稿。
 const STARTERS = [
   ["folder", "浏览项目", "梳理当前工作目录，告诉我项目结构、主要入口和运行方式。"],
   ["file", "整理笔记", "把下面的会议记录整理成决策、待办和待确认问题。\n"],
   ["bell", "设置提醒", "每周五下午 4 点提醒我整理本周进展，准备周报。"],
+  ["calendar-clock", "每日简报", "每天早上 8 点给我一份简报，看我的 todo.md，告诉我今天有什么要紧的。"],
   ["brain", "记住偏好", "记住我写周报的习惯，先列本周成果，再列风险和下周计划。"],
 ];
 const starterPreview = $("starterPreview");
@@ -1373,10 +1388,7 @@ for (const [ic, title, prompt] of STARTERS) {
   b.onpointerleave = b.onblur = () => { starterPreview.textContent = ""; };
   b.onclick = () => {
     starterPreview.textContent = "";
-    input.value = input.value ? input.value + "\n" + prompt : prompt;
-    grow();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
+    fillInput(prompt);
   };
   $("starters").appendChild(b);
 }
@@ -1536,7 +1548,7 @@ let lastSettingsKey = "";
 let setupShown = null;
 const settings = createSettings({
   desktop, icon, el, toast, platform: desktop.platform,
-  snapshot: () => S,
+  snapshot: () => S, stamp, draft: fillInput,
   hydrate: hydrateIcons,
   appearance: { get: () => store.get("skin", "system"), set: setAppearance },
   notifications: { get: () => notifications, set: (on) => setNotifications(on).catch(() => {}) },

@@ -57,6 +57,7 @@ const verbs = {
   delegate: (a) => `交给助手 ${quoted(a.task ?? "")}`,
   trigger: () => "设置自动化",
   check_back: () => "约好稍后回来看",
+  daily_brief: (a) => ({ show: "查看简报", add_source: `简报里加上 ${clip(a.label ?? a.path ?? a.tool ?? "来源", 24)}`, remove_source: "从简报里去掉来源", check_now: "检查简报来源" })[a.action] ?? "设置简报",
   show_file: (a) => `展示 ${shortPath(a.path)}`,
   show_chart: (a) => `画图 ${quoted(a.title ?? "")}`,
   wait_until: () => "等一个变化",

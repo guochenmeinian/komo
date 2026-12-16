@@ -80,3 +80,12 @@ export function brainFrom({ baseUrl, apiKey, model: id }: LlmConfig): Brain {
     options: { temperature: 0, maxTokens: 16_384, onPayload: (p: Record<string, unknown>) => ({ ...p, ...thinkingOff(id) }) },
   };
 }
+
+/** 不带工具问一句，只要文字 */
+export async function askBrain(brain: Brain, systemPrompt: string, text: string, signal?: AbortSignal): Promise<string> {
+  const stream = streamBrain(brain, { systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] }, { signal: signal ?? AbortSignal.timeout(180_000) });
+  for await (const _ of stream) { /* 不需要流式 */ }
+  const m = await stream.result();
+  if (m.stopReason === "error" || m.stopReason === "aborted") throw new Error(m.errorMessage ?? m.stopReason);
+  return m.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("");
+}

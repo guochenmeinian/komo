@@ -32,7 +32,7 @@ async function claudeTurn({ command, env }: ClaudeConfig, turn: LiveTurn, input:
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages",
     "--permission-mode", "manual", "--permission-prompt-tool", "stdio", "--restricted", "--strict-mcp-config", "--mcp-config", mcpFile ?? '{"mcpServers":{}}',
-    "--tools", "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch", "--settings", JSON.stringify(settings),
+    "--tools", input.textOnly ? "" : "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch", ...(input.textOnly ? ["--no-session-persistence"] : []), "--settings", JSON.stringify(settings),
     "--append-system-prompt", input.system,
     ...(input.model ? ["--model", input.model] : []),
     ...(input.effort ? ["--effort", input.effort] : []),

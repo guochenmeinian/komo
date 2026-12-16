@@ -73,6 +73,13 @@ export function desktopActions(app: App, conversations: Conversations) {
         fast: c.fast === null ? null : typeof c.fast === "boolean" ? c.fast : undefined,
       }, app.getSession(sessionId === undefined ? conversations.selectedId : string(sessionId, "会话编号")));
     },
+    briefConfigure(change: unknown) {
+      const { enabled, time } = (change ?? {}) as Record<string, unknown>;
+      app.brief!.configure({ enabled: typeof enabled === "boolean" ? enabled : undefined, time: time === undefined ? undefined : string(time, "时间") });
+    },
+    briefRemoveSource: (id: unknown) => { app.brief!.removeSource(string(id, "来源编号")); },
+    briefClose: (id: unknown) => app.brief!.close(string(id, "简报条目")),
+    briefCheck() { void app.brief!.check(new Date(), true); app.refresh(); },
     listFiles: () => listFiles(workspace()),
     previewFile(path: unknown) {
       const { type, body } = readForPreview(workspace(), string(path, "文件路径"));

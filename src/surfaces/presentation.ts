@@ -68,6 +68,7 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } 
     waits: app.scheduler.waits(),
     memory: app.memory.all,
     memoryStatus: app.memoryStatus(session),
+    brief: app.brief?.view() ?? null,
     sessionTools: {
       follow: session.mcpSelection === null, locked: app.hasPending(session),
       catalog: app.mcpCatalog(session), listed: listed.map((t) => t.name),

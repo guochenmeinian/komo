@@ -85,6 +85,8 @@ export interface SendTurnInput {
   /** 这一轮的权限上限；request.opened 由 App 按它放行 */
   approvalMode: Mode;
   agents?: AgentsMount;
+  /** 后台问一句：不给任何工具，不留下原生会话 */
+  textOnly?: boolean;
   traceSession?: string;
   metadata?: Record<string, string | number>;
   tags?: string[];

@@ -11,11 +11,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { askEngine } from "../engines/ask.js";
 import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent } from "../engines/contract.js";
 import { deferred } from "../engines/transport.js";
 import { compact, compactionSettings, contextTokens } from "../harness/compact.js";
 import { MemoryInjector, nowLine, turnContext, userTextsOf } from "../harness/context.js";
-import type { Brain } from "../harness/model.js";
+import { askBrain, type Brain } from "../harness/model.js";
 import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
 import { hiddenTools, listedTools } from "../mcp/agents/bridge.js";
 import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
@@ -27,11 +28,12 @@ import { errText } from "../shared/errors.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
+import { workspacePath, workspaceTools } from "../tools/workspace.js";
 import { showTools } from "../tools/show.js";
 import { BUILTIN_TOOLS, toTool, type ToolDef } from "../tools/tool.js";
 import { searchProvider, webTools } from "../tools/web.js";
-import { workspaceTools } from "../tools/workspace.js";
 import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
+import { Brief, briefTool } from "./brief.js";
 import { Approvals } from "./approvals.js";
 import { CaptureQueue } from "./capture-queue.js";
 import { Coordinator } from "./coordinator.js";
@@ -115,6 +117,8 @@ export class App {
   private listeners = new Set<(e: AppEvent) => void>();
   private memEvents: MemoryEvent[] = [];
   private readonly capture: CaptureQueue;
+  /** 每日简报，只有桌面有 */
+  readonly brief?: Brief;
   private autoCompactOff = false;
   private ticker: NodeJS.Timeout | null = null;
   private ticks = 0;
@@ -163,6 +167,14 @@ export class App {
     this.extract = o.extract ?? true;
     this.capture = new CaptureQueue(this.memory, () => this.brain, (e) => this.emit(e));
     this.hasBash = !!o.shell;
+    if (this.channel === "desktop") {
+      this.brief = new Brief({
+        file: join(dir, "brief.json"), tools: () => [...this.agentsTools, ...webTools()], ask: (system, text) => this.ask(system, text),
+        resolvePath: (path) => workspacePath({ cwd: this.workspaceOf(this.session), dataDir: this.dataDir }, path),
+        about: () => this.memory.block(), onChange: () => this.refresh(),
+        onNews: (items) => this.emit({ type: "brief", count: items.length, title: items[0].title }),
+      });
+    }
     this.baseTools = [
       ...BUILTIN_TOOLS,
       ...showTools({ cwd: () => this.workspaceOf(this.session), dataDir: this.dataDir }),
@@ -175,6 +187,7 @@ export class App {
         target: this.turns ? () => ({ sessionId: this.session.id, root: this.root, channel: this.channel, mode: this.perms.effectiveMode(this.active?.mode) }) : undefined,
         hookUrl: (t) => `http://127.0.0.1:${HOOK_PORT}/hooks/${t.id}/${t.secret}`,
       }),
+      ...(this.brief ? [briefTool(this.brief)] : []),
     ];
     this.setTools(o.extraTools ?? []);
   }
@@ -189,6 +202,17 @@ export class App {
 
   /** 后台用的模型（整理记忆）：默认的 Pi，没设就用第一家配好的 API */
   get brain(): Brain | undefined { return this.registry.backgroundBrain; }
+
+  /** 后台问一句，不带工具：有 API 就用 API，没有就用这个人现在用的 Codex 或 Claude */
+  async ask(system: string, text: string): Promise<string> {
+    const brain = this.brain;
+    if (brain) return askBrain(brain, system, text);
+    const id = [this.engineFor(), this.defaultEngine, ...Object.keys(this.engines)].find((e) => this.engines[e]);
+    if (!id) throw new Error("还没有可用的 AI");
+    const cwd = join(this.dataDir, "workspaces", "background");
+    mkdirSync(cwd, { recursive: true });
+    return askEngine(this.engines[id]!, { system, text, cwd, choice: { model: this.choiceOf(id).model } });
+  }
 
   /** 这个会话现在用的 Pi 模型；会话不在 Pi 上就是 undefined */
   brainOf(session = this.session): Brain | undefined {
@@ -288,7 +312,7 @@ export class App {
     const pi = driverOf(engine) === "pi";
     return systemParts({
       workspace: this.workspaceOf(session), otherFiles: join(this.dataDir, "workspaces"), shell: pi && this.hasBash, search: pi ? !!searchProvider() : "native",
-      bridged: hiddenTools(this.selectedTools(session)).length > 0,
+      bridged: hiddenTools(this.selectedTools(session)).length > 0, brief: !!this.brief,
     });
   }
 
@@ -569,6 +593,8 @@ export class App {
   checkTasks(now = new Date()) {
     void this.captureQuiet(now.getTime());
     if (this.inbox.isClosed && this.turns) return;
+    // 启动后头半分钟应用可能还没连上
+    if (!this.busy && this.ticks > 6) void this.brief?.tick(now);
     const due = this.scheduler.takeDue(now, (d) => this.deliver(d));
     if (++this.ticks % 3 === 0) {
       void this.scheduler.checkWaits(now).then((done) => {

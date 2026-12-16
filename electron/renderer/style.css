@@ -870,3 +870,21 @@ svg.spin { animation: spin 1s linear infinite; }
 .app-btn.primary { background: var(--ink); color: var(--app); }
 .app-btn.primary:hover:not(:disabled) { background: var(--ink); opacity: .88; }
 a.app-btn { text-decoration: none; }
+
+/* 每日简报：空会话时在输入框上面 */
+.brief { display: none; width: 100%; }
+.chat.empty .brief:not([hidden]) { display: block; margin: 0 auto 18px; padding: 10px 16px 6px; border-radius: 18px; background: var(--card); box-shadow: 0 0 0 .5px var(--ink-a10); animation: msg-in .3s var(--ease-out); }
+.brief-head { display: flex; align-items: center; gap: 4px; min-height: 28px; }
+.brief-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.brief-time { flex: 1; margin-left: 6px; font-size: 12px; color: var(--ink-3); }
+.brief-item { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; border-top: .5px solid var(--edge); }
+.brief-text { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.brief-text b { font-weight: 500; } .brief-text p { margin: 1px 0 0; color: var(--ink-2); font-size: 13px; white-space: pre-wrap; }
+.brief-text small { color: var(--ink-3); font-size: 12px; }
+.brief-link { display: inline-flex; margin-left: 5px; color: var(--ink-3); } .brief-link:hover { color: var(--ink); }
+.brief-item .btn { min-height: 28px; padding: 3px 12px; font-size: 13px; }
+.brief-draft { margin-top: 4px; font-size: 13px; color: var(--ink-2); } .brief-draft summary { cursor: pointer; width: fit-content; }
+.brief-draft p { padding: 6px 10px; border-left: 2px solid var(--hairline); user-select: text; }
+.brief-copy { font-size: 12px; color: var(--ink-3); } .brief-copy:hover { color: var(--ink); }
+.brief-trouble { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: .5px solid var(--edge); font-size: 12px; color: var(--warning); overflow-wrap: anywhere; }
+.s-sub { white-space: pre-line; }

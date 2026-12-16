@@ -26,7 +26,7 @@ export class Conversations {
       const previous = this.live.at(-1);
       if (event.type === "text" && previous?.type === "text") {
         this.live[this.live.length - 1] = { type: "text", delta: previous.delta + event.delta };
-      } else if (event.type !== "state" && event.type !== "memory" && event.type !== "turn_end") {
+      } else if (event.type !== "state" && event.type !== "memory" && event.type !== "brief" && event.type !== "turn_end") {
         this.live.push(event);
       }
       this.emit(event, event.sessionId ?? app.session.id);
