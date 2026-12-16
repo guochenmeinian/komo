@@ -25,7 +25,7 @@ const assets = new Map([
   ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
   ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
   ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
-  ["/profile.svg", [join(renderer, "profile.svg"), "image/svg+xml"]],
+  ["/komo.svg", [join(here, "komo.svg"), "image/svg+xml"]],
   ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
   ["/render.css", [join(root, "web", "render.css"), "text/css; charset=utf-8"]],
   ["/session-tools.css", [join(root, "web", "session-tools.css"), "text/css; charset=utf-8"]],
