@@ -73,7 +73,7 @@ src/
 | 想改什么 | 从哪里开始 |
 |---|---|
 | 一轮怎么跑 | [`runtime/app.ts`](src/runtime/app.ts) 的 `turn()` |
-| 加一个引擎 | 实现 [`engines/contract.ts`](src/engines/contract.ts)，在 [`engines/index.ts`](src/engines/index.ts) 登记 |
+| 加一个引擎 | 实现 [`engines/contract.ts`](src/engines/contract.ts)，在 [`engines/index.ts`](src/engines/index.ts) 和 [`shared/engine-id.ts`](src/shared/engine-id.ts) 登记 |
 | Agent 循环与压缩 | [`harness/loop.ts`](src/harness/loop.ts)、[`harness/compact.ts`](src/harness/compact.ts) |
 | 提示词 | [`harness/prompts/`](src/harness/prompts)；工具说明写在各工具旁边 |
 | 队列与恢复 | [`runtime/turn-store.ts`](src/runtime/turn-store.ts)、[`runtime/admission.ts`](src/runtime/admission.ts) |
