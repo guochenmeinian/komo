@@ -4,12 +4,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { App } from "../src/app.js";
-import { Conversations } from "../src/conversations.js";
-import { desktopActions } from "../src/desktop.js";
-import { agentsClient } from "../src/agents/client.js";
+import { App } from "../src/runtime/app.js";
+import { Conversations } from "../src/surfaces/conversations.js";
+import { desktopActions } from "../src/surfaces/desktop/runtime.js";
+import { agentsClient } from "../src/mcp/agents/client.js";
 import { fakeEngine, replying, type Script } from "./fake-engine.js";
-import { SendConflict, TurnStore } from "../src/turn-store.js";
+import { SendConflict, TurnStore } from "../src/runtime/turn-store.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "komo-runtime-"));
 after(() => rmSync(scratch, { force: true, recursive: true }));
@@ -82,8 +82,8 @@ test("桌面发送先落盘，跨重启去重，连续消息合并到同一个�
 test("进程在等审批时退出，原轮不重放，同会话等人核对，其他会话照常运行", { timeout: 10000 }, async () => {
   const root = dir();
   const script = `
-    import { App } from "./src/app.ts";
-    import { Conversations } from "./src/conversations.ts";
+    import { App } from "./src/runtime/app.ts";
+    import { Conversations } from "./src/surfaces/conversations.ts";
     const root = process.argv[1];
     import { fakeEngine } from "./test/fake-engine.ts";
     const app = new App({ root, dataDir: root, channel: "desktop", draftSessions: true, engines: {

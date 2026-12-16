@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { App } from "../src/app.js";
-import { Conversations } from "../src/conversations.js";
-import { desktopActions } from "../src/desktop.js";
+import { App } from "../src/runtime/app.js";
+import { Conversations } from "../src/surfaces/conversations.js";
+import { desktopActions } from "../src/surfaces/desktop/runtime.js";
 import { fakeEngine } from "./fake-engine.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "komo-pin-"));

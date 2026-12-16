@@ -6,12 +6,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type Context } from "@earendil-works/pi-ai";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { userTextsOf } from "../src/context.js";
-import { runTurn } from "../src/loop.js";
-import type { Brain } from "../src/model.js";
-import { Inbox } from "../src/runtime.js";
-import { fmtLocal, nextCron, nextRun, parseLocal, Scheduler, scheduleTools, taskMessage, type Task } from "../src/schedule.js";
-import { initTracing, shutdownTracing } from "../src/trace.js";
+import { userTextsOf } from "../src/harness/context.js";
+import { runTurn } from "../src/harness/loop.js";
+import type { Brain } from "../src/harness/model.js";
+import { Inbox } from "../src/runtime/inbox.js";
+import { fmtLocal, nextCron, nextRun, parseLocal, Scheduler, scheduleTools, taskMessage, type Task } from "../src/runtime/schedule.js";
+import { initTracing, shutdownTracing } from "../src/shared/trace.js";
 
 const TMP = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), ".tmp-"));
 after(() => rmSync(TMP, { recursive: true, force: true }));

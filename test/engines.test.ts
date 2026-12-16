@@ -3,11 +3,11 @@ import { after, test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { App, type AppEvent } from "../src/app.js";
-import { Conversations } from "../src/conversations.js";
-import { desktopActions } from "../src/desktop.js";
+import { App, type AppEvent } from "../src/runtime/app.js";
+import { Conversations } from "../src/surfaces/conversations.js";
+import { desktopActions } from "../src/surfaces/desktop/runtime.js";
 import { createEngines } from "../src/engines/index.js";
-import { SessionStore } from "../src/session.js";
+import { SessionStore } from "../src/runtime/session.js";
 import { fakeEngine } from "./fake-engine.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "komo-engines-"));

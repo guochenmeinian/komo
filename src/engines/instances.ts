@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { driverOf, type DriverKind, type EngineId } from "../engine-id.js";
+import { driverOf, type DriverKind, type EngineId } from "../shared/engine-id.js";
 import { engineEnvironment } from "./transport.js";
 
 export type NativeDriver = Exclude<DriverKind, "pi">;

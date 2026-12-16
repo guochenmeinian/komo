@@ -1,6 +1,6 @@
 import { EventHub, TurnTable, type LiveTurn } from "../src/engines/adapter-kit.js";
 import type { ProviderInstance, SendTurnInput } from "../src/engines/contract.js";
-import { driverOf, type EngineId } from "../src/engine-id.js";
+import { driverOf, type EngineId } from "../src/shared/engine-id.js";
 
 /** 测试用的引擎：script 拿到这一轮的输入和 LiveTurn，返回的字符串当作回复流出去 */
 export type Script = (input: SendTurnInput, turn: LiveTurn) => Promise<string | void>;

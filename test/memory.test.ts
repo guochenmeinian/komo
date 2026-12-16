@@ -7,12 +7,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, type Context } from "@earendil-works/pi-ai";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { MemoryInjector, stripContext, turnContext, userTextsOf } from "../src/context.js";
-import { archiveRecall, extractMemories, Memory, memoryTools, quoteFound, recall, search } from "../src/memory.js";
-import { findTools, listedTools, unwrapCall } from "../src/agents/bridge.js";
+import { MemoryInjector, stripContext, turnContext, userTextsOf } from "../src/harness/context.js";
+import { archiveRecall, extractMemories, Memory, memoryTools, quoteFound, recall, search } from "../src/memory/index.js";
+import { findTools, listedTools, unwrapCall } from "../src/mcp/agents/bridge.js";
 import { Type } from "@earendil-works/pi-ai";
-import type { Brain } from "../src/model.js";
-import { initTracing, shutdownTracing } from "../src/trace.js";
+import type { Brain } from "../src/harness/model.js";
+import { initTracing, shutdownTracing } from "../src/shared/trace.js";
 
 const TMP = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), ".tmp-"));
 after(() => rmSync(TMP, { recursive: true, force: true }));

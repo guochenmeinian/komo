@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AUTH_ENV, endpointModels, type EndpointConfig } from "./instances.js";
-import { inSpan, traceIdOf } from "../trace.js";
+import { inSpan, traceIdOf } from "../shared/trace.js";
 import { errorText, EventHub, TurnTable, type LiveTurn } from "./adapter-kit.js";
 import type { AgentsMount, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
 import { AGENTS_SERVER, AGENTS_TOOL_TIMEOUT_SECONDS, traceAttributes } from "./mount.js";

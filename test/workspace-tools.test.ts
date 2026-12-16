@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { assertPublicUrl, htmlToText, searchProvider, webTools } from "../src/web-tools.js";
-import { validateWorkspace } from "../src/workspace.js";
-import { ownWorkspaces, workspaceTools } from "../src/workspace-tools.js";
+import { assertPublicUrl, htmlToText, searchProvider, webTools } from "../src/tools/web.js";
+import { validateWorkspace } from "../src/runtime/workspace.js";
+import { ownWorkspaces, workspaceTools } from "../src/tools/workspace.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "komo-ws-"));
 after(() => rmSync(scratch, { force: true, recursive: true }));

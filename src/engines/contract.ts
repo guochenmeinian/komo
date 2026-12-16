@@ -8,8 +8,8 @@
  *   工具      SendTurnInput.agents 是 komo 自己的工具服务（agents MCP），每个引擎都挂上它
  */
 import type { Message } from "@earendil-works/pi-ai";
-import type { DriverKind, EngineId } from "../engine-id.js";
-import type { Mode, Risk } from "../permission.js";
+import type { DriverKind, EngineId } from "../shared/engine-id.js";
+import type { Mode, Risk } from "../tools/permission.js";
 
 export type ThreadId = string;
 export type TurnId = string;

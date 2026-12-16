@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { runTurn } from "../loop.js";
-import { PI_EFFORTS, type Brain } from "../model.js";
-import { riskOf } from "../permission.js";
-import type { ToolDef } from "../tools.js";
-import { agentsClient } from "../agents/client.js";
+import { runTurn } from "../harness/loop.js";
+import { PI_EFFORTS, type Brain } from "../harness/model.js";
+import { riskOf } from "../tools/permission.js";
+import type { ToolDef } from "../tools/tool.js";
+import { agentsClient } from "../mcp/agents/client.js";
 import { EventHub, TurnTable } from "./adapter-kit.js";
 import type { EngineModel, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
 import { piHistory } from "./transcript.js";

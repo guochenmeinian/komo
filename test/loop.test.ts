@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, type Context } from "@earendil-works/pi-ai";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { runTurn, MAX_TOOL_CHARS, type TurnEvent } from "../src/loop.js";
-import type { Brain } from "../src/model.js";
-import { BUILTIN_TOOLS, calculate } from "../src/tools.js";
-import { initTracing, shutdownTracing } from "../src/trace.js";
+import { runTurn, MAX_TOOL_CHARS, type TurnEvent } from "../src/harness/loop.js";
+import type { Brain } from "../src/harness/model.js";
+import { BUILTIN_TOOLS, calculate } from "../src/tools/tool.js";
+import { initTracing, shutdownTracing } from "../src/shared/trace.js";
 import { Type } from "@earendil-works/pi-ai";
 
 function fakeBrain() {

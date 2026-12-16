@@ -226,7 +226,7 @@ async function start() {
     if (error.code !== "ENOENT") throw error;
   }
   register();
-  const { createDesktopRuntime } = await import("../src/desktop.ts");
+  const { createDesktopRuntime } = await import("../src/surfaces/desktop/runtime.ts");
   runtime = await createDesktopRuntime(app.getPath("userData"));
   wireRuntime();
   await createWindow();

@@ -9,7 +9,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
-import { driverOf, type EngineId } from "../engine-id.js";
+import { driverOf, type EngineId } from "../shared/engine-id.js";
 import { AUTH_ENV, cliEnvironment } from "./instances.js";
 import { deferred, spawnEngine, type Frame } from "./transport.js";
 

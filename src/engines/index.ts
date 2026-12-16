@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { dataDir } from "../session.js";
-import { driverOf, ENGINE_LABELS, type EngineId } from "../engine-id.js";
+import { dataDir } from "../shared/paths.js";
+import { driverOf, ENGINE_LABELS, type EngineId } from "../shared/engine-id.js";
 import { claudeDriver } from "./claude.js";
 import { codexDriver } from "./codex.js";
 import type { ProviderInstance } from "./contract.js";

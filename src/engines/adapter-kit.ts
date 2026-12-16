@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { EngineId } from "../engine-id.js";
-import type { Risk } from "../permission.js";
+import type { EngineId } from "../shared/engine-id.js";
+import type { Risk } from "../tools/permission.js";
 import type { RuntimeEvent, RuntimeEventListener, SteerOutcome, ThreadId, TurnId, TurnUsage } from "./contract.js";
 
 type Payload<E = RuntimeEvent> = E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt" | "turnId"> : never;

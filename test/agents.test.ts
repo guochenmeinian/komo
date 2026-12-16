@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { Type } from "@earendil-works/pi-ai";
-import { AgentsHost, type AgentsTurn } from "../src/agents/host.js";
-import { defineTool } from "../src/tools.js";
+import { AgentsHost, type AgentsTurn } from "../src/mcp/agents/host.js";
+import { defineTool } from "../src/tools/tool.js";
 
 const turn: AgentsTurn = { sessionId: "s1", turnId: "t1", rootId: "t1", depth: 0, engine: "codex", mode: "auto" };
 const note = defineTool({

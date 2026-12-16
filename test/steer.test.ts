@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type, type Context } from "@earendil-works/pi-ai";
-import { admit } from "../src/admission.js";
-import { App, type AppEvent } from "../src/app.js";
-import { Conversations } from "../src/conversations.js";
-import { runTurn } from "../src/loop.js";
-import type { Brain } from "../src/model.js";
-import { defineTool } from "../src/tools.js";
+import { admit } from "../src/runtime/admission.js";
+import { App, type AppEvent } from "../src/runtime/app.js";
+import { Conversations } from "../src/surfaces/conversations.js";
+import { runTurn } from "../src/harness/loop.js";
+import type { Brain } from "../src/harness/model.js";
+import { defineTool } from "../src/tools/tool.js";
 import { fakeEngine } from "./fake-engine.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "komo-steer-"));
@@ -46,7 +46,7 @@ test("循环：两次模型调用之间取走插话；最终回复时有插话�
   const queue = [["先说结果"], ["顺便用中文说一遍"], [], []] as string[][];
   const finals: boolean[] = [];
   const r = await runTurn({
-    brain, system: "s", history: [], user: "1+1", tools: [(await import("../src/tools.js")).calculate],
+    brain, system: "s", history: [], user: "1+1", tools: [(await import("../src/tools/tool.js")).calculate],
     steering: (final) => { finals.push(final); return queue.shift() ?? []; },
   });
   assert.equal(r.reply, "2，用中文就是二");

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { AUTH_ENV, CODEX_KEY_ENV, codexEndpointArgs, endpointModels, type EndpointConfig } from "./instances.js";
-import { inSpan, traceIdOf } from "../trace.js";
+import { inSpan, traceIdOf } from "../shared/trace.js";
 import type { Span } from "@opentelemetry/api";
 import { errorText, EventHub, TurnTable, type LiveTurn } from "./adapter-kit.js";
 import type { AgentsMount, PrepareInput, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";

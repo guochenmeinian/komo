@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { App } from "../src/app.js";
-import { DesktopConnections } from "../src/engines/desktop-connections.js";
+import { App } from "../src/runtime/app.js";
+import { DesktopConnections } from "../src/surfaces/desktop/connections.js";
 
 test("桌面引擎设置探测现有登录，只保存手选的可执行文件路径", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "komo-engine-settings-"));

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
-import { stripContext } from "../context.js";
-import type { DriverKind } from "../engine-id.js";
-import { MAX_TOOL_CHARS } from "../loop.js";
-import type { Risk } from "../permission.js";
+import { stripContext } from "../harness/context.js";
+import type { DriverKind } from "../shared/engine-id.js";
+import { MAX_TOOL_CHARS } from "../harness/loop.js";
+import type { Risk } from "../tools/permission.js";
 import type { LiveTurn } from "./adapter-kit.js";
 import type { SendTurnInput } from "./contract.js";
 

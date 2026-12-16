@@ -58,13 +58,13 @@ npm run desktop
 
 | 要看什么 | 从哪里开始 |
 |---|---|
-| 一轮怎么跑 | [`src/app.ts`](src/app.ts) → [`src/engines/contract.ts`](src/engines/contract.ts) |
-| Agent 循环 | [`src/loop.ts`](src/loop.ts) |
-| 队列与恢复 | [`src/turn-store.ts`](src/turn-store.ts)、[`src/admission.ts`](src/admission.ts) |
-| 提示词与压缩 | [`src/context.ts`](src/context.ts)、[`src/compact.ts`](src/compact.ts) |
-| 记忆 | [`src/memory.ts`](src/memory.ts) |
-| 权限与沙盒 | [`src/permission.ts`](src/permission.ts)、[`src/shell.ts`](src/shell.ts) |
-| 委派与定时 | [`src/coordinator.ts`](src/coordinator.ts)、[`src/schedule.ts`](src/schedule.ts) |
+| 一轮怎么跑 | [`src/runtime/app.ts`](src/runtime/app.ts) → [`src/engines/contract.ts`](src/engines/contract.ts) |
+| Agent 循环 | [`src/harness/loop.ts`](src/harness/loop.ts) |
+| 队列与恢复 | [`src/runtime/turn-store.ts`](src/runtime/turn-store.ts)、[`src/runtime/admission.ts`](src/runtime/admission.ts) |
+| 提示词与压缩 | [`src/harness/context.ts`](src/harness/context.ts)、[`src/harness/compact.ts`](src/harness/compact.ts) |
+| 记忆 | [`src/memory/index.ts`](src/memory/index.ts) |
+| 权限与沙盒 | [`src/tools/permission.ts`](src/tools/permission.ts)、[`src/tools/shell.ts`](src/tools/shell.ts) |
+| 委派与定时 | [`src/runtime/coordinator.ts`](src/runtime/coordinator.ts)、[`src/runtime/schedule.ts`](src/runtime/schedule.ts) |
 | 界面 | [`electron/`](electron)、[`web/`](web) |
 
 ## 关键取舍

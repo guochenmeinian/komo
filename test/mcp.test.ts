@@ -9,13 +9,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { runTurn } from "../src/loop.js";
-import { connectMcp, fsRoot, toolName } from "../src/mcp.js";
-import { configuredMcpServers, serverFromConfig } from "../src/mcp-config.js";
-import { DesktopSettings } from "../src/desktop-settings.js";
-import { McpManager } from "../src/mcp-manager.js";
-import type { Brain } from "../src/model.js";
-import { initTracing, shutdownTracing } from "../src/trace.js";
+import { runTurn } from "../src/harness/loop.js";
+import { connectMcp, fsRoot, toolName } from "../src/mcp/client.js";
+import { configuredMcpServers, serverFromConfig } from "../src/mcp/config.js";
+import { DesktopSettings } from "../src/surfaces/desktop/settings.js";
+import { McpManager } from "../src/surfaces/desktop/mcp-manager.js";
+import type { Brain } from "../src/harness/model.js";
+import { initTracing, shutdownTracing } from "../src/shared/trace.js";
 
 const ECHO_SCHEMA = { type: "object", properties: { text: { type: "string" }, times: { type: "number" } }, required: ["text"] };
 

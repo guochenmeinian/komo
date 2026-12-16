@@ -1,4 +1,4 @@
-import type { EngineId } from "../engine-id.js";
+import type { EngineId } from "../shared/engine-id.js";
 import type { SendTurnInput } from "./contract.js";
 
 /** 每个引擎里 komo 工具服务的名字：Codex 里是 komo.<tool>，Claude 里是 mcp__komo__<tool> */

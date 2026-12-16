@@ -1,7 +1,7 @@
 /** 命令行格式：只测去掉颜色后的文字。 */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fmtTokens, header, Indenter, statusLine, stripAnsi, toolCallLine, toolResultLines, traceUrl } from "../src/ui.js";
+import { fmtTokens, header, Indenter, statusLine, stripAnsi, toolCallLine, toolResultLines, traceUrl } from "../src/surfaces/cli-ui.js";
 
 test("token 数缩写，状态行带缓存命中率和上下文占比", () => {
   assert.deepEqual([fmtTokens(999), fmtTokens(1573), fmtTokens(102_400)], ["999", "1.6k", "102k"]);

@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
-import { agentsClient } from "../src/agents/client.js";
-import { App, type AppEvent } from "../src/app.js";
-import { Conversations } from "../src/conversations.js";
-import { Coordinator, Refusal } from "../src/coordinator.js";
+import { agentsClient } from "../src/mcp/agents/client.js";
+import { App, type AppEvent } from "../src/runtime/app.js";
+import { Conversations } from "../src/surfaces/conversations.js";
+import { Coordinator, Refusal } from "../src/runtime/coordinator.js";
 import type { SendTurnInput } from "../src/engines/contract.js";
 import { fakeEngine, type Script } from "./fake-engine.js";
 
