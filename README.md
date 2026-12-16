@@ -56,16 +56,28 @@ npm run desktop
  工具     agents 服务：记忆 · 定时 · 委派 · 用户的 MCP（每个会话一个 token，只在运行时有效）
 ```
 
-| 要看什么 | 从哪里开始 |
+```text
+src/
+├─ surfaces/   界面：命令行、网页、desktop/（设置、账号、MCP 管理）
+├─ runtime/    一轮的前后：队列、会话、审批、引擎选择、委派、定时
+├─ engines/    三个引擎的适配和登录
+├─ memory/     存储、召回、工具、自动整理
+├─ harness/    Pi 的循环、上下文、压缩；prompts/ 放三段长提示词
+├─ mcp/        连接外部 MCP；agents/ 把 Komo 的工具交给每个引擎
+├─ tools/      工具定义、文件、bash、联网、权限
+└─ shared/     路径、时间、追踪等公用小件
+```
+
+上层可以导入下层，反过来不行，由 [`test/architecture.test.ts`](test/architecture.test.ts) 检查。
+
+| 想改什么 | 从哪里开始 |
 |---|---|
-| 一轮怎么跑 | [`src/runtime/app.ts`](src/runtime/app.ts) → [`src/engines/contract.ts`](src/engines/contract.ts) |
-| Agent 循环 | [`src/harness/loop.ts`](src/harness/loop.ts) |
-| 队列与恢复 | [`src/runtime/turn-store.ts`](src/runtime/turn-store.ts)、[`src/runtime/admission.ts`](src/runtime/admission.ts) |
-| 提示词与压缩 | [`src/harness/context.ts`](src/harness/context.ts)、[`src/harness/compact.ts`](src/harness/compact.ts) |
-| 记忆 | [`src/memory/index.ts`](src/memory/index.ts) |
-| 权限与沙盒 | [`src/tools/permission.ts`](src/tools/permission.ts)、[`src/tools/shell.ts`](src/tools/shell.ts) |
-| 委派与定时 | [`src/runtime/coordinator.ts`](src/runtime/coordinator.ts)、[`src/runtime/schedule.ts`](src/runtime/schedule.ts) |
-| 界面 | [`electron/`](electron)、[`web/`](web) |
+| 一轮怎么跑 | [`runtime/app.ts`](src/runtime/app.ts) 的 `turn()` |
+| 加一个引擎 | 实现 [`engines/contract.ts`](src/engines/contract.ts)，在 [`engines/index.ts`](src/engines/index.ts) 登记 |
+| Agent 循环与压缩 | [`harness/loop.ts`](src/harness/loop.ts)、[`harness/compact.ts`](src/harness/compact.ts) |
+| 提示词 | [`harness/prompts/`](src/harness/prompts)；工具说明写在各工具旁边 |
+| 队列与恢复 | [`runtime/turn-store.ts`](src/runtime/turn-store.ts)、[`runtime/admission.ts`](src/runtime/admission.ts) |
+| 权限与沙盒 | [`tools/permission.ts`](src/tools/permission.ts)、[`tools/shell.ts`](src/tools/shell.ts) |
 
 ## 关键取舍
 
