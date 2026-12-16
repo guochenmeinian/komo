@@ -2,7 +2,7 @@
  * Pi 的联网工具。Codex 和 Claude Code 用各自自带的网页搜索（服务端执行）；Pi 走用户自己的模型接口，没有这个能力，
  * 所以 komo 自己接搜索 API。
  *
- *   web_search  环境变量里有哪家的 key 就用哪家：TAVILY_API_KEY、BRAVE_API_KEY、EXA_API_KEY；都没有就不提供
+ *   web_search  使用已配置的搜索 key，或显式选择免密钥的 exa-mcp
  *   web_fetch   读一个公开网页，转成纯文本；不需要 key
  *
  * 安全：web_fetch 只认 http(s)，域名解析到本机、内网、链路本地的一律拒绝（agents 服务、Langfuse 这类本地接口都在 127.0.0.1），
@@ -10,6 +10,8 @@
  */
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDef } from "./tools.js";
 
@@ -19,11 +21,33 @@ const TIMEOUT_MS = 20_000;
 
 export type SearchProvider = "tavily" | "brave" | "exa";
 
-export function searchProvider(env: NodeJS.ProcessEnv = process.env): { provider: SearchProvider; key: string } | undefined {
-  const chosen = env.KOMO_SEARCH_PROVIDER as SearchProvider | undefined;
+type SearchConfig = { provider: SearchProvider; key: string } | { provider: "exa-mcp" };
+
+export function searchProvider(env: NodeJS.ProcessEnv = process.env): SearchConfig | undefined {
+  const chosen = env.KOMO_SEARCH_PROVIDER;
+  if (chosen === "exa-mcp") return { provider: chosen };
   const keys: Record<SearchProvider, string | undefined> = { tavily: env.TAVILY_API_KEY, brave: env.BRAVE_API_KEY, exa: env.EXA_API_KEY };
-  if (chosen && keys[chosen]) return { provider: chosen, key: keys[chosen]! };
+  if (chosen === "tavily" || chosen === "brave" || chosen === "exa") {
+    if (keys[chosen]) return { provider: chosen, key: keys[chosen] };
+  }
   for (const provider of ["tavily", "brave", "exa"] as const) if (keys[provider]) return { provider, key: keys[provider]! };
+}
+
+/** 只调用指定的搜索工具，不把远端服务器的其他工具挂给模型。 */
+async function searchExaMcp(query: string, count: number, signal: AbortSignal): Promise<string> {
+  const client = new Client({ name: "komo", version: "0.1.0" });
+  const url = new URL("https://mcp.exa.ai/mcp?tools=web_search_exa");
+  try {
+    signal.throwIfAborted();
+    await client.connect(new StreamableHTTPClientTransport(url), { signal });
+    const result = await client.callTool({ name: "web_search_exa", arguments: { query, numResults: count } }, undefined, { signal });
+    const parts = Array.isArray(result.content) ? result.content : [];
+    const text = parts.flatMap((part) => part?.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n").trim();
+    if (result.isError) throw new Error(`Exa MCP search failed: ${text.slice(0, 300)}`);
+    return text.slice(0, MAX_TEXT) || "No results.";
+  } finally {
+    await client.close();
+  }
 }
 
 interface Hit { title: string; url: string; snippet: string; date?: string }
@@ -138,8 +162,10 @@ export function webTools(env: NodeJS.ProcessEnv = process.env): ToolDef[] {
         query: Type.String(),
         count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "Results, default 5" })),
       }),
-      run: async ({ query, count }, ctx) => {
-        const hits = await search(configured.provider, configured.key, query, count ?? 5, withTimeout(ctx.signal));
+      run: async ({ query, count = 5 }, ctx) => {
+        const signal = withTimeout(ctx.signal);
+        if (configured.provider === "exa-mcp") return searchExaMcp(query, count, signal);
+        const hits = await search(configured.provider, configured.key, query, count, signal);
         if (!hits.length) return "No results.";
         return hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}${h.date ? `\n   ${h.date}` : ""}\n   ${(h.snippet ?? "").replace(/\s+/g, " ").slice(0, 500)}`).join("\n");
       },

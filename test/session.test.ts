@@ -141,7 +141,7 @@ test("上下文大小：有模型回复就用它的真实用量，刚折叠完�
 
 test("可变段：<context> 拼在用户消息前面交给模型，trace 输入只记原话", async () => {
   const ctx = turnContext({ now: new Date("2026-12-14T08:04:00Z") });
-  assert.equal(ctx, "<context>\nnow: 2026-12-14 周一 16:04 UTC+8\n</context>");
+  assert.equal(ctx, "<context>\nnow: 2026-12-14 周一 16:04:00 UTC+8\n</context>");
   const exporter = new InMemorySpanExporter();
   initTracing({}, new SimpleSpanProcessor(exporter));
   try {

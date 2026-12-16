@@ -22,6 +22,20 @@ function setup(root: string, run: Script = engine) {
   return { app, view, actions, db: app.turns! };
 }
 
+test("原生引擎的搜索提示不受 Pi 搜索配置和 bash 沙盒影响", () => {
+  const { app, db } = setup(dir());
+  try {
+    for (const engine of ["codex", "claude-12345678"]) {
+      const prompt = app.systemFor(app.session, engine);
+      assert.match(prompt, /native web search/);
+      assert.doesNotMatch(prompt, /web_fetch|no built-in search|has no network/);
+    }
+    assert.match(app.systemFor(app.session, "pi"), /web_fetch/);
+  } finally {
+    db.close();
+  }
+});
+
 test("桌面发送先落盘，跨重启去重，连续消息合并到同一个执行编号，已撤回的消息不执行", { timeout: 5000 }, async () => {
   const root = dir();
   const first = setup(root);

@@ -126,7 +126,7 @@ test("记忆只在变了的时候放进 <context>；召回段落跟在后面；�
   mem.append("用户叫阿明", {}, DAY);
   assert.equal(inj.next(), "- 2026-12-14 · 用户叫阿明");
   const ctx = turnContext({ now: DAY, memory: mem.block(), recalled: "[memory/food.md] x" });
-  assert.match(ctx, /^<context>\nnow: 2026-12-14 周一 16:00 UTC\+8\nmemory \(updated[^\n]*\n- 2026-12-14 · 用户叫阿明\n\[memory\/food\.md\] x\n<\/context>$/);
+  assert.match(ctx, /^<context>\nnow: 2026-12-14 周一 16:00:00 UTC\+8\nmemory \(updated[^\n]*\n- 2026-12-14 · 用户叫阿明\n\[memory\/food\.md\] x\n<\/context>$/);
   assert.equal(stripContext(`${ctx}\n帮我订餐`), "帮我订餐");
   assert.deepEqual(userTextsOf([{ role: "user", content: `${ctx}\n帮我订餐`, timestamp: 1 }]), ["帮我订餐"]);
 });

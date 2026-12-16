@@ -50,6 +50,23 @@ test("到期：once 跑完停下，daily 排到明天；错过多次只补一次
   assert.throws(() => s.create({ name: "x", prompt: "x", when: "schedule", schedule: { type: "once", at: "2026-12-14 15:00" } }, NOW), /already passed/);
 });
 
+test("30 秒后搜索从本轮开始计时，工具调用已耗时 6 秒，到期只投递一次", async () => {
+  const scheduler = newScheduler();
+  const start = Date.parse("2026-12-16T13:09:12.160+08:00");
+  const tool = scheduleTools({ scheduler, messageTime: () => start }).find((t) => t.name === "check_back")!;
+  const ctx = { now: () => new Date(start + 6000) };
+  const note = "搜索 gpt6.3 并给出来源";
+  assert.match(await tool.run({ delay_seconds: 30, note }, ctx), /13:09:42/);
+  assert.equal(scheduler.list()[0].next, "2026-12-16T05:09:42.160Z");
+  assert.deepEqual(scheduler.takeDue(new Date(start + 29999)), []);
+  const [due] = scheduler.takeDue(new Date(start + 30000));
+  assert.ok(taskMessage(due).endsWith(note));
+  assert.deepEqual(scheduler.takeDue(new Date(start + 35000)), []);
+  assert.throws(() => tool.run({ delay_seconds: 30, when: "2099-01-01 17:10" }, ctx), /either/);
+  assert.throws(() => tool.run({ delay_seconds: -1 }, ctx), /positive/);
+  assert.equal(parseLocal("2026-12-16 13:09:42", "Asia/Shanghai").toISOString(), "2026-12-16T05:09:42.000Z");
+});
+
 test("工具：trigger 建、暂停；trigger_info 列出；check_back 单独列", async () => {
   const s = newScheduler();
   const tools = scheduleTools({ scheduler: s });

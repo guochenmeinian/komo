@@ -32,6 +32,8 @@ interface Row extends Omit<Submission, "due" | "origin"> {
 export interface Claim extends Omit<Submission, "sendId"> {
   turnId: string;
   sendIds: string[];
+  /** 合并发送时以最后一条消息的入队时间为准。 */
+  receivedAt: number;
 }
 export class SendConflict extends Error {}
 
@@ -173,7 +175,7 @@ export class TurnStore {
       const sendIds = group.map((row) => row.sendId);
       this.append(turnId, "claimed", { sendIds, engine: first.engine });
       return {
-        sessionId: first.sessionId, engine: first.engine, mode: first.mode, turnId, sendIds,
+        sessionId: first.sessionId, engine: first.engine, mode: first.mode, turnId, sendIds, receivedAt: group[group.length - 1].at,
         text: group.map((row) => row.text).join("\n"), due: first.due ? JSON.parse(first.due) as Due : undefined,
         origin: first.origin ? JSON.parse(first.origin) as Origin : undefined,
       };

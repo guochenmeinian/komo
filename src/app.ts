@@ -158,6 +158,8 @@ export class App {
   /** 正在跑的这一轮在 agents 服务里的编号，和它所在委派树的根 */
   private liveTurnId?: string;
   private liveRoot?: string;
+  /** 一次性延时任务从消息入队算起，包括排队、模型响应和审批时间。 */
+  private messageTime?: number;
   /** 正在跑的、能接插话的这一轮；steers 是还没有结果的插话 */
   private live?: { adapter: ProviderAdapter; sessionId: string; claim: Claim; engineTurn: string; steers: Set<Promise<void>> };
 
@@ -202,7 +204,7 @@ export class App {
         onChange: (e) => { this.memEvents.push(e); },
       }),
       ...scheduleTools({
-        scheduler: this.scheduler, onChange: () => this.emit({ type: "state" }), runNow: (d) => this.deliver(d),
+        scheduler: this.scheduler, messageTime: () => this.messageTime, onChange: () => this.emit({ type: "state" }), runNow: (d) => this.deliver(d),
         target: this.turns ? () => ({ sessionId: this.session.id, root: this.root, channel: this.channel, mode: this.perms.effectiveMode(this.active?.mode) }) : undefined,
         hookUrl: (t) => `http://127.0.0.1:${HOOK_PORT}/hooks/${t.id}/${t.secret}`,
       }),
@@ -303,14 +305,15 @@ export class App {
   /** 全部工具，给界面看 */
   get tools(): ToolDef[] { return [...this.piToolsFor(this.workspaceOf(this.session)), ...this.agentsTools]; }
 
-  systemParts(session: Session): PromptPart[] {
+  systemParts(session: Session, engine = this.engineFor(session)): PromptPart[] {
+    const pi = driverOf(engine) === "pi";
     return systemParts({
-      workspace: this.workspaceOf(session), otherFiles: join(this.dataDir, "workspaces"), shell: this.hasBash, search: !!searchProvider(),
+      workspace: this.workspaceOf(session), otherFiles: join(this.dataDir, "workspaces"), shell: pi && this.hasBash, search: pi ? !!searchProvider() : "native",
       bridged: hiddenTools(this.agentsTools).length > 0,
     });
   }
 
-  systemFor(session: Session) { return joinParts(this.systemParts(session)); }
+  systemFor(session: Session, engine = this.engineFor(session)) { return joinParts(this.systemParts(session, engine)); }
 
   /** 界面的「模型看到的内容」：系统提示词各节（不变），和每轮放在消息前面的 <context>（会变） */
   promptView(session: Session) {
@@ -744,6 +747,7 @@ export class App {
   async turn(user: string, kind: "user" | "task", merged: number, due?: Due) {
     if (this.busy) throw new Error("执行器正在处理另一轮");
     this.busy = true;
+    this.messageTime = this.active?.receivedAt ?? Date.now();
     const controller = this.activeAbort = new AbortController();
     const claim = this.active;
     const finish = (state: "completed" | "failed" | "cancelled", error?: string) => {
@@ -799,14 +803,17 @@ export class App {
             if (e.itemType === "tool") {
               const tool = names.get(e.itemId!);
               this.emit({ type: "tool_end", id: e.itemId!, name: tool?.name ?? "tool", args: tool?.args, ok: e.ok, output: e.output });
-            } else if (e.itemType === "user_message") this.emit({ type: "input", text: e.text, merged: 1 });
+            } else if (e.itemType === "user_message") {
+              this.messageTime = Date.now();
+              this.emit({ type: "input", text: e.text, merged: 1 });
+            }
             break;
           case "request.opened": void this.resolveRequest(adapter, e, claim?.mode, controller); break;
           case "turn.completed": completed.resolve(e); break;
         }
       });
       const started = await adapter.sendTurn({
-        threadId: session.id, text: user, system: this.systemFor(session), ...await this.choiceFor(engineId, session), history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, system: this.systemFor(session, engineId), ...await this.choiceFor(engineId, session), history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
         context: turnContext({ now: new Date(), memory: this.injector.next(), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
         traceSession: this.sessionKey,
@@ -849,6 +856,7 @@ export class App {
       this.live = undefined;
       if (token) this.agents.revoke(token);
       this.liveTurnId = undefined;
+      this.messageTime = undefined;
       this.liveRoot = undefined;
       this.activeAbort = undefined;
       for (const { id } of this.pendingApprovals) this.answer(id, "n");

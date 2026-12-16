@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { assertPublicUrl, htmlToText, searchProvider } from "../src/web-tools.js";
+import { assertPublicUrl, htmlToText, searchProvider, webTools } from "../src/web-tools.js";
 import { validateWorkspace } from "../src/workspace.js";
 import { ownWorkspaces, workspaceTools } from "../src/workspace-tools.js";
 
@@ -85,4 +85,28 @@ test("搜索服务按环境变量选：指定的优先，否则按 Tavily、Brav
   assert.equal(searchProvider({}), undefined);
   assert.deepEqual(searchProvider({ BRAVE_API_KEY: "b", EXA_API_KEY: "e" }), { provider: "brave", key: "b" });
   assert.deepEqual(searchProvider({ KOMO_SEARCH_PROVIDER: "exa", BRAVE_API_KEY: "b", EXA_API_KEY: "e" }), { provider: "exa", key: "e" });
+});
+
+test("Pi 只在明确选择 exa-mcp 时免密钥搜索，返回来源并传递远端错误", async (t) => {
+  assert.deepEqual(webTools({}).map((tool) => tool.name), ["web_fetch"]);
+  const tools = webTools({ KOMO_SEARCH_PROVIDER: "exa-mcp", BRAVE_API_KEY: "unused" });
+  const search = tools.find((tool) => tool.name === "web_search")!;
+  const query = "Node.js release schedule";
+  let fail = false;
+  t.mock.method(globalThis, "fetch", async (input: URL, init: RequestInit) => {
+    assert.equal(String(input), "https://mcp.exa.ai/mcp?tools=web_search_exa");
+    assert.equal(new Headers(init.headers).has("authorization"), false);
+    if (init.method === "GET") return new Response(null, { status: 405 });
+    const { id, method, params } = JSON.parse(String(init.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "initialize") return reply({ protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "exa", version: "1" } });
+    if (method === "notifications/initialized") return new Response(null, { status: 202 });
+    assert.equal(method, "tools/call");
+    assert.deepEqual(params, { name: "web_search_exa", arguments: { query, numResults: 2 } });
+    return reply({ isError: fail, content: [{ type: "text", text: fail ? "rate limited" : "URL: https://nodejs.org/en/about/previous-releases" }] });
+  });
+  const run = async () => search.run({ query, count: 2 }, { now: () => new Date() });
+  assert.match(await run(), /nodejs\.org/);
+  fail = true;
+  await assert.rejects(run, /rate limited/);
 });

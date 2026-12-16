@@ -101,15 +101,19 @@ export function parseLocal(s: string, timeZone = LOCAL_TZ): Date {
     const d = new Date(s.trim());
     if (!Number.isNaN(d.getTime())) return d;
   }
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::\d{2})?$/.exec(s.trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s.trim());
   if (!m) throw new Error(`time must look like 2026-12-14 17:10, got "${s}"`);
-  return fromLocal(+m[1], +m[2], +m[3], +m[4], +m[5], timeZone);
+  const second = Number(m[6] ?? 0);
+  if (second > 59) throw new Error("seconds must be 00-59");
+  const at = fromLocal(+m[1], +m[2], +m[3], +m[4], +m[5], timeZone);
+  at.setUTCSeconds(second);
+  return at;
 }
 
 export const fmtLocal = (d: Date, timeZone = LOCAL_TZ) => {
   const p = localParts(d, timeZone);
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
+  return `${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}${p.second ? ":" + two(p.second) : ""}`;
 };
 
 const NAMES: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -249,7 +253,7 @@ export class Scheduler {
   create(input: { name: string; prompt: string; when: Task["when"]; schedule?: ScheduleRule; checkBack?: boolean; target?: TaskTarget }, now = new Date()): Task {
     this.reload();
     if (!input.prompt.trim()) throw new Error("instructions are required");
-    if (input.when === "schedule" && !input.schedule) throw new Error("when=schedule needs schedule");
+    if (input.when === "schedule" && !input.schedule) throw new Error("when=schedule needs schedule. For a one-time delay use check_back with delay_seconds and note.");
     const next = input.when === "schedule" ? nextRun(input.schedule!, now, this.timeZone) : null;
     if (input.when === "schedule" && !next) throw new Error("that time has already passed");
     const task: Task = {
@@ -426,19 +430,20 @@ const ruleSchema = Type.Object({
 
 export interface ScheduleToolsInput {
   scheduler: Scheduler;
+  messageTime?: () => number | undefined;
   onChange?: () => void;
   target?: () => TaskTarget | undefined;
   runNow?: (due: Due) => void;
   hookUrl?: (t: Task) => string;
 }
 
-export function scheduleTools({ scheduler: s, onChange, target, runNow, hookUrl }: ScheduleToolsInput): ToolDef[] {
+export function scheduleTools({ scheduler: s, messageTime, onChange, target, runNow, hookUrl }: ScheduleToolsInput): ToolDef[] {
   const tz = s.timeZone;
   const line = (t: Task) => `${t.id} · ${t.name} · ${ruleLabel(t)} · ${t.enabled ? t.next ? `next ${fmtLocal(new Date(t.next), tz)}` : "waiting" : "paused"}${t.fires[0] ? ` · last ${fmtLocal(new Date(t.fires[0].at), tz)}` : ""} · runs ${t.runs}`;
   const changed = (text: string) => { onChange?.(); return text; };
   const trigger = defineTool({
     name: "trigger",
-    description: `Set up or change an automation (a routine): when something happens, you do the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work; something to do once, now, is not one, and a later look at this chat is check_back. when=schedule runs on a time rule or cron (local zone ${tz}; compute from the "now" line); webhook when another app POSTs to its private address, which you may paste only into that app's setup. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met; delete_trigger only at the person's request. Write name and instructions as the person would say them.`,
+    description: `Set up or change an automation (a routine): when something happens, you do the instructions. Create it in this turn, without asking to confirm, whenever the person describes recurring or event-based work; something to do once, now, is not one, and a one-time delay uses check_back with delay_seconds. when=schedule requires schedule and runs on a time rule or cron (local zone ${tz}; compute from the "now" line); webhook when another app POSTs to its private address, which you may paste only into that app's setup. update, pause, resume and run_now take a trigger_id from trigger_info. Pause a temporary monitor once its goal is met; delete_trigger only at the person's request. Write name and instructions as the person would say them.`,
     parameters: Type.Object({
       action: literals(["create", "update", "pause", "resume", "run_now"]),
       trigger_id: Type.Optional(Type.String({ description: "Not for create: from trigger_info" })),
@@ -483,23 +488,33 @@ export function scheduleTools({ scheduler: s, onChange, target, runNow, hookUrl 
   });
   const checkBack = defineTool({
     name: "check_back",
-    description: "Come back to this chat later on your own; no one is asked. No args lists; cancel: id or \"all\".",
+    description: "Do a task once later in this chat. Put the actual task in note. For a relative delay use delay_seconds (e.g. 30 for in 30 seconds), for an absolute time use when. No args lists; cancel: id or \"all\".",
     parameters: Type.Object({
-      when: Type.Optional(Type.String({ description: `Local time 2026-12-14 17:10 (${tz}) or ISO with offset` })),
+      delay_seconds: Type.Optional(Type.Integer({ minimum: 1, description: "Seconds from the current message" })),
+      when: Type.Optional(Type.String({ description: `Local time 2026-12-14 17:10:15 (${tz}) or ISO with offset` })),
       note: Type.Optional(Type.String({ description: "What to check then" })),
       if: Type.Optional(Type.String({ description: "Act only if this holds then" })),
       cancel: Type.Optional(Type.String()),
     }),
-    run: (args) => {
+    run: (args, ctx) => {
       const mine = () => s.list().filter((t) => t.checkBack);
       if (args.cancel) {
         const ids = args.cancel === "all" ? mine().map((t) => t.id) : [args.cancel];
         ids.forEach((id) => s.cancel(id));
         return changed(`cancelled ${ids.join(", ") || "nothing"}`);
       }
-      if (!args.when) return mine().map(line).join("\n") || "(no check-backs)";
+      const now = ctx.now();
+      let at = args.when;
+      if (args.delay_seconds !== undefined) {
+        if (at) throw new Error("use either delay_seconds or when");
+        if (!Number.isSafeInteger(args.delay_seconds) || args.delay_seconds < 1) throw new Error("delay_seconds must be a positive integer");
+        // 模型生成工具调用和等待审批也会耗时。已经到期的任务留到下一次轮询执行。
+        const due = (messageTime?.() ?? now.getTime()) + args.delay_seconds * 1000;
+        at = new Date(Math.max(now.getTime() + 1, due)).toISOString();
+      }
+      if (!at) return mine().map(line).join("\n") || "(no check-backs)";
       const prompt = `${args.note ?? "Check how things stand and tell the person."}${args.if ? `\nOnly act if this holds now: ${args.if}. Otherwise say nothing more than that it does not.` : ""}`;
-      const t = s.create({ name: args.note?.slice(0, 80) ?? "check back", prompt, when: "schedule", schedule: { type: "once", at: args.when }, checkBack: true, target: target?.() });
+      const t = s.create({ name: args.note?.slice(0, 80) ?? "check back", prompt, when: "schedule", schedule: { type: "once", at }, checkBack: true, target: target?.() }, now);
       return changed(`will check back ${fmtLocal(new Date(t.next!), tz)} (${t.id})`);
     },
   });
