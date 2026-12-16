@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,10 +12,12 @@ const frameHeight = 32;
 const renderer = join(here, "renderer");
 const fonts = join(root, "node_modules", "@fontsource-variable");
 const appIcon = join(here, "komo.png");
+const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|od[tsp])$/i;
 const assets = new Map([
   ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
   ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
   ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
+  ["/render.js", [join(root, "web", "render.js"), "text/javascript; charset=utf-8"]],
   ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
   ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
   ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
@@ -23,6 +25,7 @@ const assets = new Map([
   ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
   ["/profile.svg", [join(renderer, "profile.svg"), "image/svg+xml"]],
   ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
+  ["/render.css", [join(root, "web", "render.css"), "text/css; charset=utf-8"]],
   ["/session-tools.css", [join(root, "web", "session-tools.css"), "text/css; charset=utf-8"]],
   ["/fonts/geist.woff2", [join(fonts, "geist", "files", "geist-latin-wght-normal.woff2"), "font/woff2"]],
   ["/fonts/geist-mono.woff2", [join(fonts, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"), "font/woff2"]],
@@ -88,6 +91,18 @@ function wireRuntime() {
       return true;
     },
     revealFile: (path) => shell.showItemInFolder(fileLocation(path)),
+    // 只开文档：脚本、应用这类双击会执行的不给开
+    openFile: async (path) => {
+      const full = fileLocation(path);
+      if (!DOCUMENT.test(full)) throw new Error("这种文件请在文件管理器里打开");
+      const error = await shell.openPath(full);
+      if (error) throw new Error(error);
+    },
+    fileThumbnail: async (path) => {
+      const full = fileLocation(path);
+      if (process.platform === "linux") return null;
+      return nativeImage.createThumbnailFromPath(full, { width: 240, height: 240 }).then((image) => image.isEmpty() ? null : image.toDataURL(), () => null);
+    },
     async chooseWorkspace(sessionId, asDefault = false) {
       if (typeof asDefault !== "boolean") throw new Error("无效的选项");
       const choice = await dialog.showOpenDialog(win, {

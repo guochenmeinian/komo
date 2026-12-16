@@ -57,6 +57,8 @@ const verbs = {
   delegate: (a) => `交给助手 ${quoted(a.task ?? "")}`,
   trigger: () => "设置自动化",
   check_back: () => "约好稍后回来看",
+  show_file: (a) => `展示 ${shortPath(a.path)}`,
+  show_chart: (a) => `画图 ${quoted(a.title ?? "")}`,
   wait_until: () => "等一个变化",
 };
 
@@ -65,6 +67,9 @@ export function toolLabel(name, args) {
   args = args ?? {};
   if (name === "use_tool" && typeof args.name === "string") return toolLabel(args.name, args.arguments);
   if (Object.hasOwn(verbs, name)) return verbs[name](args);
+  // 外部引擎叫 Komo 工具时的名字：komo_native__codex__komo_show_file、komo_native__claude__mcp__komo__show_file
+  const own = /^komo_native__(?:codex__(?:agents_|komo_)?|claude__mcp__komo__)(.+)$/.exec(name)?.[1];
+  if (own && Object.hasOwn(verbs, own)) return verbs[own](args.arguments && typeof args.arguments === "object" ? args.arguments : args);
   const mcp = /^([^_]+)__(.+)$/.exec(name);
   if (mcp && !name.startsWith("komo_native__") && !name.startsWith("fs__")) return `${mcp[1]} · ${mcp[2].replace(/^[^-]+-/, "").replace(/[-_]/g, " ")}`;
   const label = name.startsWith("fs__") ? filesystemActions[name.slice(4)] || "操作文件"
@@ -108,6 +113,12 @@ export function producedFiles(name, args, root) {
       const file = workspaceFile({ path: absolute }, root);
       return file ? [file] : [];
     }))];
+  }
+  if (name === "write" || name === "edit") {
+    if (typeof args?.path !== "string") return [];
+    const absolute = /^[/\\~]|^[A-Za-z]:/.test(args.path) ? args.path : `${root}/${args.path.replace(/^(\.\/)+/, "")}`;
+    const file = workspaceFile({ path: absolute }, root);
+    return file ? [file] : [];
   }
   if (["fs__write_file", "fs__edit_file", "komo_native__claude__Write", "komo_native__claude__Edit"].includes(name)) {
     const file = workspaceFile(args, root);

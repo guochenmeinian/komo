@@ -33,8 +33,10 @@ const STATIC: Record<string, [string, string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/activity.js": ["activity.js", "text/javascript; charset=utf-8"],
+  "/render.js": ["render.js", "text/javascript; charset=utf-8"],
   "/session-tools.js": ["session-tools.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/render.css": ["render.css", "text/css; charset=utf-8"],
   "/session-tools.css": ["session-tools.css", "text/css; charset=utf-8"],
 };
 // 界面字体 Geist（和 OpenMausBot 一样用 @fontsource-variable 的可变字重版本，只发拉丁字符集，中文走系统字体）

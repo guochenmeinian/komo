@@ -1,0 +1,50 @@
+/* 对话里的表格、图表、文件：桌面和网页共用，颜色跟着两边已有的变量走 */
+.tbl { margin: 10px 0 2px; max-width: 100%; overflow-x: auto; }
+.tbl table { border-collapse: collapse; font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums; }
+.tbl th, .tbl td { padding: 6px 22px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--edge); max-width: 320px; }
+.tbl th { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl .right { text-align: right; } .tbl .center { text-align: center; }
+.th-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.th-sort::after { content: ""; position: absolute; width: 14px; text-align: center; color: var(--ink-3); font-weight: 400; }
+.th-sort:hover::after { content: "↕"; }
+th[aria-sort="ascending"] .th-sort::after { content: "↑"; }
+th[aria-sort="descending"] .th-sort::after { content: "↓"; }
+.tbl-copy { margin-top: 4px; padding: 2px 0; font-size: 12px; color: var(--ink-3); background: none; border: 0; cursor: pointer; opacity: 0; }
+.tbl:hover .tbl-copy, .tbl-copy:focus-visible { opacity: 1; }
+.tbl-copy:hover { color: var(--ink); }
+.tbl-note { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); }
+.md hr { border: 0; border-top: 1px solid var(--edge); margin: 16px 0; }
+.md li > ul, .md li > ol { margin: 4px 0 0; }
+.md-img { display: block; max-width: 100%; max-height: 420px; border-radius: 10px; margin: 8px 0; }
+.md-image { color: var(--ink-3); }
+
+.chart { align-self: stretch; margin: 6px 0; --c0: #257de0; --c1: #f47230; --c2: #00b894; --c3: #f2a600; --c4: #ee7fac; --c5: #008a17; }
+[data-skin="midnight"] .chart { --c0: #338ced; --c1: #e76624; --c2: #00a888; --c3: #d28e05; --c4: #e24d8b; --c5: #0aac23; }
+.chart .c0 { --c: var(--c0); } .chart .c1 { --c: var(--c1); } .chart .c2 { --c: var(--c2); } .chart .c3 { --c: var(--c3); } .chart .c4 { --c: var(--c4); } .chart .c5 { --c: var(--c5); }
+.chart-title { font-size: 14px; line-height: 20px; font-weight: 600; margin-bottom: 4px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.chart-legend span, .chart-tip span { display: flex; align-items: center; gap: 6px; }
+.chart i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.chart-plot { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chart .value { fill: var(--ink); font-weight: 500; }
+.chart .grid { stroke: var(--edge); } .chart .axis { stroke: var(--ink-3); } .chart .cursor { stroke: var(--ink-3); }
+.chart .line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--c); stroke: var(--app); stroke-width: 2; }
+.chart .bar { fill: var(--c); }
+.chart .hit { fill: transparent; }
+.chart-tip { position: absolute; z-index: 2; pointer-events: none; display: grid; gap: 2px; min-width: max-content; padding: 7px 10px; border-radius: 8px; background: var(--menu, var(--card)); box-shadow: 0 0 0 1px var(--edge), var(--shadow-pop, none); font-size: 12px; line-height: 17px; color: var(--ink-2); transform: translateX(12px); }
+.chart-tip[data-side="left"] { transform: translateX(calc(-100% - 12px)); }
+.chart-tip b { color: var(--ink); font-weight: 600; }
+.chart-data { font-size: 12px; color: var(--ink-3); }
+.chart-data summary { cursor: pointer; width: fit-content; }
+
+.file-card { align-self: flex-start; max-width: 100%; display: grid; gap: 6px; margin: 2px 0; }
+.file-card .tbl { margin: 0; }
+.file-card .file-result { justify-self: start; }
+.file-image { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 12px; overflow: hidden; width: fit-content; }
+.file-image img { display: block; max-width: 100%; max-height: 420px; }
+.file-result.with-thumb { padding: 8px 12px 8px 8px; }
+.file-thumb { height: 72px; max-width: 72px; object-fit: contain; border-radius: 4px; background: #fff; }

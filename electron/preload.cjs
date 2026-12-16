@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld("komo", {
   listFiles: () => ipcRenderer.invoke("komo:listFiles"),
   previewFile: (path) => ipcRenderer.invoke("komo:previewFile", path),
   revealFile: (path) => ipcRenderer.invoke("komo:revealFile", path),
+  openFile: (path) => ipcRenderer.invoke("komo:openFile", path),
+  fileThumbnail: (path) => ipcRenderer.invoke("komo:fileThumbnail", path),
   chooseWorkspace: (sessionId, asDefault) => ipcRenderer.invoke("komo:chooseWorkspace", sessionId, asDefault),
   setDefaultWorkspace: (path) => ipcRenderer.invoke("komo:setDefaultWorkspace", path),
   setNotifications: (enabled) => ipcRenderer.invoke("komo:setNotifications", enabled),

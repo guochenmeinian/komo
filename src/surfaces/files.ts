@@ -47,5 +47,7 @@ export function readForPreview(root: string, rel: string): { body: Buffer; type:
   const full = resolveInRoot(root, rel);
   if (statSync(full).size > MAX_PREVIEW) throw new Error("file is larger than 2MB");
   const image = IMAGE_TYPES[extname(full).toLowerCase()];
-  return { body: readFileSync(full), type: image ?? "text/plain; charset=utf-8" };
+  const body = readFileSync(full);
+  if (!image && body.subarray(0, 8000).includes(0)) throw new Error("这种文件不能在这里预览");
+  return { body, type: image ?? "text/plain; charset=utf-8" };
 }

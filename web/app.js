@@ -1,4 +1,5 @@
 import { renderSessionTools } from "./session-tools.js";
+import { chartNode, esc, fileCard, hydrate, inRoot, md, parseCsv, shown, tableOf } from "./render.js";
 import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 
 // komo 界面：SSE 收事件，fetch 发操作。布局照 OpenMausBot：左边会话侧栏，中间对话（气泡、收起的工具步骤胶囊、
@@ -7,7 +8,6 @@ import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFil
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n));
 const hhmm = (d = new Date()) => d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 const stamp = (t) => {
@@ -78,41 +78,7 @@ let needsHistory = false;
 
 // ── 小工具 ─────────────────────────────────────────────────────
 
-/** 很小的 markdown：代码块、标题、列表、引用、行内代码、粗体、链接；先转义再加标签 */
-function md(src) {
-  const inline = (s) => esc(s)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  const out = [];
-  const lines = src.split("\n");
-  let list = null;
-  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (l.startsWith("```")) {
-      closeList();
-      const code = [];
-      while (++i < lines.length && !lines[i].startsWith("```")) code.push(lines[i]);
-      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-      continue;
-    }
-    let m;
-    if ((m = /^(#{1,3})\s+(.*)/.exec(l))) { closeList(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
-    if ((m = /^\s*[-*]\s+(.*)/.exec(l)) || (m = /^\s*\d+[.)]\s+(.*)/.exec(l))) {
-      const kind = /^\s*\d/.test(l) ? "ol" : "ul";
-      if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
-      out.push(`<li>${inline(m[1])}</li>`);
-      continue;
-    }
-    closeList();
-    if ((m = /^>\s?(.*)/.exec(l))) { out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
-    if (l.trim()) out.push(`<p>${inline(l)}</p>`);
-  }
-  closeList();
-  return out.join("");
-}
-const structured = (src) => /^(#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|```)/m.test(src);
+const structured = (src) => /^(#{1,3}\s|\s*[-*]\s|\s*\d+[.)]\s|```|\|)/m.test(src);
 
 const rel = (v) => (S && typeof v === "string" && v.startsWith(S.root) ? v.slice(S.root.length).replace(/^\//, "") || "." : v);
 
@@ -135,6 +101,10 @@ const log = $("log");
 const scroller = $("scroller");
 const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
 const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
+// 图片、表格是后来才读出来的：原本停在最底下的话，内容变高了继续贴着底
+let pinned = true;
+scroller.addEventListener("scroll", () => { pinned = nearBottom(); }, { passive: true });
+new ResizeObserver(() => { if (pinned) scrollDown(); }).observe(log);
 let presence = null; // "思考中"那一行，始终在最后
 
 function append(node) {
@@ -179,7 +149,7 @@ function settleQueued(row) {
 function botBubble(text, when) {
   const row = el("div", "msg bot");
   const b = el("div", "bubble md");
-  if (text != null) { b.innerHTML = md(text); b.classList.toggle("structured", structured(text)); }
+  if (text != null) { b.innerHTML = md(text); hydrate(b, fileHost); b.classList.toggle("structured", structured(text)); }
   row.append(b, el("span", "when", when || ""));
   const prev = log.lastElementChild === presence ? presence?.previousElementSibling : log.lastElementChild;
   if (prev && prev.classList.contains("bot")) row.classList.add("same");
@@ -266,16 +236,35 @@ function paintTool(step) {
   paintRun(step.run);
 }
 
+const fileHost = {
+  icon,
+  root: () => S.root,
+  read: async (path) => {
+    if (IMG.test(path)) return { url: fileUrl(path) };
+    const r = await fetch(fileUrl(path));
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || String(r.status));
+    return { text: await r.text() };
+  },
+  open: (path) => { openPanel("files"); preview(path); },
+};
+
+/** 同一轮里同一个文件只留最新的一张卡片 */
+function appendFile(path, caption) {
+  for (let node = log.lastElementChild; node && !node.classList.contains("me"); ) {
+    const before = node.previousElementSibling;
+    if (node.dataset.path === path) node.remove();
+    node = before;
+  }
+  append(fileCard(path, caption, fileHost));
+}
+
 function showFile(step) {
   if (!step.ok) return;
-  for (const path of producedFiles(step.name, step.args, S.root)) {
-    const button = el("button", "file-result");
-    button.type = "button";
-    button.append(icon("file", 17), el("span", null, path), icon("chevron-right", 14));
-    button.setAttribute("aria-label", `打开文件 ${path}`);
-    button.onclick = () => { openPanel("files"); preview(path); };
-    append(button);
-  }
+  const item = shown(step.name, step.args);
+  if (item?.kind === "chart") return append(chartNode(item.input));
+  const path = item && inRoot(item.input.path, S.root);
+  if (path) return appendFile(path, item.input.caption);
+  for (const file of producedFiles(step.name, step.args, S.root)) appendFile(file);
 }
 
 function statsLine(e) {
@@ -495,7 +484,8 @@ async function preview(path) {
   if (!r.ok) { const j = await r.json().catch(() => ({})); body.appendChild(el("div", "sys err", j.error || String(r.status))); $("previewMeta").textContent = ""; return; }
   const text = await r.text();
   $("previewMeta").textContent = `${text.split("\n").length} 行`;
-  if (/\.(md|markdown)$/i.test(path)) { const d = el("div", "md"); d.innerHTML = md(text); body.appendChild(d); }
+  if (/\.(md|markdown)$/i.test(path)) { const d = el("div", "md"); d.innerHTML = md(text); hydrate(d, fileHost); body.appendChild(d); }
+  else if (/\.(csv|tsv)$/i.test(path)) body.appendChild(tableOf(parseCsv(text, /\.tsv$/i.test(path) ? "\t" : ","), 500));
   else body.appendChild(el("pre", "raw", text));
 }
 $("previewClose").onclick = () => { previewing = null; $("preview").hidden = true; $("files").classList.remove("short"); };
@@ -664,6 +654,7 @@ function ensureTurnText() {
 function closeText() {
   if (!turn?.textNode) return;
   turn.textNode.innerHTML = md(turn.raw);
+  hydrate(turn.textNode, fileHost);
   turn.textNode.parentNode.querySelector(".when").textContent = hhmm();
   turn.textNode = null;
 }

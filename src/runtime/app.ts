@@ -27,6 +27,7 @@ import { errText } from "../shared/errors.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
+import { showTools } from "../tools/show.js";
 import { BUILTIN_TOOLS, toTool, type ToolDef } from "../tools/tool.js";
 import { searchProvider, webTools } from "../tools/web.js";
 import { workspaceTools } from "../tools/workspace.js";
@@ -164,6 +165,7 @@ export class App {
     this.hasBash = !!o.shell;
     this.baseTools = [
       ...BUILTIN_TOOLS,
+      ...showTools({ cwd: () => this.workspaceOf(this.session), dataDir: this.dataDir }),
       ...memoryTools({
         memory: this.memory, sessionId: () => this.session.id, conversations: () => this.conversations(),
         onChange: (e) => { this.memEvents.push(e); },
