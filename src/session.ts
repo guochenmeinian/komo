@@ -31,7 +31,9 @@ export interface EngineEntry { type: "engine"; id: string; engine: EngineId; cur
 export interface ChoiceEntry { type: "choice"; id: string; engine: EngineId; choice: EngineChoice; ts: number }
 /** 会话的工作目录：引擎从这里启动，文件工具的相对路径从这里算 */
 export interface FolderEntry { type: "folder"; id: string; path: string; ts: number }
-export type Entry = MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry;
+/** null 跟随全局连接，[] 禁用全部应用，其他值为明确选中的 MCP 工具。 */
+export interface McpEntry { type: "mcp"; id: string; tools: string[] | null; ts: number }
+export type Entry = MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry | McpEntry;
 
 export interface SessionView {
   /** 交给模型的消息：有摘要时第一条是摘要 */
@@ -117,6 +119,21 @@ export class Session {
     const current = this.choiceFor(engine);
     if (current && JSON.stringify(current) === JSON.stringify(choice)) return;
     const entry: ChoiceEntry = { type: "choice", id: this.nextId("h"), engine, choice, ts: Date.now() };
+    if (this.draft) this.entries.push(entry);
+    else this.write(entry);
+  }
+
+  get mcpSelection(): string[] | null {
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index];
+      if (entry.type === "mcp") return entry.tools;
+    }
+    return null;
+  }
+
+  setMcpSelection(tools: string[] | null) {
+    if (JSON.stringify(this.mcpSelection) === JSON.stringify(tools)) return;
+    const entry: McpEntry = { type: "mcp", id: this.nextId("t"), tools, ts: Date.now() };
     if (this.draft) this.entries.push(entry);
     else this.write(entry);
   }

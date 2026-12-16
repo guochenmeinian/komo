@@ -443,13 +443,12 @@ interface Candidate { text?: unknown; evidence?: unknown; until?: unknown; topic
 
 function parseCandidates(s: string): Candidate[] {
   const i = s.indexOf("["), j = s.lastIndexOf("]");
-  if (i < 0 || j < i) return [];
-  try {
-    const v = JSON.parse(s.slice(i, j + 1)) as unknown;
-    return Array.isArray(v) ? (v as Candidate[]).slice(0, 8) : [];
-  } catch {
-    return [];
-  }
+  const invalid = new Error("没有收到有效的记忆列表");
+  if (i < 0 || j < i) throw invalid;
+  let v: unknown;
+  try { v = JSON.parse(s.slice(i, j + 1)); } catch { throw invalid; }
+  if (!Array.isArray(v) || v.some((x) => !x || typeof x !== "object" || Array.isArray(x))) throw invalid;
+  return v.slice(0, 8);
 }
 
 /** 一段安静下来的对话里攒下的几轮 */

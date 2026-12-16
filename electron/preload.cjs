@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("komo", {
   cancelSend: (sendId, sessionId) => ipcRenderer.invoke("komo:cancelSend", sendId, sessionId),
   review: (turnId, sessionId) => ipcRenderer.invoke("komo:review", turnId, sessionId),
   approve: (id, answer, sessionId) => ipcRenderer.invoke("komo:approve", id, answer, sessionId),
+  setSessionTools: (change, sessionId) => ipcRenderer.invoke("komo:setSessionTools", change, sessionId),
   setMode: (mode, sessionId) => ipcRenderer.invoke("komo:setMode", mode, sessionId),
   setEngine: (engine, sessionId) => ipcRenderer.invoke("komo:setEngine", engine, sessionId),
   scanCodingAgents: () => ipcRenderer.invoke("komo:scanCodingAgents"),

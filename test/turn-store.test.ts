@@ -247,3 +247,63 @@ test("恢复时默认引擎和权限已变化，仍然用收到消息时的 Pi �
   assert.deepEqual(executed, ["pi:denied"]);
   resumed.turns?.close();
 });
+
+test("会话选择先于工具桥生效，关闭的应用无法被搜索、直接调用或转调", async () => {
+  const root = dir();
+  const calls: string[] = [], lists: string[][] = [], results: string[] = [];
+  const { app, actions, view, db } = setup(root, async (input) => {
+    const tools = await agentsClient(input.agents!).tools();
+    lists.push(tools.map((t) => t.name));
+    const ctx = { now: () => new Date() };
+    const find = tools.find((t) => t.name === "find_tool");
+    if (find) {
+      results.push(await find.run({ query: "notion__edit" }, ctx));
+      const use = tools.find((t) => t.name === "use_tool")!;
+      for (const name of ["notion__edit", "github__create", "github__read"]) {
+        try { results.push(await use.run({ name }, ctx)); }
+        catch (error) { results.push(String(error)); }
+      }
+    }
+    return "完成";
+  });
+  const extra = ["notion__edit", "github__create", "github__read"].map((name) => ({
+    name, source: "mcp:" + name.split("__")[0], risk: "read" as const, parameters: { type: "object", properties: {} },
+    description: name.endsWith("read") ? "x".repeat(21000) : "write",
+    run: () => { calls.push(name); return "ok"; },
+  }));
+  try {
+    app.setExtraTools(extra);
+    const id = view.selectedId;
+    actions.setSessionTools({ source: "mcp:notion", enabled: false }, id);
+    actions.setSessionTools({ source: "mcp:github", name: "github__create", enabled: false }, id);
+    assert.match(app.systemFor(app.session), /find_tool/);
+    assert.doesNotMatch(JSON.stringify(app.promptView(app.session)), /notion__edit|github__create/);
+    await app.turn("读一下发布记录", "user", 1);
+    assert.equal(lists[0].includes("find_tool"), true);
+    assert.doesNotMatch(results[0], /notion__edit|github__create/);
+    assert.match(results[1], /unknown tool/);
+    assert.match(results[2], /unknown tool/);
+    assert.deepEqual(calls, ["github__read"]);
+    assert.deepEqual(app.store.open(id).mcpSelection, ["mcp:github/github__read"]);
+    const other = actions.newSession();
+    assert.equal(view.snapshot().sessionTools.follow, true);
+    assert.equal(view.snapshot().sessionTools.catalog.filter((t) => t.enabled).length, 3);
+    actions.setSessionTools("none", other);
+    app.setExtraTools([...extra, { ...extra[0], name: "notion__read" }]);
+    assert.equal(view.snapshot().sessionTools.catalog.some((t) => t.enabled), false);
+    assert.doesNotMatch(app.systemFor(app.getSession(other)), /find_tool/);
+    assert.equal(view.snapshot().sessionTools.listed.includes("delegate"), true);
+    actions.openSession(id);
+    assert.deepEqual(view.snapshot().sessionTools.catalog.filter((t) => t.enabled).map((t) => t.name), ["github__read"]);
+    actions.setSessionTools({ source: "mcp:github", name: "github__read", enabled: false }, id);
+    actions.setSessionTools({ source: "mcp:github", name: "github__create", enabled: true }, id);
+    await app.turn("看一下可用工具", "user", 1);
+    assert.ok(lists[1].includes("github__create"));
+    assert.ok(!lists[1].includes("find_tool") && !lists[1].includes("notion__edit"));
+    actions.send("下一轮", id, "tools-queued");
+    assert.throws(() => actions.setSessionTools("follow", id), /回复完/);
+  } finally {
+    app.shutdown();
+    db.close();
+  }
+});

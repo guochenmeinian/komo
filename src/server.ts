@@ -33,7 +33,9 @@ const STATIC: Record<string, [string, string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/activity.js": ["activity.js", "text/javascript; charset=utf-8"],
+  "/session-tools.js": ["session-tools.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/session-tools.css": ["session-tools.css", "text/css; charset=utf-8"],
 };
 // 界面字体 Geist（和 OpenMausBot 一样用 @fontsource-variable 的可变字重版本，只发拉丁字符集，中文走系统字体）
 const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "@fontsource-variable");
@@ -166,6 +168,7 @@ export function komoServer(app: App, o: ServerOptions = {}, shared = new Convers
           const ok = conversations.approve(str(body.id, "id"), answer, sessionId);
           return send(res, ok ? 200 : 404, ok ? { ok } : { error: "这条确认已处理或不属于当前会话" });
         }
+        case "/api/session/tools": app.setSessionTools(body.change, app.getSession(str(body.sessionId, "sessionId"))); return send(res, 200, { ok: true });
         case "/api/mode": conversations.setMode(str(body.mode, "mode") as Mode, sessionId); return send(res, 200, { ok: true });
         case "/api/engine": conversations.setEngine(body.engine, sessionId); return send(res, 200, { ok: true });
         case "/api/stop": return send(res, 200, { ok: true, stopped: conversations.stop(sessionId, body.turnId === undefined ? undefined : str(body.turnId, "turnId")) });

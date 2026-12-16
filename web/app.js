@@ -1,4 +1,5 @@
-import { renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
+import { renderSessionTools } from "./session-tools.js";
+import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 
 // komo 界面：SSE 收事件，fetch 发操作。布局照 OpenMausBot：左边会话侧栏，中间对话（气泡、收起的工具步骤胶囊、
 // 输入框上方的权限确认），右边"komo 的电脑"（屏幕 / 定时 / 记忆 / 文件 / 工具）。在 Electron 窗口里和浏览器里是同一份。
@@ -609,7 +610,7 @@ function renderSide() {
   $("memCount").textContent = S.memory.length || "";
   const mem = $("memory");
   mem.textContent = "";
-  if (!S.memory.length) emptyPane(mem, "还没有记忆", "聊天时提到你的喜好、习惯或正在做的事，我会记在这里。也可以直接说「记住……」");
+  if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
@@ -619,15 +620,7 @@ function renderSide() {
   }
 
   $("toolCount").textContent = S.tools.length;
-  const tools = $("tools");
-  tools.textContent = "";
-  for (const t of S.tools) {
-    const row = el("div", "item");
-    const g = el("div", "grow");
-    g.append(el("div", "name", t.name), el("div", "sub", (t.description || "").split("\n")[0].slice(0, 140)));
-    row.append(el("span", "tag", t.source), g);
-    tools.appendChild(row);
-  }
+  renderSessionTools({ box: $("tools"), state: S, el, save: (change, sessionId) => api("/api/session/tools", { change, sessionId }) });
 }
 
 // ── 事件 ───────────────────────────────────────────────────────

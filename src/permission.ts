@@ -21,9 +21,9 @@ export const MODES: Mode[] = ["ask", "auto", "full"];
 
 export const RISK_LABEL: Record<Risk, string> = { read: "只读", write: "修改", destructive: "可能覆盖或删除" };
 export const MODE_LABEL: Record<Mode, string> = {
-  ask: "只读直接执行，其他都先问",
-  auto: "修改直接执行，覆盖或删除先问",
-  full: "全部直接执行",
+  ask: "查看无需确认，修改或运行命令前询问",
+  auto: "可直接改工作区文件，运行命令前询问",
+  full: "运行命令、删除文件也不再询问",
 };
 
 export const riskOf = (tool: ToolDef, args: unknown): Risk =>
