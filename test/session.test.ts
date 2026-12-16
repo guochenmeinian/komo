@@ -12,9 +12,10 @@ import { runTurn } from "../src/harness/loop.js";
 import type { Brain } from "../src/harness/model.js";
 import { brainFrom } from "../src/harness/model.js";
 import { contextWindowFor } from "../src/harness/model-window.js";
-import { SUMMARY_HEADER, SessionStore } from "../src/runtime/session.js";
+import { SessionStore } from "../src/runtime/session.js";
 import { BUILTIN_TOOLS } from "../src/tools/tool.js";
 import { initTracing, shutdownTracing } from "../src/shared/trace.js";
+import { SUMMARY_HEADER } from "../src/harness/history.js";
 
 const TMP = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), ".tmp-"));
 after(() => rmSync(TMP, { recursive: true, force: true }));

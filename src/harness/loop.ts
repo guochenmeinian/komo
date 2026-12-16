@@ -17,10 +17,9 @@
 import { validateToolCall, type AssistantMessage, type Message, type ToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { streamBrain, type Brain } from "./model.js";
 import { riskOf, type PermitResult } from "../tools/permission.js";
-import { toTool, type ToolContext, type ToolDef } from "../tools/tool.js";
+import { MAX_TOOL_CHARS, toTool, type ToolContext, type ToolDef } from "../tools/tool.js";
 import { inSpan, json, traceIdOf } from "../shared/trace.js";
 
-export const MAX_TOOL_CHARS = 16_000;
 /** 网关偶尔一个字都不回、一直挂着（实测一句 "halo" 等了 30 秒）；这么久没动静就取消重发一次 */
 const FIRST_EVENT_MS = Number(process.env.KOMO_FIRST_EVENT_MS) || 20_000;
 

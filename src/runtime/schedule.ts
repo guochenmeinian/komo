@@ -21,6 +21,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type { Mode } from "../tools/permission.js";
 import { defineTool, type ToolDef } from "../tools/tool.js";
 import { assertPublicUrl } from "../tools/web.js";
+import { LOCAL_TZ } from "../shared/time.js";
 
 export interface TaskTarget { sessionId: string; root: string; channel: string; mode?: Mode }
 
@@ -94,7 +95,6 @@ function fromLocal(y: number, mo: number, d: number, h: number, mi: number, time
 
 /** "2026-12-14 17:10" 或 "2026-12-14T17:10" 按 timeZone 的本地时间解析；带偏移的 ISO 原样用 */
 /** 本机的时区；不写死任何地方 */
-export const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function parseLocal(s: string, timeZone = LOCAL_TZ): Date {
   if (/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s.trim())) {

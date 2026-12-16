@@ -14,7 +14,7 @@ import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
 import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
 import { compact, compactionSettings, contextTokens, type CompactResult } from "../harness/compact.js";
 import { Coordinator, Refusal } from "./coordinator.js";
-import { joinParts, MemoryInjector, nowLine, systemParts, stripContext, turnContext, type PromptPart } from "../harness/context.js";
+import { MemoryInjector, nowLine, stripContext, turnContext } from "../harness/context.js";
 import { hiddenTools } from "../mcp/agents/bridge.js";
 import { driverOf, ENGINE_LABELS, engineId, type EngineId } from "../shared/engine-id.js";
 import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent, TurnUsage } from "../engines/contract.js";
@@ -34,13 +34,15 @@ import { TurnStore, type Claim, type Origin } from "./turn-store.js";
 import { Inbox } from "./inbox.js";
 import { Scheduler, scheduleTools, taskMessage, waitMessage, webhookServer, type Due, type Task, type Wait } from "./schedule.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
-import { SessionStore, SUMMARY_HEADER, type Session } from "./session.js";
+import { SessionStore, type Session } from "./session.js";
 import { bashTool, sandboxAvailable } from "../tools/shell.js";
 import { validateWorkspace } from "./workspace.js";
 import { workspaceTools } from "../tools/workspace.js";
 import { searchProvider, webTools } from "../tools/web.js";
 import { BUILTIN_TOOLS, defineTool, type ToolDef } from "../tools/tool.js";
 import { Type } from "@earendil-works/pi-ai";
+import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
+import { SUMMARY_HEADER } from "../harness/history.js";
 
 export type Channel = "cli" | "web" | "desktop";
 

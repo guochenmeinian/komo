@@ -1,16 +1,5 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
-
-export const executable = (command: string) => {
-  const candidates = /[/\\]/.test(command)
-    ? [command]
-    : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, command));
-  return candidates.find((path) => {
-    try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
-  });
-};
 
 // The transports speak JSON. Drivers decode fields at the protocol boundary.
 export type Frame = Record<string, any>;

@@ -4,6 +4,9 @@
  */
 import { Type, type Static, type TSchema, type Tool } from "@earendil-works/pi-ai";
 
+/** 工具结果交给模型前最多留这么多字 */
+export const MAX_TOOL_CHARS = 16_000;
+
 export interface ToolContext {
   /** 当前时间；测试里可以固定 */
   now: () => Date;

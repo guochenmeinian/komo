@@ -11,9 +11,10 @@
  * 每次折叠在 Langfuse 里是一条 compact trace，下面一个 generation。
  */
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import { SUMMARY_SYSTEM } from "./prompts/summary.js";
 import { streamBrain, type Brain } from "./model.js";
 import { DEFAULT_WINDOW } from "./model-window.js";
-import { summaryMessage, type Session, type SessionView } from "../runtime/session.js";
+import { summaryMessage, type CompactableHistory, type SessionView } from "./history.js";
 import { inSpan, json, traceIdOf } from "../shared/trace.js";
 
 export interface CompactionSettings {
@@ -81,17 +82,6 @@ export function findCut(kept: Message[], keepTokens: number): number {
   return -1;
 }
 
-const SUMMARY_SYSTEM = `You compress the older part of a conversation between a user and an AI assistant. Your summary replaces those messages, so keep everything needed to continue.
-Write in the conversation's language. Use exactly these sections, each a few short bullets (write "none" if empty):
-## Goal
-## Constraints & preferences
-## Progress
-(Done / In progress / Blocked)
-## Key decisions
-## Next steps
-## Critical context
-(exact file paths, names, numbers, values the assistant must not lose)
-If the input starts with an earlier summary, merge it in. Stay under 400 words. Output only the summary.`;
 
 export function serialize(ms: Message[]): string {
   return ms.map((m) => {
@@ -106,7 +96,7 @@ export type CompactResult =
 
 export interface CompactInput {
   brain: Brain;
-  session: Session;
+  session: CompactableHistory;
   settings: CompactionSettings;
   sessionId?: string;
   /** true：不管有没有超过阈值都折（/compact） */

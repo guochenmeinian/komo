@@ -4,8 +4,8 @@
  * use_tool 在 host 里拆成真正的工具名，权限、校验和直接调用完全一样。
  */
 import { Type } from "@earendil-works/pi-ai";
-import { terms } from "../../memory/index.js";
 import { defineTool, type ToolDef } from "../../tools/tool.js";
+import { terms } from "../../shared/terms.js";
 
 export const FIND_TOOL = "find_tool", USE_TOOL = "use_tool";
 const BRIDGE_CHARS = 20_000, FIND_MATCHES = 5, FIND_CHARS = 24_000, NAMES_CHARS = 1_500;

@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { AUTH_ENV, endpointModels, type EndpointConfig } from "./instances.js";
 import { inSpan, traceIdOf } from "../shared/trace.js";
 import { errorText, EventHub, TurnTable, type LiveTurn } from "./adapter-kit.js";
-import type { AgentsMount, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
+import type { ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
 import { AGENTS_SERVER, AGENTS_TOOL_TIMEOUT_SECONDS, traceAttributes } from "./mount.js";
 import { deferred, spawnEngine, type Frame } from "./transport.js";
 import { NativeItems, nativePrompt } from "./transcript.js";
+import type { AgentsMount } from "../mcp/agents/protocol.js";
 
 const AGENTS_PREFIX = `mcp__${AGENTS_SERVER}__`;
 

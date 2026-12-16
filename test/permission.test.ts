@@ -11,7 +11,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { runTurn } from "../src/harness/loop.js";
-import { connectMcp } from "../src/mcp/client.js";
+import { connectMcp } from "../src/mcp/connection.js";
 import type { Brain } from "../src/harness/model.js";
 import { needsApproval, parseAnswer, Permissions, riskFromAnnotations, type Answer, type ApprovalRequest } from "../src/tools/permission.js";
 import { runSandboxed, sandboxAvailable, sandboxProfile } from "../src/tools/shell.js";

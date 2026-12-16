@@ -7,7 +7,7 @@ import { driverOf, ENGINE_LABELS, type EngineId } from "../../shared/engine-id.j
 import { nativeDrivers, nativeEngine, nativeEnginePath, type EnginePaths } from "../../engines/index.js";
 import { cliEnvironment, instanceEnv, type InstanceConfig, type InstanceMap, type NativeDriver } from "../../engines/instances.js";
 import { readAccount, type Account, type CliTarget } from "../../engines/sign-in.js";
-import { executable } from "../../engines/transport.js";
+import { executable } from "../../shared/executable.js";
 
 function readPaths(file: string): EnginePaths {
   try {

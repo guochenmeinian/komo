@@ -3,11 +3,12 @@ import { AUTH_ENV, CODEX_KEY_ENV, codexEndpointArgs, endpointModels, type Endpoi
 import { inSpan, traceIdOf } from "../shared/trace.js";
 import type { Span } from "@opentelemetry/api";
 import { errorText, EventHub, TurnTable, type LiveTurn } from "./adapter-kit.js";
-import type { AgentsMount, PrepareInput, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
+import type { PrepareInput, ProviderDriver, ProviderInstance, SendTurnInput } from "./contract.js";
 import { deferred, spawnEngine, type Frame } from "./transport.js";
 import { NativeItems, nativePrompt } from "./transcript.js";
 import { codexHomeEnv, prepareCodexHome } from "./codex-home.js";
 import { AGENTS_SERVER, AGENTS_TOOL_TIMEOUT_SECONDS, traceAttributes } from "./mount.js";
+import type { AgentsMount } from "../mcp/agents/protocol.js";
 
 const option = (d: unknown, value: string) => !Array.isArray(d) || d.includes(value);
 

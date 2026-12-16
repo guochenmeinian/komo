@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { connectMcp, type McpConnection } from "./client.js";
+import { connectMcp, type McpConnection } from "./connection.js";
 
 const rg = promisify(execFile);
 const MAX = 30_000;

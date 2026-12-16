@@ -14,11 +14,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateToolCall } from "@earendil-works/pi-ai";
 import type { EngineId } from "../../shared/engine-id.js";
-import type { AgentsMount } from "../../engines/contract.js";
-import { MAX_TOOL_CHARS } from "../../harness/loop.js";
 import { riskOf, type Mode, type PermitResult } from "../../tools/permission.js";
 import { toTool, type ToolDef } from "../../tools/tool.js";
 import { AGENTS_PATHS, AGENTS_TOKEN_ENV, AGENTS_URL_ENV, type AgentsCallResult, type AgentsToolInfo } from "./protocol.js";
+import type { AgentsMount } from "./protocol.js";
+import { MAX_TOOL_CHARS } from "../../tools/tool.js";
 
 export interface AgentsTurn {
   sessionId: string;

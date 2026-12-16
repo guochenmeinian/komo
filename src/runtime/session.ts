@@ -10,42 +10,20 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import { dataDir } from "../shared/paths.js";
 import type { EngineId } from "../shared/engine-id.js";
 import type { EngineChoice } from "../engines/contract.js";
+import { summaryMessage, type CompactionEntry, type MessageEntry, type SessionView } from "../harness/history.js";
 
 export interface MetaEntry { type: "meta"; id: string; ts: number; model?: string }
-export interface MessageEntry { type: "message"; turnId?: string; id: string; ts: number; message: Message }
-export interface CompactionEntry {
-  type: "compaction"; id: string; ts: number;
-  summary: string;
-  /** 从这条消息开始保留原文，之前的都由 summary 代替 */
-  firstKeptId: string;
-  tokensBefore: number;
-  tokensAfter: number;
-}
 export interface EngineEntry { type: "engine"; id: string; engine: EngineId; cursor?: string; workspace?: string; ts: number }
 /** 这个会话在某个引擎上用的模型、推理强度；别的会话改了不影响它 */
 export interface ChoiceEntry { type: "choice"; id: string; engine: EngineId; choice: EngineChoice; ts: number }
 /** 会话的工作目录：引擎从这里启动，文件工具的相对路径从这里算 */
 export interface FolderEntry { type: "folder"; id: string; path: string; ts: number }
 export type Entry = MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry;
-
-export interface SessionView {
-  /** 交给模型的消息：有摘要时第一条是摘要 */
-  messages: Message[];
-  /** 保留原文的那些消息条目，和 messages 里摘要之后的部分一一对应 */
-  kept: MessageEntry[];
-  compaction?: CompactionEntry;
-  /** 最近一次折叠之后有没有新的模型回复；有的话它的 usage 就是真实的上下文大小 */
-  answeredSinceCompaction: boolean;
-}
-
-export const SUMMARY_HEADER = "[earlier conversation, summarized]";
-export const summaryMessage = (summary: string, ts = Date.now()): Message =>
-  ({ role: "user", content: `${SUMMARY_HEADER}\n${summary}`, timestamp: ts });
 
 export class Session {
   readonly entries: Entry[];

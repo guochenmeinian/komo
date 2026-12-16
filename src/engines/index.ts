@@ -6,7 +6,7 @@ import { claudeDriver } from "./claude.js";
 import { codexDriver } from "./codex.js";
 import type { ProviderInstance } from "./contract.js";
 import { instanceEnv, type InstanceConfig, type NativeDriver } from "./instances.js";
-import { executable } from "./transport.js";
+import { executable } from "../shared/executable.js";
 
 const binaries: Record<NativeDriver, { bin: string; env: string }> = {
   codex: { bin: "codex", env: "KOMO_CODEX_BIN" },

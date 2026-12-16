@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
 import { stripContext } from "../harness/context.js";
 import type { DriverKind } from "../shared/engine-id.js";
-import { MAX_TOOL_CHARS } from "../harness/loop.js";
 import type { Risk } from "../tools/permission.js";
 import type { LiveTurn } from "./adapter-kit.js";
 import type { SendTurnInput } from "./contract.js";
+import { MAX_TOOL_CHARS } from "../tools/tool.js";
 
 /** 外部引擎没有续接编号时，把 komo 会话最近的对话当背景交给它 */
 export function nativePrompt(input: Pick<SendTurnInput, "history" | "context" | "text">, resumed: boolean) {

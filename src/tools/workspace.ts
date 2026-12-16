@@ -11,8 +11,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
-import { executable } from "../engines/transport.js";
 import { defineTool, type ToolDef } from "./tool.js";
+import { executable } from "../shared/executable.js";
 
 const MAX_READ_LINES = 2000;
 const MAX_LINE = 2000;

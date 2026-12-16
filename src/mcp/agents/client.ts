@@ -1,7 +1,7 @@
-import type { AgentsMount } from "../../engines/contract.js";
 import { riskFromAnnotations } from "../../tools/permission.js";
 import type { ToolDef } from "../../tools/tool.js";
 import { AGENTS_PATHS, type AgentsCallResult, type AgentsToolInfo } from "./protocol.js";
+import type { AgentsMount } from "./protocol.js";
 
 /** Pi 在进程里直接用 HTTP 调 agents 服务；工具的权限在服务那一侧检查 */
 export function agentsClient(mount: Pick<AgentsMount, "url" | "token">) {
