@@ -1,5 +1,6 @@
+import { renderSessionTools } from "./session-tools.js";
 import { engineLogo } from "./ai-page.js";
-import { renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
+import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 
@@ -831,7 +832,7 @@ function menuRow(cls, children, onClick) {
 
 const modelLists = new Map();
 const EFFORT_LABEL = { low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高", ultra: "极限" };
-const EFFORT_HINT = { low: "最快，简单问题够用", medium: "平衡", high: "难题、改代码", xhigh: "更慢，想得更深", max: "最慢", ultra: "最慢，最耗额度" };
+const MODE_NAME = { ask: "修改前确认", auto: "自动", full: "全部允许" };
 function loadModels(engine) {
   if (!modelLists.has(engine)) modelLists.set(engine, command("engineModels", engine).then((list) => { loadedModels[engine] = list; return list; }).catch(() => { modelLists.delete(engine); return null; }));
   return modelLists.get(engine);
@@ -867,15 +868,15 @@ function renderModelMenu() {
       }
       if (info?.fastTier) {
         const fast = choice.fast ?? info.fastByDefault;
-        const value = el("span", "mm-value"); value.append(el("span", fast ? null : "mm-quiet", fast ? "快速 · 1.5 倍" : "标准"));
+        const value = el("span", "mm-value"); value.append(el("span", fast ? null : "mm-quiet", fast ? "快速" : "标准"));
         menu.append(menuRow("", [el("span", "mm-label", "速度"), value, el("span", `mm-switch${fast ? " on" : ""}`)], () => {
           command("setEngineChoice", S.engine, { fast: !fast }, S.session.id).then(() => renderModelMenu()).catch(() => {});
         }));
       }
-      if (!modelLists.has(S.engine)) loadModels(S.engine).then(() => { if (modelPage === "main" && !$("modelMenu").hidden) renderModelMenu(); });
+      if (!modelLists.has(S.engine)) loadModels(S.engine).then((models) => { if (models && modelPage === "main" && !$("modelMenu").hidden) renderModelMenu(); });
     }
     menu.append(el("div", "mm-sep"));
-    const mode = el("span", "mm-value"); mode.append(el("span", null, (S.modes.find((m) => m.id === S.mode) || {}).label || S.mode));
+    const mode = el("span", "mm-value"); mode.append(el("span", null, MODE_NAME[S.mode] ?? S.mode));
     if (pi) menu.append(menuRow("", [el("span", "mm-label", "权限"), mode, icon("chevron-right", 14, "mm-chev")], () => { modelPage = "mode"; renderModelMenu(); }));
     menu.append(menuRow("foot", [icon("settings", 15, "mm-gear"), el("span", null, "管理 AI 账户"), icon("chevron-right", 14, "mm-chev")], () => { closeMenus(); settings.open("ai"); }));
   } else if (modelPage === "ai") {
@@ -894,10 +895,10 @@ function renderModelMenu() {
       });
       r.setAttribute("role", "menuitemradio");
       r.setAttribute("aria-checked", String(on));
-      if (!on && !needsUser(engine) && locked) { r.disabled = true; r.title = "这一轮结束后再切换"; }
+      if (!on && !needsUser(engine) && locked) { r.disabled = true; r.title = "回复结束后可切换账户"; }
       menu.append(r);
     }
-    if (locked) menu.append(el("div", "mm-hint", "正在回复，这一轮结束后才能切换 AI。"));
+    if (locked) menu.append(el("div", "mm-hint", "回复结束后可切换账户"));
     menu.append(el("div", "mm-sep"));
     menu.append(menuRow("foot", [icon("settings", 15, "mm-gear"), el("span", null, "管理 AI 账户"), icon("chevron-right", 14, "mm-chev")], () => { closeMenus(); settings.open("ai"); }));
   } else if (modelPage === "models") {
@@ -910,23 +911,26 @@ function renderModelMenu() {
       if (sub) text.append(el("span", "mm-sub", sub));
       const r = menuRow(on ? "on" : "", [text, on ? icon("check", 15, "mm-tick") : el("span", "mm-gap")], () => {
         closeMenus();
-        command("setEngineChoice", engine, { model: id }, S.session.id).then(() => toast(`当前会话改用 ${id ?? "默认模型"}，下一轮生效`)).catch(() => {});
+        command("setEngineChoice", engine, { model: id }, S.session.id).then(() => toast(id ? `下一条消息将使用 ${name}` : "已恢复默认模型")).catch(() => {});
       });
       r.setAttribute("role", "menuitemradio"); r.setAttribute("aria-checked", String(on));
       return r;
     };
-    menu.append(pick(null, "默认", S.driver === "pi" || current?.kind === "endpoint" ? current?.endpoint?.model ?? "接口的默认模型" : `${current?.label ?? engine} 自己的设置`));
+    const defaultRow = pick(null, "使用默认模型", current?.endpoint?.model);
+    menu.append(defaultRow);
     const list = el("div", "mm-list");
     list.append(el("div", "mm-hint", "正在读取可用模型…"));
     menu.append(list);
     loadModels(engine).then((models) => {
       if (modelPage !== "models" || S.engine !== engine) return;
-      if (!models?.length) { list.replaceChildren(el("div", "mm-hint", models ? "这个引擎没有给出模型列表" : "读取失败，稍后再试")); return; }
+      if (!models?.length) { list.replaceChildren(el("div", "mm-hint", models ? "暂无可选模型" : "未能加载模型列表")); return; }
+      const defaultModel = current?.endpoint?.model ?? models.find((m) => m.isDefault)?.label;
+      if (defaultModel) defaultRow.replaceWith(pick(null, "使用默认模型", defaultModel));
       const show = () => {
         const q = modelQuery.trim().toLowerCase();
         const found = models.filter((m) => !q || m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q));
-        list.replaceChildren(...(found.length ? found.slice(0, 80).map((m) => pick(m.id, m.label, [m.isDefault ? "默认" : "", m.description].filter(Boolean).join(" · "))) : [el("div", "mm-hint", "没有找到")]),
-          ...(found.length > 80 ? [el("div", "mm-hint", `还有 ${found.length - 80} 个，输入名字来找`)] : []));
+        list.replaceChildren(...(found.length ? found.slice(0, 80).map((m) => pick(m.id, m.label)) : [el("div", "mm-hint", "没有找到")]),
+          ...(found.length > 80 ? [el("div", "mm-hint", `还有 ${found.length - 80} 个模型，可按名称搜索`)] : []));
       };
       if (models.length > 12) {
         const box = el("input", "mm-search");
@@ -942,12 +946,12 @@ function renderModelMenu() {
     menu.append(backRow("推理强度"));
     const info = currentModelInfo();
     const opts = [null, ...(info?.efforts ?? [])];
+    const level = info?.defaultEffort;
+    const fallback = S.driver === "pi" ? "关闭" : level ? `默认（${EFFORT_LABEL[level] ?? level}）` : "默认";
     for (const id of opts) {
       const on = (S.engineChoice?.effort ?? null) === id;
       const text = el("span", "mm-text");
-      const pi = S.driver === "pi";
-      text.append(el("span", "mm-name", id ? EFFORT_LABEL[id] ?? id : pi ? "关闭" : "默认"),
-        el("span", "mm-sub", id ? EFFORT_HINT[id] ?? "" : pi ? "不思考，回复最快" : `跟着模型：${EFFORT_LABEL[info?.defaultEffort] ?? info?.defaultEffort ?? ""}`));
+      text.append(el("span", "mm-name", id ? EFFORT_LABEL[id] ?? id : fallback));
       const r = menuRow(on ? "on" : "", [text, on ? icon("check", 15, "mm-tick") : el("span", "mm-gap")], () => {
         closeMenus(); command("setEngineChoice", S.engine, { effort: id }, S.session.id).catch(() => {});
       });
@@ -959,7 +963,7 @@ function renderModelMenu() {
     for (const m of S.modes) {
       const on = m.id === S.mode;
       const text = el("span", "mm-text");
-      text.append(el("span", "mm-name", m.id), el("span", "mm-sub", m.label));
+      text.append(el("span", "mm-name", MODE_NAME[m.id] ?? m.id), el("span", "mm-sub", m.label));
       const r = menuRow(on ? "on" : "", [icon("shield", 15, "mm-gear"), text, on ? icon("check", 15, "mm-tick") : el("span", "mm-gap")], () => {
         closeMenus(); command("setMode", m.id, S.session.id).catch(() => {});
       });
@@ -1031,7 +1035,7 @@ function renderSide() {
   renderSessions();
 
   // 权限模式：输入框里的小胶囊
-  $("modeName").textContent = S.mode;
+  $("modeName").textContent = MODE_NAME[S.mode] ?? S.mode;
   $("modeBtn").classList.toggle("full", S.mode === "full");
   $("modeBtn").title = `权限模式：${(S.modes.find((m) => m.id === S.mode) || {}).label || S.mode}`;
   const mm = $("modeMenu");
@@ -1039,7 +1043,7 @@ function renderSide() {
   for (const m of S.modes) {
     const b = el("button");
     b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(m.id === S.mode));
-    const t = el("span"); t.append(m.id, el("span", "sub", m.label));
+    const t = el("span"); t.append(MODE_NAME[m.id] ?? m.id, el("span", "sub", m.label));
     b.append(icon("shield", 16), t);
     if (m.id === S.mode) b.append(icon("check", 16, "tick"));
     b.onclick = () => { closeMenus(); command("setMode", m.id, S.session.id).catch(() => {}); };
@@ -1110,7 +1114,7 @@ function renderSide() {
 
   const mem = $("memory");
   mem.textContent = "";
-  if (!S.memory.length) emptyPane(mem, "还没有记忆", "聊天时提到你的喜好、习惯或正在做的事，我会记在这里。也可以直接说「记住……」");
+  if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
@@ -1119,15 +1123,10 @@ function renderSide() {
     mem.appendChild(row);
   }
 
-  const tools = $("tools");
-  tools.textContent = "";
-  for (const t of S.tools) {
-    const row = el("div", "item");
-    const g = el("div", "grow");
-    g.append(el("div", "name", t.name), el("div", "sub", (t.description || "").split("\n")[0].slice(0, 140)));
-    row.append(el("span", "tag", t.source), g);
-    tools.appendChild(row);
-  }
+  const n = new Set(S.sessionTools.catalog.filter((t) => t.enabled).map((t) => t.source)).size;
+  $("toolsName").textContent = n ? `应用 · ${n}` : "工具";
+  $("sessionTools").title = `这段对话可用的应用 · ${n} 个`;
+  renderSessionTools({ box: $("tools"), state: S, el, mark: appMark, save: (change, id) => command("setSessionTools", change, id) });
 }
 
 function renderBusy() {
@@ -1394,6 +1393,7 @@ $("modelButton").onclick = (e) => {
   if ($("modelMenu").hidden && S) renderModelMenu();
   toggleMenu("modelMenu", e.currentTarget);
 };
+$("sessionTools").onclick = () => { closeMenus(); openPanel("tools"); };
 $("modeBtn").onclick = (e) => { e.stopPropagation(); toggleMenu("modeMenu", e.currentTarget); };
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) closeMenus(); });
 
@@ -1635,6 +1635,7 @@ function renderContextPanel() {
   rows.append(el("div", "ctx-sep"));
   row("transparent", "距离自动压缩", Math.max(0, c.compactAt - c.used), "");
   panel.append(rows);
+  if (S.sessionTools.listed.includes("find_tool")) panel.append(el("div", "ctx-note", "应用工具按需查找。这里只计算 find_tool 和 use_tool 的用量。"));
   if (c.estimated) panel.append(el("div", "ctx-note", c.engine === "pi" ? "还没有模型回复过，数字是估的。" : "这个引擎自己管上下文，这里按 Komo 送过去的内容估算。"));
   const foot = el("div", "ctx-foot");
   const fold = el("button", "s-btn secondary", "现在压缩"); fold.type = "button"; fold.title = "不等自动，现在就把较早的消息压成摘要，比如换话题之前";
@@ -1647,14 +1648,23 @@ function renderContextPanel() {
 }
 
 async function renderPromptView() {
-  const parts = await command("promptView", S.session.id), panel = $("ctxPanel");
+  const id = S.session.id;
+  const parts = await command("promptView", id), panel = $("ctxPanel");
+  if (S.session.id !== id || panel.hidden) return;
   panel.textContent = "";
   const back = el("button", "ctx-back", "‹ 上下文"); back.type = "button"; back.onclick = renderContextPanel;
   panel.append(back, el("div", "ctx-title", "模型看到的内容"),
-    el("div", "ctx-note", "系统提示词按节拼成，能力没开的节不发；它不变，所以每轮都能命中缓存。会变的部分放在每条消息前面的 <context> 块里。"));
-  for (const changes of [false, true]) {
-    panel.append(el("div", "ctx-sub", changes ? "每轮放在消息前面（会变）" : "系统提示词（不变）"));
-    for (const p of parts.filter((x) => x.changes === changes)) {
+    el("div", "ctx-note", S.driver === "pi" ? "按当前设置预览。发消息时还会带上对话历史，压缩过的部分会用摘要代替。" : "这里只展示 Komo 提供的内容。引擎自己的指令和工具不会出现在这里。"));
+  const tools = parts.filter((p) => p.tool);
+  for (const [label, group] of [
+    ["系统提示词", parts.filter((p) => !p.tool && !p.changes)],
+    ["消息前的 <context>", parts.filter((p) => p.changes)],
+    [`直接提供的工具 · ${tools.length}`, tools],
+  ]) {
+    panel.append(el("div", "ctx-sub", label));
+    if (group === tools) panel.append(el("div", "ctx-note", tools.some((t) => t.id === "find_tool")
+      ? "点开工具查看参数。应用工具会先用 find_tool 查找，再用 use_tool 调用。" : "点开工具查看说明和参数。"));
+    for (const p of group) {
       const d = el("details", "prompt-part"), sum = el("summary");
       sum.append(el("span", "ctx-label", p.label), el("span", "ctx-num", `${p.bytes} 字节`));
       d.append(sum, el("pre", "prompt-text", p.text));

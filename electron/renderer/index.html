@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Komo</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./session-tools.css">
 </head>
 <body>
   <div class="frame" aria-hidden="true"></div>
@@ -28,9 +29,9 @@
       </div>
       <div class="side-foot">
         <div class="menu-wrap up from-start">
-          <button id="account" class="account-btn" type="button" aria-label="账户与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu"><span class="avatar me" aria-hidden="true"></span><span class="attn" id="accountDot" hidden></span></button>
+          <button id="account" class="account-btn" type="button" aria-label="账户与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu"><span class="profile-avatar" aria-hidden="true"></span><span class="attn" id="accountDot" hidden></span></button>
           <div id="accountMenu" class="menu account-menu" role="menu" hidden>
-            <div class="account-head"><span class="avatar me" aria-hidden="true"></span><span><b>Komo</b><small id="accountSub">本机</small></span></div>
+            <div class="account-head"><span class="profile-avatar" aria-hidden="true"></span><span><b>Komo</b><small id="accountSub">本机</small></span></div>
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i><span>设置</span><kbd id="settingsKey">⌘,</kbd></button>
             <button type="button" role="menuitem" data-settings="mcp"><i data-icon="puzzle" data-size="16"></i><span>连接应用</span></button>
@@ -103,6 +104,7 @@
                 <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu" title="权限模式"><i data-icon="shield" data-size="17"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
                 <div id="modeMenu" class="menu" role="menu" hidden></div>
               </div>
+              <button id="sessionTools" class="mode-pill" type="button" aria-controls="panel" title="这段对话的工具"><i data-icon="wrench" data-size="16"></i><span id="toolsName">工具</span></button>
               <button id="folderChip" class="folder-chip" type="button"><i data-icon="folder" data-size="15"></i><span id="folderName"></span><i data-icon="chevron-down" data-size="11"></i></button>
               <div class="menu-wrap up usage">
                 <button id="ctxRing" class="ctx-ring" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxPanel" title="上下文用量"></button>

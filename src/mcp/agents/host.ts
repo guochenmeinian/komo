@@ -3,7 +3,7 @@
  *
  *   token     每个会话一个，引擎进程可以跨轮常驻；只在这个会话有一轮在跑时有效，跟着这一轮的根请求和委派深度。
  *             轮结束时失效，正在跑的工具调用一并取消
- *   tools     同一个会话每一轮列出的工具一样，引擎的提示词缓存不会因为工具列表变化而失效；不能用的工具在调用时说明原因
+ *   tools     列出和调用都用同一个会话的工具范围，工具桥也受这个范围限制
  *   权限      每次调用都按这一轮的权限模式检查，要问人就在 komo 的界面里问
  */
 import { FIND_TOOL, listedTools, unwrapCall } from "./bridge.js";
@@ -83,6 +83,13 @@ export class AgentsHost {
   revoke(token: string) {
     this.live.get(token)?.controller.abort();
     this.live.delete(token);
+  }
+
+  /** 让常驻引擎下次重新加载这个会话的工具列表。 */
+  resetLease(sessionId: string) {
+    const token = this.sessions.get(sessionId);
+    if (token) this.revoke(token);
+    this.sessions.delete(sessionId);
   }
 
   close() {

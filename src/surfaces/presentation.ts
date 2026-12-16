@@ -6,9 +6,9 @@ import { MODE_LABEL, MODES, RISK_LABEL } from "../tools/permission.js";
 import { ruleLabel } from "../runtime/schedule.js";
 
 /** 上下文分项，照 Claude Code 的 Context 面板：系统提示词、工具、记忆、消息，剩下的是空余；有真实用量时总数用真实的 */
-export function contextBreakdown(app: App, session = app.session) {
+export function contextBreakdown(app: App, session = app.session, listed = app.toolView(session).listed) {
   const v = session.view();
-  const tokensOf = (source: (s: string) => boolean) => app.tools.filter((t) => source(t.source ?? "builtin"))
+  const tokensOf = (source: (s: string) => boolean) => listed.filter((t) => source(t.source ?? "builtin"))
     .reduce((n, t) => n + estimateTokens(JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters })), 0);
   const overhead = {
     system: estimateTokens(app.systemFor(session)),
@@ -31,8 +31,8 @@ export function contextBreakdown(app: App, session = app.session) {
       { id: "system", label: "系统提示词", tokens: overhead.system },
       { id: "memory", label: "记忆", tokens: overhead.memory },
     ],
-    tools: app.tools.length,
-    mcpTools: app.tools.filter((t) => t.source?.startsWith("mcp:")).length,
+    tools: listed.length,
+    mcpTools: listed.filter((t) => t.source?.startsWith("mcp:")).length,
     compacted: !!v.compaction,
     /** 外部引擎自己管上下文，这里只能按 komo 送过去的估 */
     estimated: driverOf(engine) !== "pi" || !real,
@@ -43,6 +43,7 @@ export function contextBreakdown(app: App, session = app.session) {
 export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } = {}, session = app.session) {
   const v = session.view();
   const engine = app.engineFor(session);
+  const { available, listed } = app.toolView(session);
   return {
     engine,
     driver: driverOf(engine),
@@ -58,7 +59,7 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } 
     traceUp: o.traceUp ?? !!o.traceBase,
     /** Langfuse 里这个会话的 session id */
     traceSession: `${app.channel}:${session.id}`,
-    context: contextBreakdown(app, session),
+    context: contextBreakdown(app, session, listed),
     session: { id: session.id, messages: session.messageCount, compacted: !!v.compaction, context: contextTokens(v), contextLimit: app.settingsOf(session).triggerTokens },
     modes: MODES.map((m) => ({ id: m, label: MODE_LABEL[m] })),
     riskLabels: RISK_LABEL,
@@ -66,6 +67,11 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } 
     tasks: app.scheduler.list().map(({ secret: _, ...t }) => ({ ...t, repeat: ruleLabel(t) })),
     waits: app.scheduler.waits(),
     memory: app.memory.all,
-    tools: app.tools.map((t) => ({ name: t.name, source: t.source ?? "builtin", description: t.description })),
+    memoryStatus: app.memoryStatus(session),
+    sessionTools: {
+      follow: session.mcpSelection === null, locked: app.hasPending(session),
+      catalog: app.mcpCatalog(session), listed: listed.map((t) => t.name),
+    },
+    tools: available.map((t) => ({ name: t.name, source: t.source ?? "builtin", description: t.description })),
   };
 }

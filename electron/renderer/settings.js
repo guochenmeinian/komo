@@ -106,7 +106,7 @@ export function createSettings(ctx) {
     const q = search.value.trim().toLowerCase();
     nav.replaceChildren();
     const head = el("div", "s-identity");
-    head.append(el("span", "avatar me"), (() => { const t = el("span"); t.append(el("b", null, "Komo"), el("small", null, "本机")); return t; })());
+    head.append(el("span", "profile-avatar"), (() => { const t = el("span"); t.append(el("b", null, "Komo"), el("small", null, "本机")); return t; })());
     nav.append(head);
     const shown = PAGES.filter((p) => !q || p.label.toLowerCase().includes(q) || p.keywords.includes(q));
     for (const p of shown) {

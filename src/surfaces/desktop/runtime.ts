@@ -5,7 +5,7 @@ import type { App } from "../../runtime/app.js";
 import type { PiProvider } from "../../runtime/engine-registry.js";
 import { DesktopSettings } from "./settings.js";
 import { driverOf, ENGINE_LABELS, engineId, type DriverKind, type EngineId } from "../../shared/engine-id.js";
-import { McpManager, type McpPreset, type McpServerInput } from "./mcp-manager.js";
+import { McpManager, MissingGithubToken, type McpPreset, type McpServerInput } from "./mcp-manager.js";
 import { brainFrom, llmConfigFromEnv, type Brain, type LlmConfig } from "../../harness/model.js";
 import { Conversations } from "../conversations.js";
 import { DesktopConnections } from "./connections.js";
@@ -48,6 +48,7 @@ export function desktopActions(app: App, conversations: Conversations) {
         throw new Error("这条确认已处理或不属于当前会话");
       }
     },
+    setSessionTools: (change: unknown, sessionId: unknown) => app.setSessionTools(change, app.getSession(string(sessionId, "会话编号"))),
     setMode(value: unknown, sessionId?: unknown) {
       const mode = string(value, "权限模式") as Mode;
       if (!MODES.includes(mode)) throw new Error("无效的权限模式");
@@ -159,7 +160,7 @@ export function engineStates(app: App, connections: DesktopConnections, settings
   return [...api, ...native];
 }
 
-export async function createDesktopRuntime(userData: string) {
+export async function createDesktopRuntime(userData: string, resolveProxy?: (url: string) => Promise<string>) {
   const settings = new DesktopSettings(join(userData, "settings.json"));
   const connections = new DesktopConnections(join(userData, "coding-agents.json"), () => settings.instances);
   const envLlm = llmConfigFromEnv();
@@ -424,8 +425,11 @@ export async function createDesktopRuntime(userData: string) {
       async githubLoginStart() {
         githubLogin?.cancel();
         githubLogin = undefined;
-        try { await mcp.addPreset("github"); return { connected: true }; } catch { /* 没有现成的 token，走设备码 */ }
-        githubLogin = githubDeviceLogin(join(app.dataDir, "github"));
+        try { await mcp.addPreset("github"); return { connected: true }; } catch (error) {
+          if (!(error instanceof MissingGithubToken)) throw error;
+        }
+        const route = await resolveProxy?.("https://github.com/login/device/code").catch(() => "");
+        githubLogin = githubDeviceLogin(join(app.dataDir, "github"), route);
         const code = await githubLogin.code;
         openBrowser(code.url);
         return code;
@@ -461,6 +465,7 @@ export async function createDesktopRuntime(userData: string) {
       if (!app.inbox.isClosed) await conversations.run();
     },
     async close() {
+      githubLogin?.cancel();
       signIns.close();
       app.shutdown();
       await mcp.close();

@@ -89,11 +89,14 @@ const GOOGLE: Record<string, { url: string; scopes: string[] }> = {
   "google-drive": { url: "https://drivemcp.googleapis.com/mcp/v1", scopes: ["drive.readonly", "drive.file"] },
 };
 
+export class MissingGithubToken extends Error {}
+
 function githubToken(given?: string): string {
   if (given?.trim()) return given.trim();
-  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
-  try { return execFileSync("gh", ["auth", "token"], { encoding: "utf8", timeout: 5000 }).trim(); }
-  catch { throw new Error("没有 GitHub token：填一个，或先在终端运行 gh auth login"); }
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  if (token) return token;
+  try { return execFileSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+  catch { throw new MissingGithubToken("请先登录 GitHub"); }
 }
 
 function keepSaved(next: Record<string, string> | undefined, saved: Record<string, string> | undefined) {
@@ -312,7 +315,10 @@ export class McpManager {
       return this.save("obsidian", { builtin: "obsidian", vault: obsidianVault(o.vault) });
     }
     if (preset === "github") {
-      return this.save("github", { transport: "remote", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: `Bearer ${githubToken(o.token)}` } });
+      await this.save("github", { transport: "remote", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: `Bearer ${githubToken(o.token)}` } });
+      const entry = this.entries.get("github");
+      if (entry?.status !== "connected") throw new Error(entry?.error || "未能连接 GitHub，请重试");
+      return;
     }
     if (preset === "notion") {
       await this.save("notion", { transport: "remote", url: "https://mcp.notion.com/mcp", oauth: {} });

@@ -210,7 +210,7 @@ header("komo", [
   ["会话", describe(app.session)],
   ["工具", `${app.tools.length} 个 · 文件 ${count("workspace")}${app.hasBash ? " · bash 1" : ""} · 联网 ${count("web")} · 内置 ${BUILTIN_TOOLS.length} · 记忆 ${count("memory")} · 定时 ${count("schedule")}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}`],
   ["目录", tilde(root)],
-  ["记忆", `${app.memory.all.length} 条 · ${app.extract ? "聊完安静两分钟后自动整理" : "自动整理已关闭"}`],
+  ["记忆", `${app.memory.all.length} 条 · ${app.extract ? "每满六轮或暂停两分钟后自动整理" : "自动整理已关闭"}`],
   ["定时", tasksLine()],
   ["权限", `${app.perms.mode} · ${MODE_LABEL[app.perms.mode]}`],
   ["沙盒", app.hasBash ? "bash 只能写工作目录、不能联网、读不了凭据（macOS sandbox-exec）" : "不可用，没有 bash 工具"],

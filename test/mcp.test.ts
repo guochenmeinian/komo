@@ -168,3 +168,19 @@ test("设置里的 MCP：界面只拿到密钥名字，改的时候留空沿用�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("GitHub 预设连接失败时向登录界面报告失败，保留可重试状态", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "komo-github-"));
+  t.mock.method(globalThis, "fetch", async () => new Response("service unavailable", { status: 503 }));
+  const manager = new McpManager(new DesktopSettings(join(dir, "settings.json")), () => {});
+  try {
+    await assert.rejects(manager.addPreset("github", { token: "fake-test-token" }), /连不上/);
+    const entry = manager.list().find((server) => server.name === "github")!;
+    assert.equal(entry.status, "failed");
+    assert.equal(entry.enabled, false);
+    assert.ok(!JSON.stringify(entry).includes("fake-test-token"));
+  } finally {
+    await manager.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

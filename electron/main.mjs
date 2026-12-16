@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,15 +16,18 @@ const assets = new Map([
   ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
   ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
   ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
+  ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
   ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
   ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
   ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
   ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
+  ["/profile.svg", [join(renderer, "profile.svg"), "image/svg+xml"]],
   ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
+  ["/session-tools.css", [join(root, "web", "session-tools.css"), "text/css; charset=utf-8"]],
   ["/fonts/geist.woff2", [join(fonts, "geist", "files", "geist-latin-wght-normal.woff2"), "font/woff2"]],
   ["/fonts/geist-mono.woff2", [join(fonts, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"), "font/woff2"]],
 ]);
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } }]);
 app.setName("Komo");
@@ -227,7 +230,7 @@ async function start() {
   }
   register();
   const { createDesktopRuntime } = await import("../src/surfaces/desktop/runtime.ts");
-  runtime = await createDesktopRuntime(app.getPath("userData"));
+  runtime = await createDesktopRuntime(app.getPath("userData"), (url) => session.defaultSession.resolveProxy(url));
   wireRuntime();
   await createWindow();
 }

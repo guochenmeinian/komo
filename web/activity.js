@@ -187,3 +187,17 @@ export function renderOutbox({ state, log, rows, el, append, userBubble, cancel,
     rows.push(row);
   }
 }
+
+/** 空白时给一个可以直接说出口的例子。整理状态只对应当前会话。 */
+export function memoryEmptyState(status) {
+  const example = "试着说「记住，我喝咖啡不加糖」。";
+  switch (status) {
+    case "pending": return ["还没整理这段对话", "每聊满六轮，或者停一会儿，我会把值得记住的事记下来。"];
+    case "running": return ["正在整理这段对话…", "记下来的事，下次聊天也能用上。"];
+    case "empty": return ["这次没有新增记忆", "临时的提问和任务通常不会保存为记忆。"];
+    case "failed": return ["这次没能整理记忆", "聊天记录还在。想让我记住什么，可以直接告诉我。"];
+    case "off": return ["已关闭自动记忆", example];
+    case "unavailable": return ["暂时无法自动整理", "在设置里配置 Pi 模型后，就能自动整理记忆。"];
+    default: return ["想让我记住什么？", example];
+  }
+}

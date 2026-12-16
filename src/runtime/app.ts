@@ -14,10 +14,10 @@ import { join } from "node:path";
 import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent } from "../engines/contract.js";
 import { deferred } from "../engines/transport.js";
 import { compact, compactionSettings, contextTokens } from "../harness/compact.js";
-import { MemoryInjector, nowLine, turnContext } from "../harness/context.js";
+import { MemoryInjector, nowLine, turnContext, userTextsOf } from "../harness/context.js";
 import type { Brain } from "../harness/model.js";
 import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
-import { hiddenTools } from "../mcp/agents/bridge.js";
+import { hiddenTools, listedTools } from "../mcp/agents/bridge.js";
 import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
 import { conversationDocs, recall, type Conversation } from "../memory/recall.js";
 import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
@@ -27,7 +27,7 @@ import { errText } from "../shared/errors.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
-import { BUILTIN_TOOLS, type ToolDef } from "../tools/tool.js";
+import { BUILTIN_TOOLS, toTool, type ToolDef } from "../tools/tool.js";
 import { searchProvider, webTools } from "../tools/web.js";
 import { workspaceTools } from "../tools/workspace.js";
 import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
@@ -76,6 +76,8 @@ const waitDue = (w: Wait, met: boolean): Due => ({
   task: { id: w.id, name: w.label, prompt: w.label, when: "schedule", enabled: true, next: null, created: w.created, runs: 0, fires: [{ at: new Date().toISOString(), late: 0 }], ...(w.target && { target: w.target }) },
 });
 type Completed = Extract<RuntimeEvent, { type: "turn.completed" }>;
+
+const mcpId = (t: ToolDef) => `${t.source}/${t.name}`;
 
 export class App {
   private readonly registry: EngineRegistry;
@@ -129,7 +131,7 @@ export class App {
     const dir = this.dataDir = o.dataDir ?? defaultDataDir();
     this.registry = new EngineRegistry({ engines: o.engines, brain: o.brain, choicesFile: join(dir, "engine-models.json"), piTools: (cwd) => this.piToolsFor(cwd) });
     this.agents = new AgentsHost({
-      tools: (turn) => this.delegation ? [...this.agentsTools, this.delegation.tool(turn)] : this.agentsTools,
+      tools: (turn) => this.sharedTools(this.getSession(turn.sessionId), turn),
       permit: async (turn, tool, args, itemId) => {
         const result = await this.permsOf(this.getSession(turn.sessionId)).check(tool, args, itemId, turn.mode);
         if (result.allowed && itemId && this.liveTurnId === turn.turnId) this.emit({ type: "tool_running", id: itemId });
@@ -227,14 +229,64 @@ export class App {
     return [...workspaceTools(ws), ...(bash ? [bash] : []), ...webTools(), ...this.piExtra];
   }
 
-  /** 全部工具，给界面看 */
-  get tools(): ToolDef[] { return [...this.piToolsFor(this.workspaceOf(this.session)), ...this.agentsTools]; }
+  /** 全局连接只决定上限。在进入工具桥之前过滤，列出、搜索和调用共用这份清单。 */
+  private selectedTools(session: Session) {
+    const selection = session.mcpSelection;
+    if (selection === null) return this.agentsTools;
+    const allowed = new Set(selection);
+    return this.agentsTools.filter((t) => !t.source?.startsWith("mcp:") || allowed.has(mcpId(t)));
+  }
+
+  private sharedTools(session: Session, turn?: AgentsTurn) {
+    const tools = this.selectedTools(session);
+    return this.delegation ? [...tools, this.delegation.tool(turn)] : tools;
+  }
+
+  /** 界面可以列出所有已连接的应用，包括在这段对话里关掉的工具。 */
+  mcpCatalog(session: Session) {
+    const selected = new Set(this.selectedTools(session));
+    return this.agentsTools.filter((t) => t.source?.startsWith("mcp:")).map((t) => ({
+      source: t.source!, name: t.name, description: t.description, enabled: selected.has(t),
+    }));
+  }
+
+  setSessionTools(change: unknown, session: Session) {
+    if (this.hasPending(session)) throw new Error("等这段对话回复完再调整工具");
+    let next: string[] | null;
+    if (change === "follow") next = null;
+    else if (change === "none") next = [];
+    else {
+      const { source, name, enabled } = (change ?? {}) as Record<string, unknown>;
+      if (typeof source !== "string" || !source.startsWith("mcp:") || typeof enabled !== "boolean") throw new Error("无效的工具选择");
+      const connected = this.agentsTools.filter((t) => t.source?.startsWith("mcp:"));
+      const matching = connected.filter((t) => t.source === source && (name === undefined || name === t.name));
+      if (!matching.length) throw new Error("应用或工具已断开，请重新连接");
+      const selected = new Set(session.mcpSelection ?? connected.map(mcpId));
+      for (const tool of matching) {
+        if (enabled) selected.add(mcpId(tool));
+        else selected.delete(mcpId(tool));
+      }
+      next = [...selected].sort();
+    }
+    session.setMcpSelection(next);
+    this.agents.resetLease(session.id);
+    this.refresh();
+  }
+
+  /** 直接列给模型的定义和可以按需查找的工具分开统计。原生引擎自己的工具不在这里。 */
+  toolView(session: Session) {
+    const native = driverOf(this.engineFor(session)) === "pi" ? this.piToolsFor(this.workspaceOf(session)) : [];
+    const shared = this.sharedTools(session);
+    return { available: [...native, ...shared], listed: [...native, ...listedTools(shared)] };
+  }
+
+  get tools(): ToolDef[] { return this.toolView(this.session).available; }
 
   systemParts(session: Session, engine = this.engineFor(session)): PromptPart[] {
     const pi = driverOf(engine) === "pi";
     return systemParts({
       workspace: this.workspaceOf(session), otherFiles: join(this.dataDir, "workspaces"), shell: pi && this.hasBash, search: pi ? !!searchProvider() : "native",
-      bridged: hiddenTools(this.agentsTools).length > 0,
+      bridged: hiddenTools(this.selectedTools(session)).length > 0,
     });
   }
 
@@ -248,6 +300,9 @@ export class App {
       part({ id: "now", label: "当前时间", text: nowLine(new Date()) }, true),
       part({ id: "memory", label: "记忆（MEMORY.md 和主题索引）", text: this.memory.block() }, true),
       part({ id: "recall", label: "召回", text: "每条消息发出时，按它的词从主题笔记、归档和别的会话里找出最多 8 段，放在这条消息前面。" }, true),
+      ...this.toolView(session).listed.map((t) => ({
+        ...part({ id: t.name, label: t.name, text: JSON.stringify(toTool(t), null, 2) }, false), tool: true,
+      })),
     ];
   }
 
@@ -309,7 +364,7 @@ export class App {
   on(fn: (e: AppEvent) => void) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
   private emit(e: AppEvent) {
     const turn = this.active;
-    if (turn && e.type !== "state") {
+    if (turn && e.type !== "state" && !e.sessionId) {
       e = { ...e, sessionId: turn.sessionId, turnId: turn.turnId };
       const db = this.turns!;
       switch (e.type) {
@@ -472,6 +527,7 @@ export class App {
   archive(id: string) {
     if (this.turns?.hasPending(id) || (this.busy && this.session.id === id)) throw new Error("等这段对话处理完再删除");
     this.store.trash(id);
+    this.capture.forget(`${this.channel}:${id}`);
     this.sessions.delete(id);
   }
   newSession() { this.switchTo(this.createSession()); }
@@ -496,8 +552,20 @@ export class App {
 
   // ── 主循环 ───────────────────────────────────────────────────────
 
+  /** 记忆内容跨会话共享，整理进度只对应当前查看的会话。 */
+  memoryStatus(session = this.session) {
+    if (!this.extract) return "off";
+    if (!this.brain) return "unavailable";
+    return this.capture.status(`${this.channel}:${session.id}`);
+  }
+
+  /** 正在回复时不整理记忆 */
+  async captureQuiet(now?: number, quietMs?: number) {
+    if (!this.busy) await this.capture.run(now, quietMs);
+  }
+
   checkTasks(now = new Date()) {
-    if (!this.busy) void this.capture.run(now.getTime());
+    void this.captureQuiet(now.getTime());
     if (this.inbox.isClosed && this.turns) return;
     const due = this.scheduler.takeDue(now, (d) => this.deliver(d));
     if (++this.ticks % 3 === 0) {
@@ -697,7 +765,8 @@ export class App {
         while (live.steers.size) await Promise.all(live.steers);
       }
       const stop = done.stopReason === "interrupted" ? "aborted" : done.stopReason;
-      session.appendMessages(fold.messages(), claim?.turnId);
+      const messages = fold.messages();
+      session.appendMessages(messages, claim?.turnId);
       if (cursor) session.setExecution(engineId, cursor, cwd);
       finish(stop === "done" ? "completed" : stop === "aborted" ? "cancelled" : "failed", done.error);
       this.emit({
@@ -706,7 +775,8 @@ export class App {
       });
       // 定时任务那一轮没有用户的话；这一轮已经用工具记过东西也不排，免得重复
       if (kind === "user" && this.brain && this.extract && stop === "done" && !this.memEvents.some((e) => e.via === "tool" && e.type !== "rejected")) {
-        this.capture.add(this.sessionKey, { user, reply: fold.reply });
+        // 这一轮里的插话也可能包含用户明确说过的偏好。
+        this.capture.add(this.sessionKey, { user: [user, ...userTextsOf(messages.slice(1))].filter(Boolean).join("\n"), reply: fold.reply });
       }
       for (const event of this.memEvents) this.emit({ type: "memory", event });
       if (origin) this.delegation?.finish(session.id, stop === "done", stop === "done" ? fold.reply : done.error ?? stop);
@@ -737,6 +807,7 @@ export class App {
     const parent = this.getSession(turn.sessionId);
     const child = this.store.create(this.brain?.model.id);
     child.setExecution(turn.engine);
+    child.setMcpSelection(parent.mcpSelection);
     child.setChoice(turn.engine, this.choiceOf(turn.engine, parent));
     this.sessions.set(child.id, child);
     this.permissionsFor(child).mode = this.permissionsFor(parent).mode;

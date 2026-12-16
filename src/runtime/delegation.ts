@@ -33,7 +33,7 @@ export class Delegation {
   }
 
   /** 每一轮自己的 delegate：知道这一轮在树里的位置 */
-  tool(turn: AgentsTurn): ToolDef {
+  tool(turn?: AgentsTurn): ToolDef {
     return {
       ...defineTool({
         name: "delegate",
@@ -46,6 +46,7 @@ export class Delegation {
           done_when: Type.Optional(Type.String({ description: "How the helper knows it is finished, e.g. 列出三家供应商的报价和交期" }),),
         }),
         run: ({ task, done_when }) => {
+          if (!turn) throw new Error("只能在对话运行时委派任务");
           let child: Session | undefined;
           try {
             const a = this.coordinator.assign({ sessionId: turn.sessionId, rootId: turn.rootId, depth: turn.depth, engine: turn.engine, mode: turn.mode }, task, done_when, () => {
