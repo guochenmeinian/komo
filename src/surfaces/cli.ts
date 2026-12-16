@@ -146,6 +146,9 @@ async function onEvent(e: AppEvent) {
     case "memory":
       printMemory(e.event);
       return;
+    case "skill":
+      say(c.gray(`  ${{ created: "学会了", updated: "更新了技能", deleted: "删掉了技能" }[e.event.action]}：${e.event.title}`));
+      return;
     case "error":
       spin.stop();
       say(c.red(`  ✗ ${e.message}`));

@@ -888,3 +888,9 @@ a.app-btn { text-decoration: none; }
 .brief-copy { font-size: 12px; color: var(--ink-3); } .brief-copy:hover { color: var(--ink); }
 .brief-trouble { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-top: .5px solid var(--edge); font-size: 12px; color: var(--warning); overflow-wrap: anywhere; }
 .s-sub { white-space: pre-line; }
+
+/* 技能 */
+.skill-item > summary { list-style: none; cursor: pointer; } .skill-item > summary::-webkit-details-marker { display: none; }
+.skill-body { margin: 0 16px 8px; padding: 10px 12px; max-height: 320px; overflow: auto; border-radius: 10px; background: var(--ink-a6); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.skill-foot { display: flex; align-items: center; gap: 4px; padding: 0 16px 10px; font-size: 12px; color: var(--ink-3); } .skill-foot span { flex: 1; }
+.sys-link { margin-left: 8px; font-size: 12px; color: var(--ink-3); text-decoration: underline; text-underline-offset: 2px; } .sys-link:hover { color: var(--ink); } .sys-link:disabled { text-decoration: none; cursor: default; }

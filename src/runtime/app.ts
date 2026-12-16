@@ -21,6 +21,7 @@ import { joinParts, systemParts, type PromptPart } from "../harness/prompts/syst
 import { hiddenTools, listedTools } from "../mcp/agents/bridge.js";
 import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
 import { conversationDocs, recall, type Conversation } from "../memory/recall.js";
+import { Skills, skillTools, type SkillEvent } from "../memory/skills.js";
 import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
 import { memoryTools } from "../memory/tools.js";
 import { driverOf, engineId, type EngineId } from "../shared/engine-id.js";
@@ -44,6 +45,7 @@ import { TurnFold } from "./fold.js";
 import { Inbox } from "./inbox.js";
 import { Scheduler, scheduleTools, taskMessage, waitMessage, webhookServer, type Due, type Task, type Wait } from "./schedule.js";
 import { SessionStore, type Session } from "./session.js";
+import { SkillReview } from "./skill-review.js";
 import { TurnStore, type Claim, type Origin } from "./turn-store.js";
 import { conversations, history, sessionList } from "./views.js";
 import { validateWorkspace } from "./workspace.js";
@@ -114,6 +116,10 @@ export class App {
   busy = false;
 
   private injector: MemoryInjector;
+  private skillInjector: MemoryInjector;
+  readonly skills: Skills;
+  private readonly review: SkillReview;
+  private skillEvents: SkillEvent[] = [];
   private listeners = new Set<(e: AppEvent) => void>();
   private memEvents: MemoryEvent[] = [];
   private readonly capture: CaptureQueue;
@@ -164,6 +170,9 @@ export class App {
     this.session = o.session ?? this.createSession();
     this.sessions.set(this.session.id, this.session);
     this.injector = new MemoryInjector(this.memory);
+    this.skills = new Skills(join(dir, "skills"));
+    this.skillInjector = new MemoryInjector(this.skills);
+    this.review = new SkillReview({ skills: this.skills, ask: (system, text) => this.ask(system, text), onChange: (event, sessionId) => { this.emit({ type: "skill", event, sessionId }); this.refresh(); } });
     this.extract = o.extract ?? true;
     this.capture = new CaptureQueue(this.memory, () => this.brain, (e) => this.emit(e));
     this.hasBash = !!o.shell;
@@ -182,6 +191,7 @@ export class App {
         memory: this.memory, sessionId: () => this.session.id, conversations: () => this.conversations(),
         onChange: (e) => { this.memEvents.push(e); },
       }),
+      ...skillTools({ skills: this.skills, onChange: (e) => { this.skillEvents.push(e); } }),
       ...scheduleTools({
         scheduler: this.scheduler, messageTime: () => this.messageTime, onChange: () => this.emit({ type: "state" }), runNow: (d) => this.deliver(d),
         target: this.turns ? () => ({ sessionId: this.session.id, root: this.root, channel: this.channel, mode: this.perms.effectiveMode(this.active?.mode) }) : undefined,
@@ -483,7 +493,7 @@ export class App {
     if (!this.engines[engine]) throw new Error(`${this.labelOf(engine)} 未安装或未配置`);
     if (this.hasPending(session)) throw new Error("等这段会话处理完再切换执行引擎");
     session.setExecution(engine);
-    if (session === this.session) this.injector.reset();
+    if (session === this.session) this.resetContext();
     this.emit({ type: "state" });
     void this.prepare(session);
   }
@@ -534,8 +544,10 @@ export class App {
     if (s === this.session) return;
     this.session = s;
     this.autoCompactOff = false;
-    this.injector.reset();
+    this.resetContext();
   }
+  /** 下一轮重新放记忆和技能目录 */
+  private resetContext() { this.injector.reset(); this.skillInjector.reset(); }
   createSession() {
     const session = this.store.create(this.brain?.model.id, { draft: this.draftSessions });
     this.sessions.set(session.id, session);
@@ -554,6 +566,7 @@ export class App {
     if (this.turns?.hasPending(id) || (this.busy && this.session.id === id)) throw new Error("等这段对话处理完再删除");
     this.store.trash(id);
     this.capture.forget(`${this.channel}:${id}`);
+    this.review.forget(id);
     this.sessions.delete(id);
   }
   newSession() { this.switchTo(this.createSession()); }
@@ -588,6 +601,7 @@ export class App {
   /** 正在回复时不整理记忆 */
   async captureQuiet(now?: number, quietMs?: number) {
     if (!this.busy) await this.capture.run(now, quietMs);
+    if (!this.busy) await this.review.run(now, quietMs);
   }
 
   checkTasks(now = new Date()) {
@@ -695,7 +709,7 @@ export class App {
     try {
       const r = await compact({ brain, session: this.session, settings: this.settingsOf(), sessionId: this.sessionKey, force, signal });
       if (r.status === "skipped" && r.reason === "summary not smaller") this.autoCompactOff = true;
-      if (r.status === "done") this.injector.reset(); // 摘要里不一定有记忆，下一轮重新放
+      if (r.status === "done") this.resetContext(); // 摘要里不一定有记忆，下一轮重新放
       this.emit({ type: "status", label: null });
       this.emit({ type: "compact", result: r, force });
     } catch (e) {
@@ -732,6 +746,7 @@ export class App {
       const session = this.session;
       const history = session.view().messages;
       this.memEvents = [];
+      this.skillEvents = [];
       const t0 = Date.now();
       const execution = session.execution;
       const cwd = this.pinWorkspace(session);
@@ -777,7 +792,7 @@ export class App {
       const started = await adapter.sendTurn({
         threadId: session.id, text: user, system: this.systemFor(session, engineId), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
-        context: turnContext({ now: new Date(), memory: this.injector.next(), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
+        context: turnContext({ now: new Date(), memory: this.injector.next(), skills: this.skillInjector.next(), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
         traceSession: this.sessionKey,
         metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel, ...(due ? { task: due.task.id } : {}) },
         tags: kind === "task" ? ["schedule"] : undefined,
@@ -807,6 +822,9 @@ export class App {
         this.capture.add(this.sessionKey, { user: [user, ...userTextsOf(messages.slice(1))].filter(Boolean).join("\n"), reply: fold.reply });
       }
       for (const event of this.memEvents) this.emit({ type: "memory", event });
+      if (this.skillEvents.length) this.review.forget(session.id); // 自己刚记过，从头攒
+      else if (kind === "user" && this.extract && stop === "done") this.review.add(session.id, messages, fold.reply);
+      for (const event of this.skillEvents) this.emit({ type: "skill", event });
       if (origin) this.delegation?.finish(session.id, stop === "done", stop === "done" ? fold.reply : done.error ?? stop);
     } catch (error) {
       if (claim?.origin) this.delegation?.finish(claim.sessionId, false, errText(error));

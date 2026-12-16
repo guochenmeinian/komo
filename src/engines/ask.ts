@@ -15,6 +15,8 @@ export async function askEngine({ adapter }: ProviderInstance, o: { system: stri
       off = adapter.onEvent((e) => {
         if (e.threadId !== threadId) return;
         if (e.type === "content.delta" && e.streamKind === "assistant_text") reply += e.delta;
+        // 引擎升级后可能多出关不掉的工具：一动手就停，结果不要（简报里有邮件这类外来内容）
+        else if (e.type === "item.started" && e.itemType === "tool") { void adapter.interruptTurn(threadId); reject(new Error(`后台整理不该用工具，已停下：${e.title}`)); }
         // 没给工具就不该有要批准的事；万一有，一律不放行
         else if (e.type === "request.opened") void adapter.respondToRequest(threadId, e.requestId!, { behavior: "deny" });
         else if (e.type === "turn.completed") e.ok ? resolve() : reject(new Error(e.error ?? "没有完成"));

@@ -69,6 +69,7 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } 
     memory: app.memory.all,
     memoryStatus: app.memoryStatus(session),
     brief: app.brief?.view() ?? null,
+    skills: { autoLearn: app.skills.autoLearn, list: app.skills.list() },
     sessionTools: {
       follow: session.mcpSelection === null, locked: app.hasPending(session),
       catalog: app.mcpCatalog(session), listed: listed.map((t) => t.name),

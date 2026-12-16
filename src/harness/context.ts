@@ -26,13 +26,16 @@ export interface TurnContextInput {
   timeZone?: string;
   /** 记忆块；只在记忆变了（或者这个会话还没看过）时给 */
   memory?: string;
+  /** 技能目录，同样只在变了时给 */
+  skills?: string;
   /** 按这条消息的词从主题笔记、归档、别的会话里召回的段落 */
   recalled?: string;
 }
 
-export function turnContext({ now, timeZone, memory, recalled }: TurnContextInput): string {
+export function turnContext({ now, timeZone, memory, skills, recalled }: TurnContextInput): string {
   const lines = [nowLine(now, timeZone)];
   if (memory !== undefined) lines.push("memory (updated; replaces any earlier memory list):", memory);
+  if (skills !== undefined) lines.push("skills (updated; replaces any earlier skills list):", skills);
   if (recalled) lines.push(recalled);
   return `<context>\n${lines.join("\n")}\n</context>`;
 }

@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { AUTH_ENV, CODEX_KEY_ENV, codexEndpointArgs, endpointModels, type EndpointConfig } from "./instances.js";
 import { inSpan, traceIdOf } from "../shared/trace.js";
 import type { Span } from "@opentelemetry/api";
@@ -45,8 +47,15 @@ interface CodexConfig {
   endpoint?: EndpointConfig;
 }
 /** 后台问一句时关掉它所有的工具：命令、搜索、连接器、插件、用户自己配的 MCP */
-const TEXT_ONLY_ARGS = ["shell_tool", "unified_exec", "apps", "plugins", "view_image"].map((f) => `features.${f}=false`)
-  .concat('web_search="disabled"', "mcp_servers={}").flatMap((c) => ["-c", c]);
+const TEXT_ONLY_OFF = ["shell_tool", "unified_exec", "apps", "plugins", "view_image", "multi_agent", "goals", "image_generation", "sleep_tool", "code_mode", "code_mode_host",
+  "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks", "memories", "skill_search", "tool_suggest"];
+/** mcp_servers={} 会和配置文件合并，清不掉，只能按名字一个个关 */
+function textOnlyArgs(home?: string) {
+  let config = "";
+  try { config = readFileSync(join(home ?? process.env.CODEX_HOME ?? join(homedir(), ".codex"), "config.toml"), "utf8"); } catch { /* 没有配置就没有 MCP */ }
+  const names = new Set([...config.matchAll(/^\s*\[\s*mcp_servers\s*\.\s*("[^"]+"|'[^']+'|[\w-]+)/gm)].map((m) => m[1]));
+  return [...TEXT_ONLY_OFF.map((f) => `features.${f}=false`), 'web_search="disabled"', ...[...names].map((n) => `mcp_servers.${n}.enabled=false`)].flatMap((c) => ["-c", c]);
+}
 /** 空闲多久关掉常驻进程 */
 const IDLE_MS = 10 * 60_000;
 
@@ -70,9 +79,10 @@ class CodexProcess {
   readonly closed: Promise<Error>;
 
   constructor(readonly key: string, { command, home, env, endpoint }: CodexConfig, cwd: string, agents: AgentsMount | undefined, model: string | undefined, private readonly textOnly = false) {
+    const ownHome = home && prepareCodexHome(home); // 先备好，下面要读里面的配置
     const hidden = ["OPENAI_API_KEY", CODEX_KEY_ENV, ...Object.keys(agents?.env ?? {})];
     this.wire = spawnEngine(command, [
-      "app-server", "--listen", "stdio://", "-c", `shell_environment_policy.exclude=${toml(hidden)}`, ...(textOnly ? TEXT_ONLY_ARGS : ["-c", 'web_search="live"']),
+      "app-server", "--listen", "stdio://", "-c", `shell_environment_policy.exclude=${toml(hidden)}`, ...(textOnly ? textOnlyArgs(ownHome) : ["-c", 'web_search="live"']),
       ...(endpoint ? codexEndpointArgs(endpoint) : []),
       ...(model ? ["-c", `model=${toml(model)}`] : []),
       ...(agents ? codexAgentsArgs(agents) : []),
@@ -83,7 +93,7 @@ class CodexProcess {
       }
       if (this.listener) this.listener(message);
       else if (message.id !== undefined) this.wire.send({ id: message.id, error: { code: -32601, message: "No Komo turn is running" } });
-    }, undefined, { ...agents?.env, ...env, ...(home && codexHomeEnv(prepareCodexHome(home))) });
+    }, undefined, { ...agents?.env, ...env, ...(ownHome && codexHomeEnv(ownHome)) });
     this.closed = this.wire.closed.then((error) => { this.dead = true; return error; });
   }
 

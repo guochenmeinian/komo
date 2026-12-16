@@ -20,6 +20,7 @@ const assets = new Map([
   ["/render.js", [join(root, "web", "render.js"), "text/javascript; charset=utf-8"]],
   ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
   ["/brief.js", [join(here, "renderer", "brief.js"), "text/javascript; charset=utf-8"]],
+  ["/skills.js", [join(here, "renderer", "skills.js"), "text/javascript; charset=utf-8"]],
   ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
   ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
   ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],

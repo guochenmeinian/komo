@@ -1,6 +1,7 @@
 /** App 发给界面的事件，和界面显示历史用的条目 */
 import type { TurnUsage } from "../engines/contract.js";
 import type { CompactResult } from "../harness/compact.js";
+import type { SkillEvent } from "../memory/skills.js";
 import type { MemoryEvent } from "../memory/store.js";
 import type { Answer, Mode, Risk } from "../tools/permission.js";
 import type { Due } from "./schedule.js";
@@ -24,6 +25,7 @@ export type AppEvent = { turnId?: string; sessionId?: string } & (
   | { type: "compact"; result: CompactResult; force: boolean }
   | { type: "error"; message: string }
   | { type: "memory"; event: MemoryEvent }
+  | { type: "skill"; event: SkillEvent }
   /** 简报里多了几条；第一条的标题给系统通知用 */
   | { type: "brief"; count: number; title: string }
   | { type: "state" });

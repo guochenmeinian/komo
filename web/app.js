@@ -325,6 +325,7 @@ function approvalDone(id, answer) {
   card?.remove();
 }
 
+const SKILL_NOTE = { created: "学会了", updated: "更新了技能", deleted: "删掉了技能" };
 function memoryNote(m) {
   if (m.type === "added") sys("mem-add", "plusc", `${m.fact.topic ? `记到「${m.fact.topic}」` : "记住了"} ${m.fact.text}`);
   else if (m.type === "forgot") sys("mem-forget", "minusc", `${m.reason === "superseded" ? "更新了旧记忆" : "忘掉了"} ${m.fact.text}`);
@@ -759,6 +760,7 @@ function onEvent(e, replay = false) {
       }
       return;
     case "memory": memoryNote(e.event); return;
+    case "skill": if (!e.sessionId || e.sessionId === S.session.id) sys("mem-add", "plusc", `${SKILL_NOTE[e.event.action]} ${e.event.title}`); return;
     case "error": sys("err", "alert", e.message); return;
   }
 }

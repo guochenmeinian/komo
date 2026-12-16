@@ -128,6 +128,8 @@ test("后台问一句：不带工具，要权限一律拒绝，失败会报出�
   assert.equal(await askEngine(ok, { system: "s", text: "t", cwd: "/" }), "好");
   assert.equal(verdict, "deny");
   assert.deepEqual([ok.inputs[0].textOnly, ok.inputs[0].agents], [true, undefined]);
+  const busy = fakeEngine("codex", async (_, turn) => { turn.emit({ type: "item.started", itemType: "tool", itemId: "t", title: "node_repl__js", input: {} }); return "好"; });
+  await assert.rejects(askEngine(busy, { system: "s", text: "t", cwd: "/" }), /不该用工具/);
   const bad = fakeEngine("codex", async () => { throw new Error("额度用完"); });
   await assert.rejects(askEngine(bad, { system: "s", text: "t", cwd: "/" }), /额度用完/);
 });

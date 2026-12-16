@@ -73,6 +73,10 @@ export function desktopActions(app: App, conversations: Conversations) {
         fast: c.fast === null ? null : typeof c.fast === "boolean" ? c.fast : undefined,
       }, app.getSession(sessionId === undefined ? conversations.selectedId : string(sessionId, "会话编号")));
     },
+    skillSet(name: unknown, enabled: unknown) { app.skills.setEnabled(string(name, "技能"), enabled === true); app.refresh(); },
+    skillRemove(name: unknown) { app.skills.remove(string(name, "技能")); app.refresh(); },
+    skillUndo(name: unknown, rev?: unknown) { app.skills.undo(string(name, "技能"), rev === undefined ? undefined : String(rev)); app.refresh(); },
+    skillAutoLearn(on: unknown) { app.skills.autoLearn = on === true; app.refresh(); },
     briefConfigure(change: unknown) {
       const { enabled, time } = (change ?? {}) as Record<string, unknown>;
       app.brief!.configure({ enabled: typeof enabled === "boolean" ? enabled : undefined, time: time === undefined ? undefined : string(time, "时间") });

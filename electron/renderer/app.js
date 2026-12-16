@@ -56,6 +56,7 @@ const ICONS = {
   image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   rail: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>',
   plusc: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>',
   minusc: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
@@ -425,6 +426,21 @@ function approvalDone(id, answer) {
     paintTool(step);
   }
   card?.remove();
+}
+
+const SKILL_NOTE = { created: "学会了", updated: "更新了技能", deleted: "删掉了技能" };
+function skillNote(e) {
+  const { action, title, name, rev } = e.event;
+  if (e.sessionId && e.sessionId !== S.session.id) return; // 别的会话里学到的，设置页里能看到
+  const row = sys(action === "deleted" ? "mem-forget" : "mem-add", action === "deleted" ? "minusc" : "plusc", `${SKILL_NOTE[action]}「${title}」`);
+  const look = el("button", "sys-link", "查看"), undo = el("button", "sys-link", "撤销");
+  look.type = undo.type = "button";
+  look.onclick = () => settings.open("skills");
+  undo.onclick = async () => {
+    undo.disabled = true;
+    try { await command("skillUndo", name, rev); undo.textContent = "已撤销"; } catch { undo.disabled = false; }
+  };
+  row.append(look, undo);
 }
 
 function memoryNote(m) {
@@ -1097,7 +1113,8 @@ function renderSide() {
   renderApps();
   $("accountDot").hidden = !settings.attention();
   renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
-  const settingsKey = JSON.stringify([S.brief, S.engine, S.engines, S.mcp, S.root, S.session.id]);
+  $("skillCount").textContent = S.skills.list.length || "";
+  const settingsKey = JSON.stringify([S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id]);
   if (settings.isOpen && settingsKey !== lastSettingsKey) settings.render();
   lastSettingsKey = settingsKey;
   const nextTask = S.tasks.filter((t) => t.enabled && t.next).reduce((next, task) => !next || task.next < next.next ? task : next, null);
@@ -1317,6 +1334,7 @@ function onEvent(e, replay = false) {
       }
       return;
     case "memory": memoryNote(e.event); return;
+    case "skill": skillNote(e); return;
     case "error": sys("err", "alert", e.message); return;
   }
 }
