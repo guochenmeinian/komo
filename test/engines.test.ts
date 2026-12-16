@@ -257,3 +257,35 @@ test("Codex 预热还没完就发消息：同一个进程只初始化一次，�
   const methods = readFileSync(join(root, "wire.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line).message.method);
   assert.equal(methods.filter((m) => m === "initialize").length, 1);
 });
+
+test("Codex 连不上时把重试显示出来，最后的报错说该检查什么", { timeout: 10_000 }, async () => {
+  const binary = join(scratch, "offline.cjs");
+  writeFileSync(binary, `#!${process.execPath}
+const send = (row) => console.log(JSON.stringify(row)), ids = { threadId: "t", turnId: "n" };
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "thread/start") send({ id, result: { thread: { id: "t" } } });
+  else if (method === "turn/start") {
+    send({ id, result: { turn: { id: "n" } } });
+    send({ method: "error", params: { ...ids, willRetry: true, error: { message: "Reconnecting... 2/5" } } });
+    send({ method: "error", params: { ...ids, willRetry: false, error: { message: "workspace routing discovery failed" } } });
+    send({ method: "turn/completed", params: { ...ids, turn: { id: "n", status: "failed", error: { message: "workspace routing discovery failed" } } } });
+  } else if (id !== undefined) send({ id, result: { data: [] } });
+});
+`, { mode: 0o700 });
+  const before = process.env.KOMO_CODEX_BIN;
+  process.env.KOMO_CODEX_BIN = binary;
+  const engines = createEngines();
+  if (before === undefined) delete process.env.KOMO_CODEX_BIN; else process.env.KOMO_CODEX_BIN = before;
+  after(() => Promise.all(Object.values(engines).map((instance) => instance?.dispose())));
+  const dataDir = join(scratch, "offline"), root = join(dataDir, "sandbox");
+  mkdirSync(root, { recursive: true });
+  const app = new App({ engines, root, dataDir, channel: "cli", defaultEngine: "codex" });
+  const events: AppEvent[] = [];
+  app.on((e) => events.push(e));
+  await app.turn("hello", "user", 1);
+  assert.ok(events.some((e) => e.type === "status" && e.label === "连不上 OpenAI，正在重试 2/5"));
+  const end = events.find((e) => e.type === "turn_end");
+  assert.ok(end?.type === "turn_end" && end.stop === "error");
+  assert.match(end.error!, /检查代理或网络.*workspace routing discovery failed/);
+});

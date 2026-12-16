@@ -170,6 +170,13 @@ class CodexProcess {
   }
 }
 
+/** 网络问题的原文（workspace routing discovery failed）看不出该做什么 */
+function explain(message?: string) {
+  if (!message) return "Codex 未完成本轮";
+  return /workspace routing discovery|stream disconnected|error sending request|connection (failed|refused|reset)/i.test(message)
+    ? `Codex 连不上 OpenAI，请检查代理或网络，也可以先换一个 AI（${message}）` : message;
+}
+
 async function codexTurn(proc: CodexProcess, model: string | undefined, turn: LiveTurn, input: SendTurnInput, span?: Span) {
   const items = new NativeItems("codex", turn);
   const terminal = deferred<Frame>();
@@ -248,6 +255,10 @@ async function codexTurn(proc: CodexProcess, model: string | undefined, turn: Li
       case "turn/started":
         activeTurn = typeof p.turn?.id === "string" ? p.turn.id : activeTurn;
         break;
+      case "error":
+        // Codex 连不上时自己重试十次，前后两三分钟；不说出来就像卡死
+        if (p.willRetry) turn.emit({ type: "runtime.retry", message: `连不上 OpenAI，正在重试 ${/\d+\/\d+/.exec(String(p.error?.message ?? ""))?.[0] ?? ""}`.trim() });
+        break;
       case "turn/completed":
         if (!activeTurn || p.turn?.id === activeTurn) terminal.resolve(p.turn ?? {});
         break;
@@ -294,7 +305,7 @@ async function codexTurn(proc: CodexProcess, model: string | undefined, turn: Li
     const done = await Promise.race([terminal.promise, proc.closed.then((error) => { throw error; })]);
     if (done.status === "completed") return finish("done");
     if (done.status === "interrupted") return finish("interrupted");
-    return finish("error", done.error?.message ?? "Codex 未完成本轮");
+    return finish("error", explain(done.error?.message));
   } catch (error) {
     return turn.signal.aborted ? finish("interrupted") : finish("error", errorText(error));
   } finally {
@@ -345,7 +356,9 @@ export const codexDriver: ProviderDriver<CodexConfig> = {
           try {
             await proc.request("initialize", { clientInfo: { name: "komo", version: "0.0.1" } }, 5_000);
             proc.send({ method: "initialized" });
-            const { data } = await proc.request("model/list", { limit: 100 }, 5_000);
+            const { data } = await proc.request("model/list", { limit: 100 }, 20_000).catch((error: Error & { timeout?: boolean }) => {
+              throw error.timeout ? new Error("读不到 Codex 的模型列表，请检查代理或网络") : error; // 断网时它约 5 秒后才给缓存的那份
+            });
             return (Array.isArray(data) ? data : []).filter((m: Frame) => !m.hidden)
               .map((m: Frame) => ({
                 id: String(m.model ?? m.id), label: String(m.displayName ?? m.model), description: m.description, isDefault: !!m.isDefault,

@@ -786,6 +786,7 @@ export class App {
             }
             break;
           case "request.opened": void this.approvals.resolveEngineRequest(adapter, e, { session: this.session, ceiling: claim?.mode, signal: controller.signal }); break;
+          case "runtime.retry": this.emit({ type: "status", label: e.message }); break;
           case "turn.completed": completed.resolve(e); break;
         }
       });

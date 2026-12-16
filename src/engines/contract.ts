@@ -59,6 +59,8 @@ export type RuntimeEvent = RuntimeEventBase & (
       error?: string;
     }
   | { type: "runtime.error"; message: string }
+  /** 引擎自己在重试（多半是网络），这一轮还没结束 */
+  | { type: "runtime.retry"; message: string }
 );
 
 export type RuntimeEventListener = (event: RuntimeEvent) => void;
