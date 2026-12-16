@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { App, AppEvent } from "../runtime/app.js";
+import type { App } from "../runtime/app.js";
+import type { AppEvent } from "../runtime/events.js";
 import type { Answer, Mode } from "../tools/permission.js";
 import { snapshot } from "./presentation.js";
 import type { Session } from "../runtime/session.js";

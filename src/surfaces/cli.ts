@@ -16,7 +16,8 @@
  *   /exit       退出
  */
 import { createInterface } from "node:readline";
-import { appFromEnv, type AppEvent } from "../runtime/app.js";
+import { appFromEnv } from "../runtime/from-env.js";
+import type { AppEvent } from "../runtime/events.js";
 import { contextTokens, type CompactResult } from "../harness/compact.js";
 import { DRIVERS } from "../shared/engine-id.js";
 import type { MemoryEvent } from "../memory/store.js";

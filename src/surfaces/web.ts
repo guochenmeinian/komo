@@ -2,7 +2,7 @@
  * 网页入口：npm run web，打开 http://localhost:3300（KOMO_PORT 可改）。
  * 默认接着最近一个会话，所以命令行里聊过的在网页里能接着聊；Langfuse session 是 web:<id>。
  */
-import { appFromEnv } from "../runtime/app.js";
+import { appFromEnv } from "../runtime/from-env.js";
 import { Conversations } from "./conversations.js";
 import { komoServer } from "./server.js";
 import { initTracing, shutdownTracing } from "../shared/trace.js";

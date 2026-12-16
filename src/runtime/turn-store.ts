@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
-import type { Channel } from "./app.js";
+import type { Channel } from "./events.js";
 import type { EngineId } from "../shared/engine-id.js";
 import type { Mode } from "../tools/permission.js";
 import { MAX_MERGE } from "./inbox.js";

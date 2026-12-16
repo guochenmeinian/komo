@@ -1,6 +1,8 @@
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { appFromEnv, type App, type PiProvider } from "../../runtime/app.js";
+import { appFromEnv } from "../../runtime/from-env.js";
+import type { App } from "../../runtime/app.js";
+import type { PiProvider } from "../../runtime/engine-registry.js";
 import { DesktopSettings } from "./settings.js";
 import { driverOf, ENGINE_LABELS, engineId, type DriverKind, type EngineId } from "../../shared/engine-id.js";
 import { McpManager, type McpPreset, type McpServerInput } from "./mcp-manager.js";

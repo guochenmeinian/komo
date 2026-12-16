@@ -1,5 +1,7 @@
 /**
- * komo 的核心：会话、工具、记忆、定时任务、权限、收件箱都在这里。命令行（surfaces/cli.ts）和网页（surfaces/server.ts）只是两种界面，
+ * komo 的核心：把会话、工具、记忆、定时任务、权限、收件箱接在一起，一轮一轮地跑。各部分的细节在同目录的文件里：
+ *   approvals 权限确认   engine-registry 引擎和模型选择   delegation 委派   capture-queue 记忆整理的时机   views 给界面看的列表和历史
+ * 命令行（surfaces/cli.ts）和网页（surfaces/server.ts）只是两种界面，
  * 它们往 App 里送消息（post）、回答权限确认（answer），再订阅 App 发出的事件（on）来显示。
  *
  *   事件            turn_start → text / tool_start / tool_end / approval → turn_end → memory
@@ -7,79 +9,41 @@
  *   Langfuse        session 是 <channel>:<会话 id>，例如 cli:ab612016、web:ab612016；trace metadata 带 channel
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Message } from "@earendil-works/pi-ai";
-import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
-import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
-import { compact, compactionSettings, contextTokens, type CompactResult } from "../harness/compact.js";
-import { Coordinator, Refusal } from "./coordinator.js";
-import { MemoryInjector, nowLine, stripContext, turnContext } from "../harness/context.js";
-import { hiddenTools } from "../mcp/agents/bridge.js";
-import { driverOf, ENGINE_LABELS, engineId, type EngineId } from "../shared/engine-id.js";
-import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent, TurnUsage } from "../engines/contract.js";
-import { createEngines, type EnginePaths } from "../engines/index.js";
-import { piDriver } from "../engines/pi.js";
+import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent } from "../engines/contract.js";
 import { deferred } from "../engines/transport.js";
-import { TurnFold } from "./fold.js";
-import { configuredMcpServers } from "../mcp/config.js";
-import { fsRoot, loadMcp } from "../mcp/client.js";
+import { compact, compactionSettings, contextTokens } from "../harness/compact.js";
+import { MemoryInjector, nowLine, turnContext } from "../harness/context.js";
+import type { Brain } from "../harness/model.js";
+import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
+import { hiddenTools } from "../mcp/agents/bridge.js";
+import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
 import { conversationDocs, recall, type Conversation } from "../memory/recall.js";
-import { extractMemories, type CaptureTurn } from "../memory/capture.js";
 import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
 import { memoryTools } from "../memory/tools.js";
-
-const CAPTURE_QUIET_MS = Number(process.env.KOMO_CAPTURE_QUIET_MS) || 120_000;
-const CAPTURE_MAX_TURNS = 6;
-import { brainFromEnv, type Brain } from "../harness/model.js";
-import { MODES, Permissions, type Answer, type Mode, type Risk } from "../tools/permission.js";
-import { TurnStore, type Claim, type Origin } from "./turn-store.js";
+import { driverOf, engineId, type EngineId } from "../shared/engine-id.js";
+import { errText } from "../shared/errors.js";
+import { dataDir as defaultDataDir } from "../shared/paths.js";
+import { MODES, type Answer, type Mode } from "../tools/permission.js";
+import { bashTool } from "../tools/shell.js";
+import { BUILTIN_TOOLS, type ToolDef } from "../tools/tool.js";
+import { searchProvider, webTools } from "../tools/web.js";
+import { workspaceTools } from "../tools/workspace.js";
+import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
+import { Approvals } from "./approvals.js";
+import { CaptureQueue } from "./capture-queue.js";
+import { Coordinator } from "./coordinator.js";
+import { Delegation } from "./delegation.js";
+import { EngineRegistry, type ChoiceChange, type PiProvider } from "./engine-registry.js";
+import type { AppEvent, Approval, Channel, HistoryItem } from "./events.js";
+import { TurnFold } from "./fold.js";
 import { Inbox } from "./inbox.js";
 import { Scheduler, scheduleTools, taskMessage, waitMessage, webhookServer, type Due, type Task, type Wait } from "./schedule.js";
-import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { SessionStore, type Session } from "./session.js";
-import { bashTool, sandboxAvailable } from "../tools/shell.js";
+import { TurnStore, type Claim, type Origin } from "./turn-store.js";
+import { conversations, history, sessionList } from "./views.js";
 import { validateWorkspace } from "./workspace.js";
-import { workspaceTools } from "../tools/workspace.js";
-import { searchProvider, webTools } from "../tools/web.js";
-import { BUILTIN_TOOLS, defineTool, type ToolDef } from "../tools/tool.js";
-import { Type } from "@earendil-works/pi-ai";
-import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
-import { SUMMARY_HEADER } from "../harness/history.js";
-
-export type Channel = "cli" | "web" | "desktop";
-
-export interface Approval { id: string; tool: string; args: unknown; risk: Risk; mode: Mode; itemId?: string; once?: boolean }
-
-export type AppEvent = { turnId?: string; sessionId?: string } & (
-  | { type: "input"; text: string; merged: number }
-  | { type: "turn_start"; kind: "user" | "task"; user: string; due?: Due; merged: number; note?: string }
-  | { type: "text"; delta: string }
-  | { type: "thinking"; delta: string }
-  | { type: "tool_start"; id: string; name: string; args: unknown }
-  | { type: "tool_running"; id: string }
-  | { type: "tool_end"; id: string; name: string; args: unknown; ok: boolean; output: string }
-  | ({ type: "approval" } & Approval)
-  | { type: "approval_done"; id: string; answer: Answer }
-  | { type: "turn_end"; steps: number; ms: number; usage: TurnUsage; context: number; contextLimit: number; traceId: string; stop: string; error?: string }
-  | { type: "status"; label: string | null }
-  | { type: "compact"; result: CompactResult; force: boolean }
-  | { type: "error"; message: string }
-  | { type: "memory"; event: MemoryEvent }
-  | { type: "state" });
-
-/** 网页显示历史用：把会话里的消息摊平成一条条 */
-export type HistoryItem =
-  | { role: "user" | "task" | "assistant" | "summary"; text: string; timestamp?: number }
-  | { role: "tool"; id: string; name: string; args: unknown; ok: boolean; output: string };
-
-/** 一个 Pi 实例接的模型：默认用 brain，会话另选了模型就用 brainFor */
-export interface PiProvider {
-  label?: string;
-  brain: Brain;
-  brainFor?: (model: string) => Brain;
-  listModels?: () => Promise<EngineModel[]>;
-}
 
 export interface AppOptions {
   brain?: Brain;
@@ -105,7 +69,6 @@ export interface AppOptions {
   draftSessions?: boolean;
 }
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const HOOK_PORT = Number(process.env.KOMO_HOOK_PORT) || 7787;
 
 const waitDue = (w: Wait, met: boolean): Due => ({
@@ -115,9 +78,7 @@ const waitDue = (w: Wait, met: boolean): Due => ({
 type Completed = Extract<RuntimeEvent, { type: "turn.completed" }>;
 
 export class App {
-  /** 每个 Pi 实例接的模型；桌面版在设置里改了会换（setPi） */
-  private readonly pis = new Map<EngineId, PiProvider>();
-  readonly engines: Partial<Record<EngineId, ProviderInstance>>;
+  private readonly registry: EngineRegistry;
   readonly agents: AgentsHost;
   readonly defaultEngine: EngineId;
   readonly root: string;
@@ -125,14 +86,12 @@ export class App {
   readonly memory: Memory;
   readonly scheduler: Scheduler;
   readonly store: SessionStore;
-  private readonly defaultPermissions: Permissions;
-  private readonly sessionPermissions = new WeakMap<Session, Permissions>();
-  private readonly defaultMode: Mode;
-  private scoped = false;
+  private readonly approvals: Approvals;
   readonly inbox = new Inbox();
   readonly turns?: TurnStore;
   /** 委派树和预算；只有持久队列（桌面、网页）才有 */
   readonly coordinator?: Coordinator;
+  private readonly delegation?: Delegation;
   private readonly sessions = new Map<string, Session>();
   private active?: Claim;
   private stopping = false;
@@ -151,11 +110,8 @@ export class App {
 
   private injector: MemoryInjector;
   private listeners = new Set<(e: AppEvent) => void>();
-  private pending = new Map<string, { approval: Approval; resolve: (a: Answer) => void }>();
   private memEvents: MemoryEvent[] = [];
-  /** 等着整理记忆的会话：照 OpenMausBot，会话安静 CAPTURE_QUIET_MS 后把攒下的最多 6 轮一次读完 */
-  private captureQueue = new Map<string, { turns: CaptureTurn[]; last: number }>();
-  private capturing = false;
+  private readonly capture: CaptureQueue;
   private autoCompactOff = false;
   private ticker: NodeJS.Timeout | null = null;
   private ticks = 0;
@@ -170,13 +126,10 @@ export class App {
   private live?: { adapter: ProviderAdapter; sessionId: string; claim: Claim; engineTurn: string; steers: Set<Promise<void>> };
 
   constructor(o: AppOptions) {
-    this.engines = { ...o.engines };
-    if (o.brain) {
-      this.pis.set("pi", { brain: o.brain });
-      this.engines.pi ??= this.piInstance("pi", { brain: o.brain });
-    }
+    const dir = this.dataDir = o.dataDir ?? defaultDataDir();
+    this.registry = new EngineRegistry({ engines: o.engines, brain: o.brain, choicesFile: join(dir, "engine-models.json"), piTools: (cwd) => this.piToolsFor(cwd) });
     this.agents = new AgentsHost({
-      tools: (turn) => this.coordinator ? [...this.agentsTools, this.delegateTool(turn)] : this.agentsTools,
+      tools: (turn) => this.delegation ? [...this.agentsTools, this.delegation.tool(turn)] : this.agentsTools,
       permit: async (turn, tool, args, itemId) => {
         const result = await this.permsOf(this.getSession(turn.sessionId)).check(tool, args, itemId, turn.mode);
         if (result.allowed && itemId && this.liveTurnId === turn.turnId) this.emit({ type: "tool_running", id: itemId });
@@ -186,7 +139,6 @@ export class App {
     this.defaultEngine = o.defaultEngine ?? "pi";
     this.root = o.root;
     this.channel = o.channel;
-    const dir = this.dataDir = o.dataDir ?? defaultDataDir();
     this.defaultWorkspace = o.workspace === null ? undefined : o.workspace ?? o.root;
     this.piExtra = o.piTools ?? [];
     this.memory = new Memory(join(dir, "memory"));
@@ -196,12 +148,17 @@ export class App {
     if (this.channel !== "cli") {
       this.turns = new TurnStore(join(dir, "runtime.sqlite"), this.root, this.channel);
       this.coordinator = new Coordinator(this.turns.database);
+      this.delegation = new Delegation(this.coordinator, this.turns, {
+        getSession: (id) => this.getSession(id), openChild: (turn) => this.openChild(turn),
+        submit: (text, session, sendId, due, opts) => this.submit(text, session, sendId, due, opts), emit: (e) => this.emit(e),
+      });
     }
-    this.scoped = !!this.turns;
+    this.approvals = new Approvals(o.mode ?? "auto", !!this.turns, (e) => this.emit(e));
     this.session = o.session ?? this.createSession();
     this.sessions.set(this.session.id, this.session);
     this.injector = new MemoryInjector(this.memory);
     this.extract = o.extract ?? true;
+    this.capture = new CaptureQueue(this.memory, () => this.brain, (e) => this.emit(e));
     this.hasBash = !!o.shell;
     this.baseTools = [
       ...BUILTIN_TOOLS,
@@ -216,66 +173,30 @@ export class App {
       }),
     ];
     this.setTools(o.extraTools ?? []);
-    this.defaultMode = o.mode ?? "auto";
-    this.defaultPermissions = this.createPermissions();
   }
 
-  private createPermissions() {
-    return new Permissions(this.defaultMode, (req) => this.requestApproval({ tool: req.tool, args: req.args, risk: req.risk, mode: req.mode, itemId: req.itemId }));
-  }
-
-  private requestApproval(details: Omit<Approval, "id">) {
-    const approval: Approval = { ...details, id: randomUUID() };
-    return new Promise<Answer>((resolve) => {
-      this.pending.set(approval.id, { approval, resolve });
-      this.emit({ type: "approval", ...approval });
-    });
-  }
+  get engines() { return this.registry.engines; }
 
   get perms() { return this.permsOf(this.session); }
-
-  private permsOf(session: Session) { return this.scoped ? this.permissionsFor(session) : this.defaultPermissions; }
-
-  permissionsFor(session: Session) {
-    let permissions = this.sessionPermissions.get(session);
-    if (!permissions) {
-      permissions = this.createPermissions();
-      this.sessionPermissions.set(session, permissions);
-    }
-    return permissions;
-  }
+  private permsOf(session: Session) { return this.approvals.of(session); }
+  permissionsFor(session: Session) { return this.approvals.forSession(session); }
 
   get sessionKey() { return `${this.channel}:${this.session.id}`; }
 
-  private piInstance(id: EngineId, p: PiProvider) {
-    return piDriver.create({
-      id, label: p.label, listModels: p.listModels, tools: (input) => this.piToolsFor(input.cwd),
-      brainFor: (model) => model && p.brainFor && model !== p.brain.model.id ? p.brainFor(model) : p.brain,
-    });
-  }
-
   /** 后台用的模型（整理记忆）：默认的 Pi，没设就用第一家配好的 API */
-  get brain(): Brain | undefined { return (this.pis.get("pi") ?? this.pis.values().next().value)?.brain; }
+  get brain(): Brain | undefined { return this.registry.backgroundBrain; }
 
   /** 这个会话现在用的 Pi 模型；会话不在 Pi 上就是 undefined */
   brainOf(session = this.session): Brain | undefined {
     const engine = this.engineFor(session);
-    const p = this.pis.get(engine);
-    const model = this.choiceOf(engine, session).model;
-    return p && model && p.brainFor && model !== p.brain.model.id ? p.brainFor(model) : p?.brain;
+    return this.registry.brainFor(engine, this.choiceOf(engine, session).model);
   }
 
   settingsOf(session = this.session) { return compactionSettings(this.brainOf(session) ?? this.brain); }
-
-  labelOf(engine: EngineId) { return this.engines[engine]?.displayName ?? ENGINE_LABELS[driverOf(engine) ?? "pi"]; }
+  labelOf(engine: EngineId) { return this.registry.labelOf(engine); }
 
   /** 换掉一个引擎实例；旧的停掉，模型列表重新读 */
-  setInstance(id: EngineId, instance: ProviderInstance | undefined) {
-    void this.engines[id]?.dispose();
-    if (instance) this.engines[id] = instance;
-    else delete this.engines[id];
-    this.modelLists.delete(id);
-  }
+  setInstance(id: EngineId, instance: ProviderInstance | undefined) { this.registry.setInstance(id, instance); }
 
   /** 这个引擎正在跑一轮，或者有消息排着队等它 */
   engineBusy(id: EngineId) {
@@ -284,9 +205,7 @@ export class App {
 
   /** 换一个 Pi 实例接的模型；传 undefined 表示没配置，这个引擎跟着下线 */
   setPi(id: EngineId, provider: PiProvider | undefined) {
-    if (provider) this.pis.set(id, provider);
-    else this.pis.delete(id);
-    this.setInstance(id, provider && this.piInstance(id, provider));
+    this.registry.setPi(id, provider);
     this.autoCompactOff = false;
     this.emit({ type: "state" });
   }
@@ -378,7 +297,7 @@ export class App {
       const cwd = this.workspaceOf(session);
       const execution = session.execution;
       await adapter.prepare({
-        threadId: session.id, cwd, agents: this.agents.lease(session.id), system: this.systemFor(session), model: (await this.choiceFor(engineId, session)).model,
+        threadId: session.id, cwd, agents: this.agents.lease(session.id), system: this.systemFor(session), model: (await this.registry.choiceForTurn(engineId, session)).model,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
       });
     } catch { /* 预热失败不影响之后那一轮 */ }
@@ -398,7 +317,7 @@ export class App {
           db.record(turn.turnId, e.type, { id: e.id, tool: e.tool, itemId: e.itemId, risk: e.risk }, "approval");
           break;
         case "approval_done":
-          db.record(turn.turnId, e.type, { id: e.id, answer: e.answer }, this.pending.size ? "approval" : "running");
+          db.record(turn.turnId, e.type, { id: e.id, answer: e.answer }, this.approvals.pending.length ? "approval" : "running");
           break;
         case "tool_start": db.record(turn.turnId, e.type, { id: e.id, name: e.name }); break;
         case "tool_running": db.record(turn.turnId, e.type, { id: e.id }); break;
@@ -454,18 +373,8 @@ export class App {
   }
 
   /** 回答权限确认；id 不存在（已经答过）返回 false */
-  answer(id: string, a: Answer): boolean {
-    const p = this.pending.get(id);
-    if (!p) return false;
-    if (p.approval.once && a === "a") a = "y";
-    this.pending.delete(id);
-    try { this.emit({ type: "approval_done", id, answer: a }); }
-    catch (error) { p.resolve("n"); throw error; }
-    p.resolve(a);
-    return true;
-  }
-
-  get pendingApprovals(): Approval[] { return [...this.pending.values()].map((p) => p.approval); }
+  answer(id: string, a: Answer): boolean { return this.approvals.answer(id, a); }
+  get pendingApprovals(): Approval[] { return this.approvals.pending; }
 
   engineFor(session = this.session): EngineId {
     // 旧会话可能记着已经去掉的引擎（比如 pi-rpc），那就回到默认引擎
@@ -478,45 +387,13 @@ export class App {
       event.session?.id === session.id);
   }
 
-  /** 每个引擎最近一次选的模型、推理强度、快速档，存在 engine-models.json：新会话从这里开始 */
-  private get modelsFile() { return join(this.dataDir, "engine-models.json"); }
-  get engineChoices(): Partial<Record<EngineId, EngineChoice>> {
-    try {
-      const raw = JSON.parse(readFileSync(this.modelsFile, "utf8")) as Record<string, string | EngineChoice>;
-      return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, typeof v === "string" ? { model: v } : v]));
-    } catch { return {}; }
-  }
+  get engineChoices() { return this.registry.choices; }
+  choiceOf(engine: EngineId, session = this.session): EngineChoice { return this.registry.choiceOf(engine, session); }
+  listEngineModels(engine: EngineId): Promise<EngineModel[]> { return this.registry.listModels(engine); }
   /** null 清掉这一项回到默认，undefined 不动 */
-  setEngineChoice(engine: EngineId, change: { [K in keyof EngineChoice]?: EngineChoice[K] | null }, session = this.session) {
-    const all = { ...this.engineChoices, [engine]: this.choiceOf(engine, session) };
-    const given = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined));
-    const next: Record<string, unknown> = { ...all[engine], ...given };
-    if ("model" in given && !("effort" in given) && given.model !== all[engine]?.model) delete next.effort;
-    all[engine] = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null && v !== undefined)) as EngineChoice;
-    writeFileSync(this.modelsFile, JSON.stringify(all, null, 2));
-    session.setChoice(engine, all[engine]!);
+  setEngineChoice(engine: EngineId, change: ChoiceChange, session = this.session) {
+    this.registry.setChoice(engine, change, session);
     this.emit({ type: "state" });
-  }
-  /** 这个会话在这个引擎上的选择；还没选过就是最近一次的 */
-  choiceOf(engine: EngineId, session = this.session): EngineChoice { return session.choiceFor(engine) ?? this.engineChoices[engine] ?? {}; }
-  /** 这一轮实际用的：没选模型时取引擎列表里标了默认的那个，不让引擎自己的配置挑一个账号用不了的 */
-  private async choiceFor(engine: EngineId, session: Session): Promise<EngineChoice> {
-    const choice = this.choiceOf(engine, session);
-    if (choice.model || driverOf(engine) === "pi") return choice;
-    const fallback = (await this.listEngineModels(engine).catch(() => [])).find((m) => m.isDefault)?.id;
-    return { ...choice, ...(fallback && { model: fallback }) };
-  }
-  private modelLists = new Map<EngineId, Promise<EngineModel[]>>();
-  listEngineModels(engine: EngineId): Promise<EngineModel[]> {
-    const adapter = this.engines[engine]?.adapter;
-    if (!adapter?.listModels) return Promise.resolve([]);
-    let list = this.modelLists.get(engine);
-    if (!list) {
-      list = adapter.listModels();
-      list.catch(() => this.modelLists.delete(engine));
-      this.modelLists.set(engine, list);
-    }
-    return list;
   }
 
   setEngine(value: unknown, session = this.session) {
@@ -553,7 +430,7 @@ export class App {
   private abortActive() {
     if (!this.activeAbort || this.activeAbort.signal.aborted) return;
     this.activeAbort.abort();
-    for (const { id } of this.pendingApprovals) this.answer(id, "n");
+    this.approvals.denyAll();
   }
 
   setMode(m: Mode, session?: Session) {
@@ -619,26 +496,8 @@ export class App {
 
   // ── 主循环 ───────────────────────────────────────────────────────
 
-  /** 安静够久的会话整理一次记忆；正在回复时不做，一次只做一个会话 */
-  async captureQuiet(now = Date.now(), quietMs = CAPTURE_QUIET_MS) {
-    if (this.capturing || this.busy || !this.brain) return;
-    const due = [...this.captureQueue].find(([, q]) => now - q.last >= quietMs);
-    if (!due) return;
-    const [sessionId, q] = due;
-    this.captureQueue.delete(sessionId);
-    this.capturing = true;
-    try {
-      for (const event of await extractMemories({ brain: this.brain, memory: this.memory, turns: q.turns, sessionId })) this.emit({ type: "memory", event, sessionId: sessionId.replace(/^\w+:/, "") });
-      this.emit({ type: "state" });
-    } catch (e) {
-      this.emit({ type: "error", message: `记忆整理失败：${errText(e)}` });
-    } finally {
-      this.capturing = false;
-    }
-  }
-
   checkTasks(now = new Date()) {
-    void this.captureQuiet(now.getTime());
+    if (!this.busy) void this.capture.run(now.getTime());
     if (this.inbox.isClosed && this.turns) return;
     const due = this.scheduler.takeDue(now, (d) => this.deliver(d));
     if (++this.ticks % 3 === 0) {
@@ -708,7 +567,7 @@ export class App {
           continue;
         }
         if (next.session) {
-          this.scoped = true;
+          this.approvals.perSession = true;
           this.useSession(next.session);
         }
         if (next.kind === "compact") {
@@ -785,10 +644,11 @@ export class App {
       const adapter = instance.adapter;
       const turnId = claim?.turnId ?? randomUUID();
       await this.agents.ready;
-      const mount = this.agents.mint(this.agentsTurn(session.id, turnId, engineId, mode));
+      const agentsTurn = this.agentsTurn(session.id, turnId, engineId, mode, origin);
+      const mount = this.agents.mint(agentsTurn);
       token = mount.token;
       this.liveTurnId = turnId;
-      this.liveRoot = this.agentsTurn(session.id, turnId, engineId, mode).rootId;
+      this.liveRoot = agentsTurn.rootId;
       const fold = new TurnFold(driverOf(engineId)!, user);
       const completed = deferred<Completed>();
       const names = new Map<string, { name: string; args: unknown }>();
@@ -814,12 +674,12 @@ export class App {
               this.emit({ type: "input", text: e.text, merged: 1 });
             }
             break;
-          case "request.opened": void this.resolveRequest(adapter, e, claim?.mode, controller); break;
+          case "request.opened": void this.approvals.resolveEngineRequest(adapter, e, { session: this.session, ceiling: claim?.mode, signal: controller.signal }); break;
           case "turn.completed": completed.resolve(e); break;
         }
       });
       const started = await adapter.sendTurn({
-        threadId: session.id, text: user, system: this.systemFor(session, engineId), ...await this.choiceFor(engineId, session), history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, system: this.systemFor(session, engineId), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
         context: turnContext({ now: new Date(), memory: this.injector.next(), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
         traceSession: this.sessionKey,
@@ -846,15 +706,12 @@ export class App {
       });
       // 定时任务那一轮没有用户的话；这一轮已经用工具记过东西也不排，免得重复
       if (kind === "user" && this.brain && this.extract && stop === "done" && !this.memEvents.some((e) => e.via === "tool" && e.type !== "rejected")) {
-        const q = this.captureQueue.get(this.sessionKey) ?? { turns: [], last: 0 };
-        q.turns = [...q.turns, { user, reply: fold.reply }].slice(-CAPTURE_MAX_TURNS);
-        q.last = Date.now();
-        this.captureQueue.set(this.sessionKey, q);
+        this.capture.add(this.sessionKey, { user, reply: fold.reply });
       }
       for (const event of this.memEvents) this.emit({ type: "memory", event });
-      if (origin) this.finishAssignmentTurn(session.id, stop === "done", stop === "done" ? fold.reply : done.error ?? stop);
+      if (origin) this.delegation?.finish(session.id, stop === "done", stop === "done" ? fold.reply : done.error ?? stop);
     } catch (error) {
-      if (claim?.origin) this.finishAssignmentTurn(claim.sessionId, false, errText(error));
+      if (claim?.origin) this.delegation?.finish(claim.sessionId, false, errText(error));
       finish(controller.signal.aborted ? "cancelled" : "failed", errText(error));
       if (!controller.signal.aborted) this.emit({ type: "error", message: errText(error) });
     } finally {
@@ -865,195 +722,31 @@ export class App {
       this.messageTime = undefined;
       this.liveRoot = undefined;
       this.activeAbort = undefined;
-      for (const { id } of this.pendingApprovals) this.answer(id, "n");
+      this.approvals.denyAll();
       this.busy = false;
       this.emit({ type: "state" });
     }
   }
 
-  /** agents 服务里这一轮能做什么：会话、根请求、委派深度。人发起的一轮自己是根 */
-  private agentsTurn(sessionId: string, turnId: string, engine: EngineId, mode: Mode): AgentsTurn {
-    const origin = this.active?.turnId === turnId ? this.active.origin : undefined;
-    const a = origin && this.coordinator?.get(origin.assignmentId);
-    if (!a) return { sessionId, turnId, rootId: turnId, depth: 0, engine, mode };
-    return { sessionId, turnId, rootId: a.rootId, depth: origin!.kind === "assignment" ? a.depth : a.depth - 1, engine, mode };
+  /** 这一轮在 agents 服务里的身份；没有委派的界面（命令行）里，每一轮自己就是根 */
+  private agentsTurn(sessionId: string, turnId: string, engine: EngineId, mode: Mode, origin?: Origin): AgentsTurn {
+    return this.delegation?.place(sessionId, turnId, engine, mode, origin) ?? { sessionId, turnId, rootId: turnId, depth: 0, engine, mode };
   }
 
-  /** 每一轮自己的 delegate：知道这一轮在树里的位置 */
-  private delegateTool(turn: AgentsTurn): ToolDef {
-    const coordinator = this.coordinator!;
-    return {
-      ...defineTool({
-        name: "delegate",
-        description: "Hand a self-contained piece of work to a helper that runs in a new conversation of its own, on the same engine and permissions. " +
-          "Use it for independent subtasks that do not need this conversation's back-and-forth. The brief must stand alone: the helper sees nothing else. " +
-          "The result comes back to this conversation by itself as a new message and you continue then; do not wait, poll or delegate the same work twice. " +
-          "After delegating, end your turn unless you have other independent work.",
-        parameters: Type.Object({
-          task: Type.String({ description: "The complete brief: goal, inputs, constraints, and what to return" }),
-          done_when: Type.Optional(Type.String({ description: "How the helper knows it is finished, e.g. 列出三家供应商的报价和交期" }),),
-        }),
-        run: ({ task, done_when }) => {
-          let child: Session | undefined;
-          try {
-            const a = coordinator.assign({ sessionId: turn.sessionId, rootId: turn.rootId, depth: turn.depth, engine: turn.engine, mode: turn.mode }, task, done_when, () => {
-              child = this.store.create(this.brain?.model.id);
-              child.setExecution(turn.engine);
-              child.setChoice(turn.engine, this.choiceOf(turn.engine, this.getSession(turn.sessionId)));
-              this.sessions.set(child.id, child);
-              this.permissionsFor(child).mode = this.permissionsFor(this.getSession(turn.sessionId)).mode;
-              return child.id;
-            });
-            const brief = `[assignment ${a.id} from conversation ${turn.sessionId}]\n${task}${done_when ? `\nDone when: ${done_when}` : ""}\n\n` +
-              "Your final reply is returned to the requesting conversation automatically, so make it the complete result.";
-            this.submit(brief, child!, `assign:${a.id}`, undefined, { origin: { kind: "assignment", assignmentId: a.id }, mode: turn.mode });
-            this.emit({ type: "state" });
-            return `Delegated as ${a.id} (depth ${a.depth}) in conversation ${child!.id}. Its result will come back here as a new message; end your turn now unless you have other independent work.`;
-          } catch (error) {
-            if (error instanceof Refusal) throw error;
-            throw new Error(`delegation failed: ${errText(error)}`);
-          }
-        },
-      }),
-      risk: "write", source: "agents",
-    };
+  private openChild(turn: AgentsTurn): Session {
+    const parent = this.getSession(turn.sessionId);
+    const child = this.store.create(this.brain?.model.id);
+    child.setExecution(turn.engine);
+    child.setChoice(turn.engine, this.choiceOf(turn.engine, parent));
+    this.sessions.set(child.id, child);
+    this.permissionsFor(child).mode = this.permissionsFor(parent).mode;
+    return child;
   }
 
-  /**
-   * 委派开出来的会话跑完一轮：它自己委派出去的活都回来了（或者这一轮失败了），这次委派才算结束，
-   * 结算预算，把最后的回复作为新消息送回发起的会话
-   */
-  private finishAssignmentTurn(sessionId: string, ok: boolean, text: string) {
-    const coordinator = this.coordinator;
-    const mine = coordinator?.forSession(sessionId);
-    if (!coordinator || !mine || mine.status !== "running" || (ok && coordinator.outstanding(sessionId))) return;
-    const id = mine.id;
-    const { assignment, deliver, stopped } = coordinator.settle(id, ok, text);
-    if (stopped) this.turns!.cancelOrigins(coordinator.list(assignment.rootId).map((a) => a.id));
-    if (!deliver) return;
-    try {
-      this.submit(deliver, this.getSession(assignment.parentSession), `settle:${id}`, undefined, { origin: { kind: "settled", assignmentId: id }, mode: assignment.mode });
-    } catch (error) {
-      this.emit({ type: "error", message: `委派 ${id} 的结果没能送回：${errText(error)}` });
-    }
-  }
+  // ── 给界面看的（实现在 views.ts）─────────────────────────────────
 
-  /** 引擎问能不能做：沙盒扩权每次问人；其余按会话的权限模式，可能直接放行 */
-  private async resolveRequest(adapter: ProviderAdapter, e: Extract<RuntimeEvent, { type: "request.opened" }>, ceiling: Mode | undefined, controller: AbortController) {
-    const itemId = e.itemId ?? e.requestId;
-    let allowed = false;
-    try {
-      if (!controller.signal.aborted) {
-        allowed = e.requiresExplicitApproval
-          ? await this.requestApproval({ tool: e.tool, args: e.input, risk: e.risk, mode: "ask", itemId, once: true }) !== "n"
-          : (await this.perms.decide(e.tool, e.risk, e.input, itemId, ceiling)).allowed;
-      }
-    } finally {
-      await adapter.respondToRequest(e.threadId, e.requestId!, { behavior: allowed && !controller.signal.aborted ? "allow" : "deny" });
-    }
-  }
-
-  // ── 给界面看的 ───────────────────────────────────────────────────
-
-  /** 左侧会话列表：每个会话的第一句话当标题（参考 OpenManus 网页的历史任务栏） */
-  sessionList(limit = 30): { id: string; mtime: number; title: string; messages: number }[] {
-    const sessions: ReturnType<App["sessionList"]> = [];
-    for (const { id, mtime } of this.store.list()) {
-      if (sessions.length >= limit) break;
-      let title = "", messages = 0;
-      try {
-        const s = id === this.session.id ? this.session : this.store.open(id);
-        messages = s.messageCount;
-        if (this.draftSessions && !messages) continue;
-        for (const e of s.entries) {
-          if (e.type !== "message" || e.message.role !== "user") continue;
-          const c = e.message.content;
-          const t = stripContext(typeof c === "string" ? c : c.map((x) => (x.type === "text" ? x.text : "")).join(" "))
-            .replace(/^\[now: [^\]\n]*\]\s*/, "").trim(); // v1 时的旧格式：[now: 2026-12-14 周一 16:31 Asia/Shanghai]
-          const brief = /^\[assignment (\S+) from conversation [^\]]*\]\n(.*)/.exec(t);
-          if (brief) { title = `委派 ${brief[1]} · ${brief[2]}`.slice(0, 40); break; }
-          if (t && !isAutomatedText(t) && !t.startsWith(SUMMARY_HEADER)) { title = t.split("\n")[0].slice(0, 40); break; }
-        }
-      } catch { /* 坏掉的会话文件只显示 id */ }
-      sessions.push({ id, mtime: mtime.getTime(), title, messages });
-    }
-    return sessions;
-  }
-
-  /** 存着的会话的消息（给 session_search 和召回）；最近 200 段 */
-  conversations(): Conversation[] {
-    const out: Conversation[] = [];
-    for (const { id } of this.store.list().slice(0, 200)) {
-      let s;
-      try { s = id === this.session.id ? this.session : this.store.open(id); } catch { continue; }
-      const messages = s.entries.flatMap((e) => {
-        if (e.type !== "message" || (e.message.role !== "user" && e.message.role !== "assistant")) return [];
-        const c = e.message.content;
-        const text = stripContext(typeof c === "string" ? c : c.map((x) => (x.type === "text" ? x.text : "")).join("\n")).trim();
-        return text ? [{ id: e.id, ts: e.ts, role: e.message.role, text }] : [];
-      });
-      if (messages.length) out.push({ id, messages });
-    }
-    return out;
-  }
-
+  sessionList(limit = 30) { return sessionList(this.store, { current: this.session, limit, hideDrafts: this.draftSessions }); }
+  conversations(): Conversation[] { return conversations(this.store, this.session); }
+  history(session = this.session): HistoryItem[] { return history(session); }
   get facts(): readonly Fact[] { return this.memory.facts; }
-
-  /** 当前会话摊平成显示用的条目：折叠过的先放摘要 */
-  history(session = this.session): HistoryItem[] {
-    const out: HistoryItem[] = [];
-    const results = new Map<string, { ok: boolean; output: string }>();
-    const msgs: Message[] = session.view().messages;
-    for (const m of msgs) {
-      if (m.role === "toolResult") results.set(m.toolCallId, { ok: !m.isError, output: m.content.map((c) => (c.type === "text" ? c.text : "")).join("") });
-    }
-    for (const m of msgs) {
-      if (m.role === "user") {
-        const text = stripContext(typeof m.content === "string" ? m.content : m.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"));
-        if (text.startsWith(SUMMARY_HEADER)) out.push({ role: "summary", text: text.slice(SUMMARY_HEADER.length).trim() });
-        else out.push({ role: isAutomatedText(text) ? "task" : "user", text, timestamp: m.timestamp });
-      } else if (m.role === "assistant") {
-        for (const c of m.content) {
-          if (c.type === "text" && c.text.trim()) out.push({ role: "assistant", text: c.text, timestamp: m.timestamp });
-          if (c.type === "toolCall") out.push({ role: "tool", id: c.id, name: c.name, args: c.arguments, ...(results.get(c.id) ?? { ok: false, output: "(没有结果)" }) });
-        }
-      }
-    }
-    return out;
-  }
 }
-
-/** 按环境变量装好一个 App：模型、文件 MCP、沙盒 bash。命令行和网页共用 */
-export async function appFromEnv(channel: Channel, o: {
-  mode?: string; draftSessions?: boolean; enginePaths?: EnginePaths; session?: (store: SessionStore) => Session | undefined;
-  /** 已经装好的模型（桌面版从设置里来）；给了就不读环境变量 */
-  brain?: Brain;
-  /** 不在这里连 MCP（桌面版交给 McpManager 在后台连） */
-  skipMcp?: boolean;
-} = {}) {
-  const defaultEngine = engineId(process.env.KOMO_ENGINE || "pi");
-  const piConfigured = process.env.LLM_BASE_URL && process.env.LLM_API_KEY && (process.env.KOMO_MODEL || process.env.LLM_MODEL);
-  const brain = o.brain ?? (piConfigured || (defaultEngine === "pi" && channel !== "desktop") ? brainFromEnv() : undefined);
-  const engines = createEngines(o.enginePaths);
-  if (!engines[defaultEngine as keyof typeof engines] && !(defaultEngine === "pi" && brain) && channel !== "desktop") throw new Error(`${ENGINE_LABELS[driverOf(defaultEngine)!]} 未安装或找不到命令`);
-  const root = fsRoot();
-  const configured = o.skipMcp ? { servers: [], errors: [] } : configuredMcpServers();
-  const mcp = o.skipMcp
-    ? { tools: [], connections: [], errors: [] as string[], close: async () => {} }
-    : await loadMcp(configured.servers);
-  mcp.errors.unshift(...configured.errors);
-  const store = new SessionStore();
-  const mode = (MODES as string[]).includes(o.mode ?? "") ? (o.mode as Mode) : "auto";
-  const app = new App({
-    brain, engines, defaultEngine, root, channel, mode, extraTools: mcp.tools, shell: sandboxAvailable(),
-    workspace: process.env.KOMO_FS_ROOT ? validateWorkspace(process.env.KOMO_FS_ROOT, defaultDataDir()) : null,
-    extract: process.env.KOMO_MEMORY_EXTRACT !== "0", session: o.session?.(store), draftSessions: o.draftSessions,
-  });
-  return { app, mcp };
-}
-
-/** 定时任务和委派送进会话的消息，不是人说的话 */
-function isAutomatedText(text: string) {
-  return /^\[(automation |check back |wait |scheduled task |assignment )/.test(text);
-}
-
