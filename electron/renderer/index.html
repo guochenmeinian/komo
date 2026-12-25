@@ -2,196 +2,68 @@
 <html lang="zh-CN" data-skin="midnight">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Komo</title>
-  <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./session-tools.css">
-  <link rel="stylesheet" href="./render.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <div class="frame" aria-hidden="true"></div>
-
-  <div class="app panel-closed" id="app">
-    <nav class="sidebar" id="sidebar" aria-label="会话">
+  <div class="app" id="app">
+    <nav class="sidebar" aria-label="曲库">
       <div class="side-top">
         <div class="brand"><span class="avatar brand-mark" aria-hidden="true"></span><span>Komo</span></div>
-        <button id="new" class="icon-btn" type="button" aria-label="新会话"><i data-icon="plus" data-size="20"></i></button>
+        <button id="new" class="icon-btn" type="button" title="扒一首新的" aria-label="扒一首新的"><i data-icon="plus" data-size="20"></i></button>
       </div>
       <div class="side-search">
-        <label class="search">
-          <i data-icon="search" data-size="16"></i>
-          <input id="search" type="search" aria-label="搜索会话" placeholder="搜索会话" autocomplete="off" spellcheck="false">
-          <kbd id="searchKey"></kbd>
-        </label>
+        <label class="search"><i data-icon="search" data-size="16"></i><input id="search" type="search" aria-label="搜索歌曲" placeholder="搜索歌曲" autocomplete="off" spellcheck="false"><kbd>⌘K</kbd></label>
       </div>
-      <div class="side-list">
-        <div class="sec-label">最近会话</div>
-        <div id="sessions" class="sessions"></div>
-      </div>
-      <div class="side-foot">
-        <div class="menu-wrap up from-start">
-          <button id="account" class="account-btn" type="button" aria-label="账户与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu"><span class="profile-avatar" aria-hidden="true"></span><span class="attn" id="accountDot" hidden></span></button>
-          <div id="accountMenu" class="menu account-menu" role="menu" hidden>
-            <div class="account-head"><span class="profile-avatar" aria-hidden="true"></span><span><b>Komo</b><small id="accountSub">本机</small></span></div>
-            <div class="menu-sep"></div>
-            <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i><span>设置</span><kbd id="settingsKey">⌘,</kbd></button>
-            <button type="button" role="menuitem" data-settings="mcp"><i data-icon="puzzle" data-size="16"></i><span>连接应用</span></button>
-            <div class="menu-sep"></div>
-            <button type="button" role="menuitem" data-open="tasks"><i data-icon="zap" data-size="16"></i><span>自动化</span><span id="taskCount" class="menu-n"></span></button>
-            <button type="button" role="menuitem" data-open="memory"><i data-icon="brain" data-size="16"></i><span>记忆</span><span id="memCount" class="menu-n"></span></button>
-            <button type="button" role="menuitem" data-settings="skills"><i data-icon="book" data-size="16"></i><span>技能</span><span id="skillCount" class="menu-n"></span></button>
-            <button type="button" role="menuitem" data-open="files"><i data-icon="folder" data-size="16"></i><span>工作区文件</span></button>
-            <button type="button" role="menuitem" data-open="pc"><i data-icon="activity" data-size="16"></i><span>工具记录</span></button>
-            <div class="menu-sep"></div>
-            <button id="workspaceButton" type="button" role="menuitem"><i data-icon="folder" data-size="16"></i><span>工作目录<span id="workspaceName" class="sub"></span></span></button>
-            <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>这段会话的追踪</span><i data-icon="external" data-size="13"></i></a>
-            <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">Langfuse 全部会话</span><i data-icon="external" data-size="13"></i></a>
-            <button type="button" role="menuitem" data-settings="about"><i data-icon="help" data-size="16"></i><span>快捷键与关于</span></button>
-          </div>
-        </div>
-        <button id="connectApps" class="apps-pill" type="button"><span class="app-logos" id="appLogos"></span><span id="appsLabel">连接应用</span></button>
-      </div>
+      <div class="side-list"><div class="sec-label">最近扒的歌</div><div id="songs" class="sessions"></div></div>
+      <div class="side-foot"><span class="profile-avatar" aria-hidden="true"></span><button id="addFile" class="apps-pill" type="button"><i data-icon="file" data-size="16"></i>添加视频文件</button></div>
     </nav>
 
-    <main class="chat" id="chat">
+    <main class="main">
       <header class="chat-head">
-        <div class="head-start">
-          <button id="sideToggle" class="icon-btn" aria-controls="sidebar" type="button" title="收起侧栏" aria-label="收起侧栏"><i data-icon="rail" data-size="16"></i></button>
-        </div>
-        <div class="head-title">
-          <span class="avatar sm"></span>
-          <h1 id="pillThread">Komo</h1>
-          <button id="sessionId" class="sid-chip" type="button"></button>
-          <span class="pill-work" id="pillWork" hidden>工作中</span>
-        </div>
+        <div class="head-start"><button id="sideToggle" class="icon-btn" type="button" title="收起或展开侧栏" aria-label="收起或展开侧栏"><i data-icon="rail" data-size="16"></i></button></div>
+        <div class="head-title"><span class="avatar sm" aria-hidden="true"></span><h1 id="title">Komo</h1><span id="facts" class="facts"></span></div>
         <div class="head-end">
-          <div class="menu-wrap">
-            <button id="modelButton" class="model-pill" type="button" aria-label="AI 和模型" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu"><span class="model-mark" aria-hidden="true"><span class="attn" id="modelDot" hidden></span></span><span id="model">Pi</span><i data-icon="chevron-down" data-size="12"></i></button>
-            <div id="modelMenu" class="menu model-menu" role="menu" hidden></div>
-          </div>
-          <button id="screen" class="icon-btn" type="button" title="Komo 的电脑" aria-label="Komo 的电脑" aria-controls="panel"><i data-icon="monitor" data-size="19"></i><span class="live-dot" hidden></span></button>
-          <div class="menu-wrap">
-            <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><i data-icon="more" data-size="16"></i></button>
-            <div id="moreMenu" class="menu" role="menu" hidden>
-              <button type="button" role="menuitem" id="newThread"><i data-icon="square-pen" data-size="16"></i>新会话</button>
-              <button type="button" role="menuitem" id="stopTurn" hidden><i data-icon="square" data-size="16"></i>停止本轮</button>
-              <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
-              <button type="button" role="menuitem" id="toggleSidebar"><i data-icon="rail" data-size="16"></i><span id="sidebarLabel">收起侧栏</span></button>
-              <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i>设置</button>
-              <div id="meta" class="meta"></div>
-            </div>
-          </div>
+          <button id="undo" class="icon-btn" type="button" title="撤销（⌘Z）" aria-label="撤销" hidden><i data-icon="undo" data-size="17"></i></button>
+          <button id="copy" class="icon-btn" type="button" title="复制文字谱" aria-label="复制文字谱" hidden><i data-icon="copy" data-size="16"></i></button>
+          <button id="chatToggle" class="icon-btn" type="button" title="收起或展开对话" aria-label="收起或展开对话" hidden><i data-icon="chat" data-size="17"></i></button>
         </div>
       </header>
-
-      <div id="scroller" class="scroller">
-        <div id="log" class="log column" aria-label="对话记录"></div>
-      </div>
-
-      <div class="dock" id="dock">
-        <button id="jumpLatest" type="button" hidden title="回到最新消息" aria-label="回到最新消息"><i data-icon="arrow-down" data-size="17"></i></button>
-        <div class="welcome-head">
-          <span class="avatar xl"></span>
-          <h2>今天想做点什么？</h2>
-        </div>
-        <section id="brief" class="brief" aria-label="每日简报" hidden></section>
-        <div id="setupSlot" class="pending column"></div>
-        <div id="pending" class="pending column"></div>
-        <form id="composer" class="composer column-dock">
-          <div class="composer-shell">
-            <div id="attachList" class="attach-list" hidden></div>
-            <textarea id="input" rows="1" aria-label="消息" disabled placeholder="给 Komo 发消息"></textarea>
-            <div class="composer-row">
-              <button id="attachBtn" class="composer-icon" type="button" title="附加文件（也可以拖进来）" aria-label="附加文件"><i data-icon="paperclip" data-size="17"></i></button>
-              <div id="modeControl" class="menu-wrap up from-start">
-                <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu" title="权限模式"><i data-icon="shield" data-size="17"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
-                <div id="modeMenu" class="menu" role="menu" hidden></div>
-              </div>
-              <button id="sessionTools" class="mode-pill" type="button" aria-controls="panel" title="这段对话的工具"><i data-icon="wrench" data-size="16"></i><span id="toolsName">工具</span></button>
-              <button id="folderChip" class="folder-chip" type="button"><i data-icon="folder" data-size="15"></i><span id="folderName"></span><i data-icon="chevron-down" data-size="11"></i></button>
-              <div class="menu-wrap up usage">
-                <button id="ctxRing" class="ctx-ring" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ctxPanel" title="上下文用量"></button>
-                <div id="ctxPanel" class="menu ctx-panel" role="dialog" aria-label="上下文" hidden></div>
-              </div>
-              <button id="stopQuick" class="composer-icon" type="button" hidden title="停止本轮" aria-label="停止本轮"><i data-icon="square" data-size="14"></i></button>
-              <button id="send" class="send" type="submit" disabled title="发送（回复中也能发，会排队合并）" aria-label="发送"><i data-icon="arrow-up" data-size="16"></i></button>
-            </div>
+      <div class="work">
+        <section id="stage" class="stage" aria-label="谱面" hidden>
+          <div class="watch"><video id="video" preload="auto" playsinline></video><div class="now"><span id="nowChord"></span><small id="nextChord"></small></div></div>
+          <div id="jobs" class="jobs" aria-live="polite"></div>
+          <div class="controls">
+            <button id="play" type="button"></button>
+            <input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放位置">
+            <span id="clock" class="mono"></span>
+            <select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
+            <button id="loop" class="mode-pill" type="button" hidden></button>
           </div>
-        </form>
-        <div class="starters column-dock" id="starters"></div>
-        <div id="starterPreview" class="starter-preview column-dock"></div>
+          <div id="tab" class="tab" tabindex="0" aria-label="六线谱"></div>
+        </section>
+        <section id="chat" class="chat empty" aria-label="对话">
+          <div id="scroller" class="scroller"><div id="log" class="log column" aria-live="polite"></div></div>
+          <div class="dock">
+            <div class="welcome-head"><span class="avatar xl" aria-hidden="true"></span><h2>今天想扒哪首歌？</h2></div>
+            <form id="composer" class="composer column-dock">
+              <div class="composer-shell">
+                <textarea id="input" rows="1" aria-label="消息"></textarea>
+                <div class="composer-row">
+                  <button id="attach" class="composer-icon" type="button" title="选择视频文件（也可以拖进来）" aria-label="选择视频文件"><i data-icon="paperclip" data-size="17"></i></button>
+                  <button id="scope" class="mode-pill" type="button" hidden></button>
+                  <button id="send" class="send" type="submit" disabled></button>
+                </div>
+              </div>
+            </form>
+            <div class="starters column-dock" id="starters"></div>
+            <div class="starter-preview column-dock">和弦和六线谱会同时出。画面里带谱的视频扒得更准。</div>
+          </div>
+        </section>
       </div>
     </main>
-
-    <aside class="panel" id="panel" aria-labelledby="panelTitle">
-      <header class="panel-head">
-        <button id="panelBack" class="icon-btn sm" type="button" title="返回电脑" aria-label="返回电脑" hidden><i data-icon="chevron-left" data-size="16"></i></button>
-        <h2 id="panelTitle">Komo 的电脑</h2>
-        <button id="panelClose" class="icon-btn sm" type="button" title="关闭" aria-label="关闭"><i data-icon="x" data-size="18"></i></button>
-      </header>
-
-      <div class="pane on" data-pane="home">
-        <div class="computer-home">
-          <h3>最近操作</h3>
-          <div class="computer-preview">
-            <span class="computer-preview-head"><i data-icon="monitor" data-size="16"></i><span id="computerStep">等待工具运行</span><span id="computerStepState"></span></span>
-            <span id="computerOutput" hidden></span>
-          </div>
-          <button type="button" class="computer-action" data-tab="pc"><i data-icon="activity" data-size="16"></i>查看工具记录</button>
-          <button type="button" class="computer-link computer-routines" data-tab="tasks">
-            <i data-icon="calendar-clock" data-size="17"></i>
-            <span>自动化<small id="computerNextTask">暂无自动化</small></span>
-            <i data-icon="chevron-right" data-size="14"></i>
-          </button>
-          <nav class="computer-links" aria-label="电脑内容">
-            <button type="button" class="computer-link" data-tab="files"><i data-icon="folder" data-size="16"></i><span>工作区文件</span><i data-icon="chevron-right" data-size="14"></i></button>
-            <button type="button" class="computer-link" data-tab="memory"><i data-icon="brain" data-size="16"></i><span>记忆</span><i data-icon="chevron-right" data-size="14"></i></button>
-            <button type="button" class="computer-link" data-tab="tools"><i data-icon="wrench" data-size="16"></i><span>可用工具</span><i data-icon="chevron-right" data-size="14"></i></button>
-          </nav>
-        </div>
-      </div>
-      <div class="pane" data-pane="pc">
-        <div id="pcHead" class="pc-head"></div>
-        <div id="viewer" class="viewer"></div>
-        <div class="steps">
-          <button id="prev" class="icon-btn sm" type="button" title="上一步" aria-label="上一步"><i data-icon="chevron-left" data-size="16"></i></button>
-          <input id="scrub" type="range" min="0" max="0" value="0" aria-label="步骤">
-          <button id="next" class="icon-btn sm" type="button" title="下一步" aria-label="下一步"><i data-icon="chevron-right" data-size="16"></i></button>
-          <span id="stepNo" class="step-no"></span>
-          <button id="live" class="chip on" type="button" title="自动跟随最新一步">实时</button>
-        </div>
-      </div>
-      <div class="pane" data-pane="tasks"><div id="tasks" class="list"></div></div>
-      <div class="pane" data-pane="memory"><div id="memory" class="list"></div></div>
-      <div class="pane" data-pane="files">
-        <div id="files" class="list"></div>
-        <div id="preview" class="preview" hidden>
-          <div class="preview-head">
-            <b id="previewName"></b><span id="previewMeta"></span>
-            <button id="previewRaw" class="icon-btn sm" type="button" title="在文件管理器中显示" aria-label="在文件管理器中显示"><i data-icon="external" data-size="14"></i></button>
-            <button id="previewClose" class="icon-btn sm" type="button" title="关闭预览" aria-label="关闭预览"><i data-icon="x" data-size="16"></i></button>
-          </div>
-          <div id="previewBody" class="preview-body"></div>
-        </div>
-      </div>
-      <div class="pane" data-pane="tools">
-        <button id="toolsConnect" class="computer-link tools-link" type="button" data-settings="mcp"><i data-icon="puzzle" data-size="16"></i><span>连接更多应用（MCP）</span><i data-icon="chevron-right" data-size="14"></i></button>
-        <div id="tools" class="list"></div>
-      </div>
-    </aside>
-  </div>
-  <div id="settings" class="settings-frame" hidden>
-    <div class="settings-scrim" data-close></div>
-    <section class="settings-pane" role="dialog" aria-modal="true" aria-label="设置">
-      <nav class="settings-nav" aria-label="设置分类">
-        <label class="settings-search"><i data-icon="search" data-size="14"></i><input id="settingsSearch" type="search" placeholder="搜索设置" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
-        <div class="settings-nav-list" id="settingsNav"></div>
-      </nav>
-      <div class="settings-body" id="settingsBody"></div>
-      <button class="settings-close" type="button" data-close aria-label="关闭设置"><i data-icon="x" data-size="16"></i></button>
-    </section>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

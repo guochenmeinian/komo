@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, session, shell } from "electron";
-import { readFile } from "node:fs/promises";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, protocol, shell } from "electron";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
 
@@ -8,228 +10,123 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = dirname(here);
 const isMac = process.platform === "darwin";
 const pageUrl = "komo://app/";
-const frameHeight = 32;
 const renderer = join(here, "renderer");
 const fonts = join(root, "node_modules", "@fontsource-variable");
 const appIcon = join(here, "komo.png");
-const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|od[tsp])$/i;
 const assets = new Map([
   ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
   ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
-  ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
-  ["/render.js", [join(root, "web", "render.js"), "text/javascript; charset=utf-8"]],
-  ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
-  ["/brief.js", [join(here, "renderer", "brief.js"), "text/javascript; charset=utf-8"]],
-  ["/skills.js", [join(here, "renderer", "skills.js"), "text/javascript; charset=utf-8"]],
-  ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
-  ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
-  ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
-  ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
-  ["/komo.svg", [join(here, "komo.svg"), "image/svg+xml"]],
+  ["/icons.js", [join(renderer, "icons.js"), "text/javascript; charset=utf-8"]],
+  ["/tab.js", [join(renderer, "tab.js"), "text/javascript; charset=utf-8"]],
   ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
-  ["/render.css", [join(root, "web", "render.css"), "text/css; charset=utf-8"]],
-  ["/session-tools.css", [join(root, "web", "session-tools.css"), "text/css; charset=utf-8"]],
+  ["/profile.svg", [join(renderer, "profile.svg"), "image/svg+xml"]],
+  ["/komo.svg", [join(here, "komo.svg"), "image/svg+xml"]],
   ["/fonts/geist.woff2", [join(fonts, "geist", "files", "geist-latin-wght-normal.woff2"), "font/woff2"]],
   ["/fonts/geist-mono.woff2", [join(fonts, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"), "font/woff2"]],
 ]);
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } }]);
-app.setName("Komo");
-if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(app.getPath("appData"), "Komo"));
+protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+app.setName("Komo Music");
+// 和旧的 Komo 助手分开放，互不影响
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(app.getPath("appData"), "Komo Music"));
 
-let win;
-let runtime;
-let subscribed = false;
-let running = false;
+let win, studio, codex;
 let quitting = false;
-let notifications = false;
 
-async function serveAsset(request) {
-  const url = new URL(request.url);
-  const asset = url.host === "app" && assets.get(url.pathname);
-  if (!asset || request.method !== "GET") return new Response(null, { status: 404 });
-  const [path, type] = asset;
-  return new Response(await readFile(path), {
-    headers: { "content-type": type, "content-security-policy": csp, "x-content-type-options": "nosniff" },
+/** 拖动进度条要靠 Range */
+async function serveVideo(id, request) {
+  if (studio.get(id)?.video.state !== "done") return new Response(null, { status: 404 });
+  const path = studio.path(id, "video.mp4"), { size } = await stat(path);
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
+  let start = 0, end = size - 1;
+  if (range && (range[1] || range[2])) {
+    if (range[1]) { start = Number(range[1]); if (range[2]) end = Math.min(end, Number(range[2])); } else start = Math.max(0, size - Number(range[2]));
+    if (start > end) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+  }
+  const stream = createReadStream(path, { start, end });
+  stream.on("error", () => {});
+  return new Response(Readable.toWeb(stream), {
+    status: range ? 206 : 200,
+    headers: { "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": String(end - start + 1), ...(range && { "content-range": `bytes ${start}-${end}/${size}` }) },
   });
 }
 
-function fromDesktop(event) {
-  return win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
-    && event.senderFrame.url === pageUrl;
+async function serve(request) {
+  const url = new URL(request.url);
+  if (url.host !== "app" || request.method !== "GET") return new Response(null, { status: 404 });
+  const video = /^\/video\/([\w-]+)$/.exec(url.pathname);
+  if (video) return serveVideo(video[1], request);
+  const asset = assets.get(url.pathname);
+  if (!asset) return new Response(null, { status: 404 });
+  return new Response(await readFile(asset[0]), { headers: { "content-type": asset[1], "content-security-policy": csp, "x-content-type-options": "nosniff" } });
 }
 
-function publish(update) {
-  if (subscribed && win && !win.isDestroyed()) win.webContents.send("komo:update", update);
-}
+const publish = (event) => { if (win && !win.isDestroyed()) win.webContents.send("komo:event", event); };
 
-function showError(error) {
-  const detail = error instanceof Error ? error.message : String(error);
-  dialog.showErrorBox("Komo 无法运行", detail);
-  app.quit();
-}
-
-function wireRuntime() {
-  const { fileLocation, ...actions } = runtime.actions;
-  const handlers = {
-    ...actions,
-    async scanCodingAgents() {
-      const result = await runtime.scanCodingAgents();
-      publish({ snapshot: runtime.snapshot() });
-      return result;
+function wire(extensions) {
+  const actions = {
+    list: () => studio.list(),
+    view: (id) => studio.view(id),
+    addUrl: (url) => studio.add({ url: String(url) }),
+    addFile: (path) => studio.add({ path: String(path) }),
+    async chooseFile() {
+      const choice = await dialog.showOpenDialog(win, { title: "选择视频", properties: ["openFile"], filters: [{ name: "视频", extensions }] });
+      return choice.canceled || !choice.filePaths[0] ? null : studio.add({ path: choice.filePaths[0] });
     },
-    async chooseCodingAgent(id, automatic = false) {
-      if (!["codex", "claude"].includes(id) || typeof automatic !== "boolean") {
-        throw new Error("无效的 Coding Agent");
-      }
-      if (automatic) await runtime.chooseCodingAgent(id, null);
-      else {
-        const choice = await dialog.showOpenDialog(win, { title: "选择 Coding Agent 的可执行文件", properties: ["openFile"] });
-        if (choice.canceled || !choice.filePaths[0]) return false;
-        await runtime.chooseCodingAgent(id, choice.filePaths[0]);
-      }
-      publish({ snapshot: runtime.snapshot() });
+    retry: (id) => studio.retry(id),
+    async remove(id) {
+      const song = studio.get(id);
+      const { response } = await dialog.showMessageBox(win, { type: "question", message: `删除「${song?.title}」？`, detail: "视频、谱和聊天会一起移到废纸篓。", buttons: ["移到废纸篓", "取消"], defaultId: 0, cancelId: 1 });
+      if (response !== 0) return false;
+      await shell.trashItem(studio.remove(id));
       return true;
     },
-    revealFile: (path) => shell.showItemInFolder(fileLocation(path)),
-    // 只开文档：脚本、应用这类双击会执行的不给开
-    openFile: async (path) => {
-      const full = fileLocation(path);
-      if (!DOCUMENT.test(full)) throw new Error("这种文件请在文件管理器里打开");
-      const error = await shell.openPath(full);
-      if (error) throw new Error(error);
-    },
-    fileThumbnail: async (path) => {
-      const full = fileLocation(path);
-      if (process.platform === "linux") return null;
-      return nativeImage.createThumbnailFromPath(full, { width: 240, height: 240 }).then((image) => image.isEmpty() ? null : image.toDataURL(), () => null);
-    },
-    async chooseWorkspace(sessionId, asDefault = false) {
-      if (typeof asDefault !== "boolean") throw new Error("无效的选项");
-      const choice = await dialog.showOpenDialog(win, {
-        title: asDefault ? "新会话默认的工作目录" : "这个会话的工作目录", properties: ["openDirectory", "createDirectory"],
-      });
-      if (choice.canceled || !choice.filePaths[0]) return null;
-      return asDefault ? runtime.actions.setDefaultWorkspace(choice.filePaths[0]) : runtime.actions.setWorkspace(choice.filePaths[0], sessionId);
-    },
-    async chooseFiles(sessionId) {
-      const choice = await dialog.showOpenDialog(win, { title: "附加文件", properties: ["openFile", "multiSelections"] });
-      if (choice.canceled || !choice.filePaths.length) return [];
-      return runtime.actions.attach(choice.filePaths, sessionId);
-    },
-    attach: (paths, sessionId) => runtime.actions.attach(paths, sessionId),
-    async chooseVault() {
-      const choice = await dialog.showOpenDialog(win, { title: "选择 Obsidian vault 文件夹", properties: ["openDirectory"] });
-      if (choice.canceled || !choice.filePaths[0]) return null;
-      await runtime.actions.mcpPreset("obsidian", { vault: choice.filePaths[0] });
-      return choice.filePaths[0];
-    },
-    setNotifications(enabled) {
-      if (typeof enabled !== "boolean") throw new Error("无效的通知选项");
-      notifications = enabled && Notification.isSupported();
-      return notifications;
-    },
+    editNote: (id, note, change) => studio.editNote(id, note, change),
+    undo: (id) => studio.undoEdit(id),
+    say: (id, text, bars) => studio.say(id, String(text), bars ?? undefined),
+    stop: (id) => studio.stopTalking(id),
+    copyText: (id) => clipboard.writeText(studio.text(id)),
   };
-  for (const [name, action] of Object.entries(handlers)) {
-    ipcMain.handle(`komo:${name}`, async (event, ...args) => {
-      if (!fromDesktop(event)) throw new Error("操作只在 Komo 窗口可用");
-      try {
-        return { ok: true, value: await action(...args) };
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
-      }
-    });
-  }
-
-  ipcMain.on("komo:subscribe", (event) => {
-    if (!fromDesktop(event)) return;
-    subscribed = true;
-    publish({ snapshot: runtime.snapshot() });
-    if (!running) {
-      running = true;
-      void runtime.run().catch(showError);
+  ipcMain.handle("komo:call", async (event, name, args) => {
+    try {
+      if (event.senderFrame?.url !== pageUrl || !Object.hasOwn(actions, name)) throw new Error("不支持的操作");
+      return { ok: true, value: await actions[name](...args) };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
-
-  runtime.on((event) => {
-    if (event.type === "turn_start" && event.due && notifications && !win?.isFocused()) {
-      new Notification({ title: "Komo 定时任务", body: event.due.task.prompt }).show();
-    }
-    if (event.type === "brief" && notifications && !win?.isFocused()) {
-      new Notification({ title: "今天的简报", body: event.count > 1 ? `${event.title}，还有 ${event.count - 1} 条` : event.title }).show();
-    }
-    publish(event.type === "state" ? { snapshot: runtime.snapshot() } : { event });
-  });
+  studio.on("change", (id) => publish({ type: "change", id }));
+  studio.on("draft", (id, text) => publish({ type: "draft", id, text }));
+  studio.on("loop", (id, bars) => publish({ type: "loop", id, bars }));
 }
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 720,
-    minHeight: 520,
-    title: "Komo",
-    icon: appIcon,
-    titleBarStyle: isMac ? "hiddenInset" : "hidden",
-    trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
-    titleBarOverlay: isMac ? undefined : { height: frameHeight, color: "#00000000", symbolColor: "#f5f5f5" },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121211" : "#f5f4f1",
-    autoHideMenuBar: !isMac,
-    show: false,
-    webPreferences: {
-      preload: join(here, "preload.cjs"),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-    },
+    width: 1440, height: 900, minWidth: 980, minHeight: 600, title: "Komo", icon: appIcon,
+    titleBarStyle: isMac ? "hiddenInset" : "default", trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121211" : "#f5f4f1", autoHideMenuBar: !isMac, show: false,
+    webPreferences: { preload: join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   const window = win;
   window.once("ready-to-show", () => window.show());
-  window.on("close", (event) => {
-    if (isMac && !quitting) {
-      event.preventDefault();
-      window.hide();
-    }
-  });
-  window.on("closed", () => { win = undefined; subscribed = false; });
-
-  const page = window.webContents;
-  page.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) subscribed = false;
-  });
-  page.on("will-navigate", (event) => event.preventDefault());
-  page.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(console.error);
-    return { action: "deny" };
-  });
+  window.on("close", (event) => { if (isMac && !quitting) { event.preventDefault(); window.hide(); } });
+  window.on("closed", () => { win = undefined; });
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   return window.loadURL(pageUrl);
 }
-
-function showWindow() {
-  if (!win || win.isDestroyed()) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-}
+const showWindow = () => { if (win?.isMinimized()) win.restore(); win?.show(); };
 
 app.on("activate", showWindow);
 app.on("second-instance", showWindow);
 app.on("window-all-closed", () => { if (!isMac) app.quit(); });
-app.on("before-quit", (event) => {
-  if (quitting || !runtime) return;
-  event.preventDefault();
-  quitting = true;
-  const timeout = setTimeout(() => app.exit(0), 3000);
-  void runtime.close().catch(console.error).finally(() => {
-    clearTimeout(timeout);
-    app.exit(0);
-  });
-});
+app.on("before-quit", () => { quitting = true; studio?.close(); codex?.close(); });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => app.quit());
 
 async function start() {
   await app.whenReady();
-  protocol.handle("komo", serveAsset);
+  protocol.handle("komo", serve);
   if (isMac) {
     app.dock.setIcon(appIcon);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -237,23 +134,17 @@ async function start() {
       { label: "显示", submenu: [{ role: "togglefullscreen" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
       { role: "windowMenu" },
     ]));
-  } else {
-    const syncButtons = () => win?.setTitleBarOverlay({
-      height: frameHeight, color: "#00000000", symbolColor: nativeTheme.shouldUseDarkColors ? "#ecebe6" : "#151514",
-    });
-    nativeTheme.on("updated", syncButtons);
-  }
-  try {
-    process.loadEnvFile(join(root, ".env"));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
   }
   register();
-  const { createDesktopRuntime } = await import("../src/surfaces/desktop/runtime.ts");
-  runtime = await createDesktopRuntime(app.getPath("userData"), (url) => session.defaultSession.resolveProxy(url));
-  wireRuntime();
+  const [{ Studio, analyzeVideo }, { Codex }, media, { loadShellPath }] = await Promise.all(
+    ["studio", "codex", "media", "shell-path"].map((m) => import(`../src/${m}.ts`)));
+  await loadShellPath();
+  const data = app.getPath("userData");
+  codex = new Codex(data);
+  studio = new Studio(join(data, "songs"), { ask: codex.ask, media, analyze: analyzeVideo });
+  wire(media.VIDEO_EXTENSIONS);
   await createWindow();
 }
 
-if (app.requestSingleInstanceLock()) void start().catch(showError);
+if (app.requestSingleInstanceLock()) void start().catch((error) => { dialog.showErrorBox("Komo 无法运行", String(error?.message ?? error)); app.exit(1); });
 else app.quit();

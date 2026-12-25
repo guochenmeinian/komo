@@ -1,40 +1,27 @@
 {
-  "name": "komo-core",
-  "version": "0.0.1",
+  "name": "komo-music",
+  "version": "0.1.0",
   "private": true,
-  "description": "komo core：从头写的个人助手 harness",
+  "description": "Komo：看视频扒吉他谱的音乐助手",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "chat": "node --env-file-if-exists=.env --import tsx src/surfaces/cli.ts",
-    "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit -p .",
-    "mcp:check": "node --env-file-if-exists=.env --import tsx src/mcp/check.ts",
-    "obs:up": "docker compose up -d --wait",
-    "obs:down": "docker compose down",
-    "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
-    "web": "node --env-file-if-exists=.env --import tsx src/surfaces/web.ts",
     "desktop": "electron electron/main.mjs",
-    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-path=web --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
-    "desktop:obs": "npm run obs:up && npm run desktop --"
+    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "0.84.2",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@opentelemetry/api": "~1.9.1",
-    "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
-    "@opentelemetry/resources": "^2.12.1",
-    "@opentelemetry/sdk-trace-base": "^2.12.1",
-    "@opentelemetry/sdk-trace-node": "^2.12.1"
+    "@openai/codex": "^0.180.0",
+    "tsx": "^4.19.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "electron": "^45.7.0",
-    "tsx": "^4.19.0",
     "typescript": "^5.9.0"
   }
 }
