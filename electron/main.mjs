@@ -247,6 +247,16 @@ function createWindow() {
   window.on("closed", () => { win = undefined; subscribed = false; });
 
   const page = window.webContents;
+  // Explicit renderer reload only. Saving a file must never steal focus or stop a turn.
+  if (process.argv.includes("--komo-dev")) {
+    page.on("before-input-event", (event, input) => {
+      if (input.type === "keyDown" && !input.isAutoRepeat && (isMac ? input.meta : input.control)
+          && input.shift && input.code === "KeyR") {
+        event.preventDefault();
+        page.reloadIgnoringCache();
+      }
+    });
+  }
   page.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) subscribed = false;
   });

@@ -17,7 +17,7 @@
     "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
     "web": "node --env-file-if-exists=.env --import tsx src/surfaces/web.ts",
     "desktop": "electron electron/main.mjs",
-    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-path=web --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
+    "desktop:dev": "electron electron/main.mjs --komo-dev",
     "desktop:obs": "npm run obs:up && npm run desktop --",
     "app": "node scripts/make-app.mjs"
   },

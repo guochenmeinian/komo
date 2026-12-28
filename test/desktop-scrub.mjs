@@ -55,7 +55,9 @@ async function exercise(wc) {
   await js("v.pause()");
   await sleep(100);
   assert.ok(await js('document.querySelector(".finger:not([hidden])").textContent === document.querySelector(".sounding").textContent'));
-  await js('document.querySelector("#askKomo").click(); document.querySelector("#sheet").click()');
+  await js('document.querySelector("#askKomo").click()');
+  await until('document.querySelector("#chat").offsetWidth > 0');
+  await js('document.querySelector("#sheet").click()');
   await until('!!document.querySelector("[data-bar]")');
   await sleep(250);
   const first = await box('[data-bar="1"] .hit'), second = await box('[data-bar="2"] .hit');
@@ -100,6 +102,7 @@ async function exercise(wc) {
   await checkCursor();
   assert.equal((await box("#chat")).width, 0);
   await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"e",metaKey:true,bubbles:true}))');
+  await until('document.querySelector("#chat").offsetWidth > 0');
   assert.ok((await box("#chat")).width > chat.width + 90);
   await checkCursor();
   assert.ok(await js("v.paused && Math.abs(v.currentTime - 28) < 2"));

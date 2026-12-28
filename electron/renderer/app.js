@@ -5,6 +5,7 @@ import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFil
 import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 import { renderBrief } from "./brief.js";
+import { transition } from "./drawer.js";
 import { createSongs, isVideoLink } from "./songs.js";
 
 "use strict";
@@ -1576,7 +1577,7 @@ $("panelBack").onclick = () => {
   switchTab("home");
   document.querySelector(".computer-action").focus();
 };
-$("libraryToggle").onclick = () => $("sideToggle").click();
+$("libraryToggle").onclick = () => transition(() => $("sideToggle").click());
 $("sideToggle").onclick = () => setSide(app.classList.contains("side-closed"));
 $("toggleSidebar").onclick = () => { closeMenus(); setSide(app.classList.contains("side-closed")); $("more").focus(); };
 const search = $("search");

@@ -66,12 +66,7 @@
           <button id="songRedo" class="icon-btn" type="button" title="Transcribe again" aria-label="Transcribe again"><i data-icon="refresh" data-size="15"></i></button>
           <button id="songUndo" class="icon-btn" type="button" title="Undo edits (⌘Z)" aria-label="Undo edits"><i data-icon="undo" data-size="16"></i></button>
           <button id="songCopy" class="icon-btn" type="button" title="Copy tab" aria-label="Copy tab"><i data-icon="copy" data-size="15"></i></button>
-          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><svg class="buddy" viewBox="0 0 50 44" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M19 30q-2 5-6 9l-5-1m20-9 4 9 6-1M11 22Q5 24 3 17m34 6q6-1 7-8"/>
-            <g class="nod"><path fill="var(--app)" d="M8 19C6 6 20 5 31 7q13 2 7 14c-5 12-14 15-20 11Q9 26 8 19Z"/>
-            <path d="M9 18C7 0 35-2 38 15"/><path fill="var(--brand)" d="M6 15q-4 1-2 8t7 2l-1-10Zm30-2q6-3 6 5t-6 5Z"/>
-            <path class="eyes" d="M18 17v3m10-4v3"/><path d="M21 23q3 3 5-1"/></g>
-          </svg> Ask Komo</button>
+          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><img class="buddy" src="./komo.svg" alt=""> Ask Komo</button>
           <button id="songClose" class="icon-btn" type="button" title="Close score" aria-label="Close score"><i data-icon="x" data-size="17"></i></button>
         </span>
       </header>
@@ -83,6 +78,24 @@
           </div>
         </div>
       </div>
+      <section id="importIssue" aria-labelledby="issueTitle" hidden>
+        <div class="recovery">
+          <img src="./komo.svg" alt="">
+          <h2 id="issueTitle"></h2>
+          <p id="issueHint"></p>
+          <div class="recovery-actions">
+            <button type="button" id="useFile" class="btn primary"><i data-icon="folder" data-size="16"></i>Choose video</button>
+            <button type="button" id="useLink" class="btn secondary" aria-controls="linkForm" aria-expanded="false">Use another link</button>
+          </div>
+          <form id="linkForm" hidden>
+            <input id="newVideo" aria-label="YouTube link" placeholder="Paste a YouTube link" required autocomplete="off">
+            <button class="btn primary">Import</button>
+          </form>
+          <div id="linkError" role="alert"></div>
+          <button id="tryAgain" type="button" class="btn quiet"><i data-icon="refresh" data-size="14"></i>Retry</button>
+          <details id="issueDetails"><summary>Technical details</summary><pre id="issueMessage"></pre></details>
+        </div>
+      </section>
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>

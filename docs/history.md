@@ -13,7 +13,7 @@ npm run chat          # 命令行对话，模型和 Langfuse 读 .env；工作�
 npm run chat -- --continue   # 接着最近一个会话；--session <id> 接着指定会话
 npm run chat -- --mode ask   # 权限模式 ask / auto / full，默认 auto
 npm run desktop       # 启动 Electron 桌面端，继续最近的会话；--new 开新会话
-npm run desktop:dev   # 开发模式，保存源码后自动重开桌面端（macOS 已验证）
+npm run desktop:dev   # 开发模式，保存源码不重启
 npm run desktop:obs   # 等 Docker 里的 Langfuse 健康检查通过后，再打开桌面端
 npm run web           # 网页 http://localhost:3300，默认接着最近一个会话；--new 开新会话，KOMO_PORT 换端口
 npm test
@@ -84,7 +84,7 @@ Electron IPC / Web HTTP                  定时任务 schedule.ts
 
 ## 桌面端
 
-开发时用 `npm run desktop:dev` 启动一次，保存 `electron/`、`src/` 或 `web/` 的源码后会自动重开。重启会结束正在进行的回合，已经保存的会话会保留。在启动终端按 `Ctrl+C` 停止监听并退出桌面端。
+开发时用 `npm run desktop:dev` 启动。保存源码不会打断正在使用的窗口。要加载最新界面，先保存草稿，按 ⌘⇧R（Windows 和 Linux 用 Ctrl+Shift+R）手动刷新。刷新会重建界面，停止当前视频播放。主进程或 preload 的修改需要手动重启。
 
 桌面窗口从 Electron 加载本地界面资源。渲染进程通过 preload 发送消息和操作，主进程直接订阅 Komo 核心的事件。桌面和网页都可以在任务运行或等待确认时切换会话。左侧会话显示进行中、排队或待确认状态。执行器一次处理一轮，其他会话提交的消息按各自的会话排队。桌面端与命令行、网页共用会话目录，Langfuse 会话标记为 `desktop:<会话 id>`。
 

@@ -44,7 +44,7 @@
 .app.has-song .chat { flex: none; width: min(var(--score-chat-width, 370px), calc(100vw - 390px)); }
 [data-shell="darwin"] .app.has-song.side-closed .chat-head { padding-inline-start: 12px; }
 .app.has-song .chat-head { padding-inline: 12px; gap: 6px; }
-.app.has-song .chat-head .avatar { display: none; }
+.app.has-song .chat-head :is(.avatar, .head-start, #sessionId) { display: none; }
 .app.has-song .model-pill { max-width: 128px; padding: 0 8px; }
 .app.has-song .dock { padding-inline: 12px; }
 .app.has-song .log { padding-inline: 14px; }
@@ -140,16 +140,9 @@
   .controls { gap: 6px; padding-inline: 12px; }
 }
 
-/* A headphone-wearing pick keeps the assistant in reach without a sidebar. */
 #libraryToggle { flex: none; }
 #askKomo { background: none; font-weight: 550; }
-.buddy { width: 38px; height: 34px; color: var(--ink); overflow: visible; }
-.buddy .nod { transform-origin: 24px 31px; transition: transform .18s ease-out; }
-#askKomo:hover .nod { transform: rotate(-12deg) translateY(-2px); }
-@media (prefers-reduced-motion: no-preference) {
-  .playing #askKomo:not(:hover) .nod { animation: nod var(--tempo, .65s) ease-in-out infinite; }
-  @keyframes nod { 50% { transform: rotate(5deg) translateY(2px); } }
-}
+.buddy { width: 24px; height: 24px; }
 .stage .watch:has(#board:not([hidden])) { display: grid; grid-template-columns: 1.13fr 1fr; height: clamp(190px, min(40vh, 30cqw), 460px); gap: 3cqw; }
 .stage.following .watch { height: clamp(190px, min(46vh, 28cqw), 470px); }
 .stage .watch:has(#board:not([hidden])) video { width: 100%; max-width: none; min-height: 0; border-radius: 17px; background: transparent; }
@@ -230,4 +223,36 @@
     .following .watch:has(#board:not([hidden])) { height: auto; }
     .following #neck { height: 68px; }
   }
+}
+
+/* Keep recovery actions in the workspace, with diagnostics opt-in. */
+.stage:has(#importIssue:not([hidden])) :is(#songRedo, #songUndo, #songCopy) { display: none; }
+#importIssue { display: grid; flex: 1 0 auto; place-items: center; padding: 26px 22px 10vh; }
+.recovery { text-align: center; max-width: min(420px, 88cqw); min-width: 0; }
+.recovery img { width: 64px; height: 64px; box-shadow: 0 3px 16px var(--ink-a6); border-radius: 25%; }
+.recovery h2 { font-size: clamp(20px, 3cqw, 26px); line-height: 1.24; font-weight: 550; letter-spacing: -.035em; margin: 20px 0 10px; }
+.recovery p { margin: auto; color: var(--ink-2); font-size: 14px; line-height: 1.6; max-width: 340px; text-wrap: balance; }
+.recovery-actions, #linkForm, .recovery .btn { display: flex; gap: 8px; align-items: center; justify-content: center; }
+.recovery-actions { margin: 22px auto 0; flex-wrap: wrap; }
+#linkForm { margin-top: 16px; }
+#newVideo { color: var(--ink); flex: 1; min-width: 0; background: var(--composer); border: 1px solid var(--edge); border-radius: 12px; font-size: 14px; padding: 10px 12px; }
+#linkError { color: var(--danger); font-size: 13px; margin-top: 6px; }
+#tryAgain { margin: 10px auto; color: var(--ink-2); font-size: 13px; }
+.recovery details, .jobs details { font-size: 12px; color: var(--ink-2); }
+.recovery summary, .jobs summary { cursor: pointer; }
+.recovery pre, .jobs pre { font: 12px/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; text-align: left; max-height: 150px; overflow: auto; background: var(--ink-a4); border-radius: 10px; padding: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .app.has-song .chat { view-transition-name: assistant; }
+  .app.has-song #stage { view-transition-name: score; }
+  ::view-transition-group(*) { animation-duration: 220ms; animation-timing-function: cubic-bezier(.22,.78,.24,1); }
+  ::view-transition-new(assistant):only-child { animation: 230ms slide-chat cubic-bezier(.16,.84,.3,1) both; }
+  ::view-transition-old(assistant):only-child { animation: 175ms slide-chat ease-in reverse both; }
+  ::view-transition-old(score), ::view-transition-new(score) { animation-duration: 180ms; }
+  @keyframes slide-chat { from { opacity: 0; transform: translateX(54px); } }
+  @keyframes enter-score { from { opacity: 0; transform: translateY(12px); } }
+  .recovery, #linkForm, .recovery details[open] pre, #practiceOptions { animation: enter-score .25s ease-out; }
+  .stage button, .buddy { transition: transform .16s ease-out, background-color .16s, color .16s; }
+  #askKomo:hover .buddy { transform: rotate(-7deg) scale(1.08); }
+  .stage button:active:not(:disabled) { transform: scale(.95); }
+  .switcher button { transition: background-color .2s, box-shadow .2s; }
 }

@@ -1,7 +1,7 @@
 // 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
 import { bindLive } from "./live.js";
 import { bindScrubber } from "./scrubber.js";
-import { bindDrawer } from "./drawer.js";
+import { bindDrawer, transition } from "./drawer.js";
 import { createPractice } from "./practice.js";
 import { barStart, beatAt, TabView, timeAt } from "./tab.js";
 
@@ -36,7 +36,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     const following = available && follow;
     $("views").hidden = $("board").hidden = !available;
     $("lane").hidden = !following;
-    $("tab").hidden = following;
+    $("tab").hidden = following || !song?.score;
     $("stage").classList.toggle("following", following);
     $("follow").setAttribute("aria-pressed", following);
     $("sheet").setAttribute("aria-pressed", !following);
@@ -44,13 +44,17 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     else if (song?.score) tab.draw(song.score);
     tick();
   }
-  $("follow").onclick = () => { follow = true; view(); $("lane").focus(); };
-  $("sheet").onclick = () => {
-    follow = false;
-    view();
-    $("tab").focus();
-    tab.reveal();
-  };
+  function switchView(next) {
+    if (follow === next) return;
+    transition(() => {
+      follow = next;
+      view();
+      $(follow ? "lane" : "tab").focus({ preventScroll: true });
+      if (!follow) tab.reveal();
+    });
+  }
+  $("follow").onclick = () => switchView(true);
+  $("sheet").onclick = () => switchView(false);
   const report = () => { if (session) void ask("songShown", session, current, bars).catch(() => {}); };
   function setBars(next) {
     bars = next;
@@ -123,6 +127,13 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     video.pause(); video.removeAttribute("src"); video.load();
     live.configure(null);
     firstView = follow = true;
+    $("importIssue").hidden = true;
+    $("issueDetails").open = false;
+    $("issueMessage").textContent = "";
+    $("linkForm").hidden = true;
+    $("linkForm").reset();
+    $("linkError").textContent = "";
+    $("useLink").setAttribute("aria-expanded", "false");
     tab.clear(); song = null; current = id;
     if (id) makeRoom(); else if (hadSong) restoreRoom();
     setBars(null);
@@ -177,7 +188,8 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("play").closest(".controls").hidden = !song?.hasVideo && !song?.score;
     if (!song) { view(); $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
     const s = song.score;
-    $("songTitle").textContent = $("songTitle").title = song.title;
+    const fallback = { "YouTube 视频": "YouTube video", "正在读取视频…": "Reading video…" };
+    $("songTitle").textContent = $("songTitle").title = Object.hasOwn(fallback, song.title) ? fallback[song.title] : song.title;
     $("songFacts").textContent = $("songFacts").title = s?.key ? `${Math.round(s.bpm)} BPM · ${s.beatsPerBar} beats/bar · ${s.key} · ${s.capo ? `Capo ${s.capo}` : "No capo"}` : "";
     $("songRedo").disabled = !song.hasVideo || [song.video, song.chords, song.tab].some((j) => j.state === "running");
     $("songUndo").disabled = !song.canUndo; $("songCopy").disabled = !s?.notes.length;
@@ -189,7 +201,6 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     }
     const focusLane = firstView && app.classList.contains("score-focus");
     firstView = false;
-    $("stage").style.setProperty("--tempo", 60 / (s?.bpm || 96) / Number($("speed").value) + "s");
     live.configure(s);
     live.range(bars);
     if (!s) tab.clear();
@@ -205,14 +216,72 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   }
   const working = () => song && [song.video, song.chords, song.tab].some((j) => j.state === "running");
   setInterval(() => { if (working()) jobs(); }, 1000);
+  $("useFile").onclick = () => $("addSong").click();
+  $("useLink").onclick = () => {
+    const form = $("linkForm");
+    form.hidden = !form.hidden;
+    $("useLink").setAttribute("aria-expanded", !form.hidden);
+    $("linkError").textContent = "";
+    if (!form.hidden) $("newVideo").focus();
+  };
+  $("linkForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const url = $("newVideo").value.trim(), id = current;
+    if (!isVideoLink(url)) {
+      $("linkError").textContent = "Enter a YouTube video link.";
+      return;
+    }
+    const button = event.currentTarget.querySelector("button");
+    button.disabled = true;
+    try {
+      await link(url, session);
+    } catch {
+      if (current === id) $("linkError").textContent = "Couldn’t open that link. Check the URL and try again.";
+    } finally { button.disabled = false; }
+  };
+  $("tryAgain").onclick = async () => {
+    $("tryAgain").disabled = true;
+    try { await run("songRetry", song.id); }
+    finally { $("tryAgain").disabled = false; }
+  };
   function jobs() {
-    const names = { video: song.source.kind === "youtube" ? "Download" : "Import", chords: "Chords", tab: "Tab" };
+    const youtube = song.source.kind === "youtube";
+    const names = { video: youtube ? "Download" : "Import", chords: "Chords", tab: "Tab" };
     const list = Object.keys(names).map((k) => [names[k], song[k]]);
     const failed = list.some(([, j]) => j.state === "error"), running = working();
-    $("jobs").hidden = !failed && !running;
-    $("jobs").replaceChildren(...list.filter(([, j]) => j.state !== "waiting").map(([name, j]) => el("span", `job ${j.state}`,
-      j.state === "done" ? `${name} ✓` : j.state === "error" ? `${name}: ${j.error}` : `${name}${j.progress ? ` ${Math.round(j.progress)}%` : "…"}${waited(j)}`)));
-    if (failed && !running) { const b = el("button", "btn quiet", "Retry"); b.type = "button"; b.onclick = () => run("songRetry", song.id); $("jobs").append(b); }
+    const blocked = !song.hasVideo && !song.score && song.video.state === "error";
+    $("importIssue").hidden = !blocked;
+    $("practiceSong").hidden = $("remindSong").hidden = blocked;
+    $("jobs").hidden = blocked || (!failed && !running);
+    if (blocked) {
+      $("welcomeTitle").textContent = "换个视频试试？";
+      $("practiceTip").textContent = "告诉我曲名或演奏者，我可以帮你找其他版本。";
+      const error = song.video.error || "";
+      const verify = youtube && /not a bot|confirm you.re|sign in to confirm/i.test(error);
+      $("issueTitle").textContent = verify ? "YouTube needs verification" : "Couldn’t open this video";
+      $("issueHint").textContent = verify
+        ? "Komo couldn’t access this video. Choose a local copy or try a different link."
+        : youtube ? "Check that the video is public, or choose a local copy." : "Check that the file is still available, or choose another video.";
+      $("issueMessage").textContent = error;
+      $("issueDetails").hidden = !error;
+      return;
+    }
+    const items = list.filter(([, j]) => j.state !== "waiting").map(([name, j]) => {
+      if (j.state === "error") {
+        const detail = el("details", "job");
+        detail.append(el("summary", null, name + " unavailable"), el("pre", null, j.error));
+        return detail;
+      }
+      return el("span", "job " + j.state, j.state === "done" ? name + " ✓" :
+        name + (j.progress ? " " + Math.round(j.progress) + "%" : "…") + waited(j));
+    });
+    $("jobs").replaceChildren(...items);
+    if (failed && !running) {
+      const b = el("button", "btn quiet", "Retry");
+      b.type = "button";
+      b.onclick = () => run("songRetry", song.id);
+      $("jobs").append(b);
+    }
   }
 
   // ── 播放 ──
@@ -275,7 +344,11 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     }
     if (!video.paused) animation = requestAnimationFrame(frame);
   };
-  function playIcon() { const p = video.paused; $("stage").classList.toggle("playing", !p); $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "Play" : "Pause"); }
+  function playIcon() {
+    const paused = video.paused;
+    $("play").replaceChildren(icon(paused ? "play" : "pause", 15));
+    $("play").setAttribute("aria-label", paused ? "Play" : "Pause");
+  }
   video.addEventListener("play", () => { playIcon(); cancelAnimationFrame(animation); frame(); });
   video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
@@ -302,9 +375,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (!$("tab").hidden) tab.reveal();
   }
   const scrub = bindScrubber({ slider: $("seek"), video, render: tick, commit: seekTo, play });
-  video.addEventListener("ratechange", () => {
-    $("stage").style.setProperty("--tempo", 60 / (song?.score?.bpm || 96) / video.playbackRate + "s");
-  });
+
   $("speed").onchange = (e) => { practice.selection(bars); video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
   $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
 
@@ -398,5 +469,6 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     },
   });
   const ready = load().catch((error) => toast(error.message));
-  return { drawer, updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url, where) => ask("songAdd", url, where).then((id) => added(id, where)) };
+  const link = (url, where) => ask("songAdd", url, where).then((id) => added(id, where));
+  return { drawer, updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link };
 }

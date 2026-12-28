@@ -41,7 +41,7 @@ npm run app
 | 命令 | 用途 |
 |---|---|
 | `npm run desktop` / `web` / `chat` | 桌面端 / 网页（`localhost:3300`）/ 命令行 |
-| `npm run desktop:dev` | 保存源码后自动重开 |
+| `npm run desktop:dev` | 保存不重启，按 ⌘⇧R 或 Ctrl+Shift+R 手动刷新界面 |
 | `npm run obs:up` | 用 Docker 启动 Langfuse（`localhost:3200`） |
 | `npm run mcp:check -- <名字>` | 检查一个 MCP 服务能否连上 |
 | `npm test` / `npm run typecheck` | 测试 / 类型检查 |
