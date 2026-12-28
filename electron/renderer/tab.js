@@ -35,8 +35,53 @@ export class TabView {
         if (isIntersecting) this.populate(target);
       }
     }, { root, rootMargin: "650px 0px" });
-    new ResizeObserver(() => { if (this.score && this.layout() !== this.perLine) this.draw(this.score); }).observe(root);
+    // Capture visibility before reflow. Measuring the old SVG at its new width
+    // would lose the playhead when closing the drawer doubles the row height.
+    this.followResize = true;
+    this.visibility = new IntersectionObserver((entries) => {
+      this.followResize = entries.at(-1).isIntersecting;
+    }, { root });
+    new ResizeObserver(() => {
+      if (!this.score) return;
+      if (this.layout() !== this.perLine) this.draw(this.score);
+      if (this.followResize) this.reveal();
+    }).observe(root);
+    const barAt = (target) => {
+      const data = target?.closest("[data-bar], [data-pick]")?.dataset;
+      return data && Number(data.bar ?? data.pick);
+    };
+    let drag, dragged = false;
+    root.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      drag = null;
+      dragged = false;
+      const start = barAt(e.target);
+      if (start != null) drag = { start, id: e.pointerId, previous: this.bars };
+    });
+    root.addEventListener("pointermove", (e) => {
+      if (drag?.id !== e.pointerId || !(e.buttons & 1)) return;
+      const end = barAt(document.elementFromPoint(e.clientX, e.clientY));
+      if (end == null || end === drag.end || (!dragged && end === drag.start)) return;
+      if (!dragged) root.setPointerCapture(e.pointerId);
+      dragged = true;
+      drag.end = end;
+      this.range({ from: Math.min(drag.start, end), to: Math.max(drag.start, end) });
+    });
+    const finish = (e) => {
+      if (drag?.id !== e.pointerId) return;
+      const { previous } = drag;
+      drag = null;
+      if (!dragged) return;
+      if (e.type === "pointerup") {
+        this.select(null);
+        this.on.pickRange(this.bars);
+      } else this.range(previous);
+    };
+    root.addEventListener("pointerup", finish);
+    root.addEventListener("pointercancel", finish);
+    root.addEventListener("lostpointercapture", finish);
     root.addEventListener("click", (e) => {
+      if (dragged && e.detail) return;
       const note = e.target.closest("[data-note]"), num = e.target.closest("[data-pick]"), bar = e.target.closest("[data-bar]");
       if (note) { this.select(Number(note.dataset.note), note); return; }
       this.select(null);
@@ -106,13 +151,13 @@ export class TabView {
         const label = String(fretOf(score, n)), cx = at(n.beat), cy = TOP + (n.string - 1) * GAP, half = label.length * 3.6 + 2;
         const note = svg("g", { "data-note": n.id, class: n.sure < 0.6 ? "note unsure" : "note" });
         note.append(svg("rect", { x: cx - half, y: cy - 6.5, width: half * 2, height: 13, rx: 3 }), svg("text", { x: cx, y: cy + 4, "text-anchor": "middle" }, label));
-        if (n.sure < 0.6) note.append(svg("title", {}, "这个音不太确定，听一下再核对"));
+        if (n.sure < 0.6) note.append(svg("title", {}, "Uncertain note. Check against the recording."));
         if (n.id === this.selected) { this.activeNote = note; note.classList.add("on"); }
         g.append(note);
       }
       el.append(g);
       const pick = svg("g", { "data-pick": bar, class: "pick" });
-      pick.append(svg("rect", { x, y: TOP + GAP * 5 + 10, width: 34, height: 16 }), svg("text", { x: x + 4, y: TOP + GAP * 5 + 22 }, bar), svg("title", {}, "选中这一小节；按住 Shift 选到这里"));
+      pick.append(svg("rect", { x, y: TOP + GAP * 5 + 10, width: 34, height: 16 }), svg("text", { x: x + 4, y: TOP + GAP * 5 + 22 }, bar), svg("title", {}, "Select bar. Shift-click to extend the selection."));
       el.append(pick);
     }
   }
@@ -129,6 +174,8 @@ export class TabView {
     for (const el of this.root.querySelectorAll(".bar")) { const b = Number(el.dataset.bar); el.classList.toggle("picked", !!this.bars && b >= this.bars.from && b <= this.bars.to); }
   }
 
+  reveal() { this.followResize = true; this.head?.parentNode?.scrollIntoView({ block: "nearest", behavior: "instant" }); }
+
   cursor(time, follow, position) {
     this.lastTime = time;
     if (!this.score || !this.lines.length) return;
@@ -142,6 +189,7 @@ export class TabView {
     if (this.head.parentNode !== line.el) {
       this.populate(line.el);
       line.el.append(this.head);
+      this.visibility.observe(this.head);
       if (follow) line.el.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   }

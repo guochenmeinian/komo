@@ -1399,6 +1399,7 @@ function onEvent(e, replay = false) {
       return;
     }
     case "approval": {
+      if (!replay) songs.drawer.show(true, false);
       closeText();
       const card = approvalCard(e);
       if (card._step) {
@@ -1480,6 +1481,7 @@ $("composer").addEventListener("submit", async (e) => {
 
 /** 放进输入框，等人改完再发 */
 function fillInput(text) {
+  songs.drawer.show(true, false);
   input.value = input.value ? `${input.value}\n${text}` : text;
   grow();
   input.focus();
@@ -1633,6 +1635,9 @@ document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
+  if (mod && e.key.toLowerCase() === "e" && app.classList.contains("has-song")) {
+    e.preventDefault(); songs.drawer.toggle(); return;
+  }
   if (mod && e.key.toLowerCase() === "t") { e.preventDefault(); newSession(); }
   else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setSide(true); $("search").focus(); }
   else if (mod && e.key === "\\") { e.preventDefault(); setSide(app.classList.contains("side-closed")); }

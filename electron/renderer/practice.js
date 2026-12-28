@@ -1,4 +1,5 @@
 // 打卡和每日提醒分开保存。播放、选区和打开曲谱都不会自动打卡。
+const barLabel = (p) => p.from === p.to ? `Bar ${p.from}` : `Bars ${p.from}–${p.to}`;
 const label = (p) => `第 ${p.from === p.to ? p.from : p.from + "–" + p.to} 小节`;
 const summary = (p) => `${label(p)} · ${p.speed}× · 本周 ${p.count}/${p.goal} 天`;
 
@@ -42,12 +43,12 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
   function select(next) {
     bars = next;
     $("savePractice").disabled = !bars;
-    $("savePractice").textContent = song?.practice?.today ? "更新进度" : "打卡";
+    $("savePractice").textContent = song?.practice?.today ? "Update" : "Log practice";
     const p = song?.practice;
     $("practiceStatus").textContent = bars
-      ? `${label(bars)} · ${$("speed").value}×` + (p ? ` · 本周 ${p.count}/${p.goal} 天` : "")
-      : p ? "上次 " + summary(p) : "点小节号选择练习范围";
-    $("resumePractice").title = p ? "回到上次练习的" + label(p) : "";
+      ? `${barLabel(bars)} · ${$("speed").value}×` + (p ? ` · ${p.count}/${p.goal} days` : "")
+      : p ? `Last: ${barLabel(p)} · ${p.speed}× · ${p.count}/${p.goal} days` : "Drag across bars to loop";
+    $("resumePractice").title = p ? "Resume at " + barLabel(p) : "";
     $("practiceTip").textContent = bars
       ? `已选${label(bars)}，可以问我这里的指法或节奏。`
       : p?.tip ?? (song?.score ? "点小节号选择一段，按住 Shift 可以多选。" : "处理视频时，仍然可以继续聊天。");
@@ -55,8 +56,8 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
   function syncPlan() {
     const task = reminder(song?.id);
     $("stopPractice").hidden = !task;
-    $("dailyPractice").textContent = task ? "更新提醒" : "开启提醒";
-    $("planPractice").textContent = task?.enabled && task.schedule?.time ? "每天 " + task.schedule.time : "练习计划";
+    $("dailyPractice").textContent = task ? "Update reminder" : "Set reminder";
+    $("planPractice").textContent = task?.enabled && task.schedule?.time ? "Daily at " + task.schedule.time : "Plan";
     if (options.hidden) $("practiceTime").value = task?.schedule?.time || "20:00";
   }
   function draw(next) {
@@ -75,7 +76,7 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
     const id = song.id;
     try {
       await ask("songGoal", id, Number($("practiceGoal").value));
-      toast("已保存每周目标");
+      toast("Weekly goal saved");
     } catch (error) {
       if (song?.id === id) $("practiceGoal").value = String(song.weeklyGoal ?? song.practice?.goal ?? 3);
       toast(error.message);
@@ -90,17 +91,17 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
     if (!bars || !song) return;
     try {
       await ask("songPractice", song.id, bars, Number($("speed").value), Number($("practiceGoal").value));
-      toast("已保存练习进度，同一天只计一次");
+      toast("Progress saved. Each day counts once.");
     } catch (error) { toast(error.message); }
   };
   $("forgetPractice").onclick = async () => {
-    if (!confirm("清除这首歌的打卡和练习位置？每日提醒仍会保留。")) return;
+    if (!confirm("Clear practice history and position for this song? Daily reminders will stay on.")) return;
     try { await ask("songPractice", song.id, null); } catch (error) { toast(error.message); }
   };
   async function schedule(time) {
     try {
       await ask("songReminder", song.id, sessionId(), time);
-      toast(time ? `已设置每天 ${time} 提醒，可在自动化中管理` : "已取消每日提醒");
+      toast(time ? `Daily reminder set for ${time}` : "Daily reminder canceled");
     } catch (error) { toast(error.message); }
   }
   $("dailyPractice").onclick = () => schedule($("practiceTime").value);

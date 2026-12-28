@@ -58,40 +58,43 @@
       </div>
     </nav>
 
-    <section id="stage" class="stage" aria-label="曲谱" hidden>
+    <section id="stage" lang="en" class="stage" aria-label="Score" hidden>
       <header class="stage-head">
-        <h2 id="songTitle"></h2><span id="songFacts" class="facts"></span>
+        <div class="score-info"><h2 id="songTitle"></h2><span id="songFacts" class="facts"></span></div>
         <span class="icon-btns">
-          <button id="songRedo" class="icon-btn" type="button" title="重新扒谱" aria-label="重新扒谱"><i data-icon="refresh" data-size="15"></i></button>
-          <button id="songUndo" class="icon-btn" type="button" title="撤销改谱（⌘Z）" aria-label="撤销改谱"><i data-icon="undo" data-size="16"></i></button>
-          <button id="songCopy" class="icon-btn" type="button" title="复制文字谱" aria-label="复制文字谱"><i data-icon="copy" data-size="15"></i></button>
-          <button id="songClose" class="icon-btn" type="button" title="关上曲谱" aria-label="关上曲谱"><i data-icon="x" data-size="17"></i></button>
+          <button id="songRedo" class="icon-btn" type="button" title="Transcribe again" aria-label="Transcribe again"><i data-icon="refresh" data-size="15"></i></button>
+          <button id="songUndo" class="icon-btn" type="button" title="Undo edits (⌘Z)" aria-label="Undo edits"><i data-icon="undo" data-size="16"></i></button>
+          <button id="songCopy" class="icon-btn" type="button" title="Copy tab" aria-label="Copy tab"><i data-icon="copy" data-size="15"></i></button>
+          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><i data-icon="sparkle" data-size="14"></i> Ask Komo</button>
+          <button id="songClose" class="icon-btn" type="button" title="Close score" aria-label="Close score"><i data-icon="x" data-size="17"></i></button>
         </span>
       </header>
-      <div class="watch"><video id="video" preload="auto" playsinline></video><div class="now"><span id="nowChord"></span><small id="nextChord"></small></div></div>
+      <div class="watch"><video id="video" preload="auto" playsinline></video><div class="now"><small id="chordLabel">Now</small><span id="nowChord"></span><small id="nextChord"></small></div></div>
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>
-        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放位置">
+        <input id="seek" type="range" min="0" max="10000" value="0" aria-label="Playback position">
         <span id="clock"></span>
-        <select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
-        <button id="loopBars" class="mode-pill" type="button" hidden></button>
+        <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
       </div>
       <div id="practice" class="practice" hidden>
-        <button type="button" class="btn quiet" id="resumePractice">接着练</button>
+        <button type="button" class="btn quiet" id="resumePractice">Resume</button>
+        <button id="loopBars" class="mode-pill" type="button" title="Clear loop" hidden>Loop ×</button>
         <span id="practiceStatus" aria-live="polite"></span>
-        <button type="button" class="btn secondary" id="savePractice">打卡</button>
-        <button type="button" class="btn quiet" id="planPractice" aria-expanded="false" aria-controls="practiceOptions">练习计划</button>
+        <button type="button" class="btn secondary" id="savePractice">Log practice</button>
+        <button type="button" class="btn quiet" id="planPractice" aria-expanded="false" aria-controls="practiceOptions">Plan</button>
       </div>
       <div id="practiceOptions" class="practice" hidden>
-        <label>每周目标 <select id="practiceGoal" title="修改即保存"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select> 天/周</label>
-        <label>每天 <input id="practiceTime" type="time" value="20:00"></label>
-        <button type="button" id="dailyPractice" class="btn secondary">开启提醒</button>
-        <button type="button" id="stopPractice" class="btn quiet" hidden>取消提醒</button>
-        <button type="button" id="forgetPractice" class="btn quiet">清除打卡</button>
+        <label>Weekly goal <select id="practiceGoal" title="Saved automatically"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select> days</label>
+        <label>Daily at <input id="practiceTime" type="time" value="20:00"></label>
+        <button type="button" id="dailyPractice" class="btn secondary">Set reminder</button>
+        <button type="button" id="stopPractice" class="btn quiet" hidden>Cancel reminder</button>
+        <button type="button" id="forgetPractice" class="btn quiet">Clear progress</button>
       </div>
-      <div id="tab" class="tab" tabindex="0" aria-label="六线谱"></div>
+      <div id="tab" class="tab" tabindex="0" aria-label="Guitar tab"></div>
     </section>
+
+    <div id="chatGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize chat" aria-valuemin="310" aria-valuemax="620"></div>
 
     <main class="chat" id="chat">
       <header class="chat-head">
