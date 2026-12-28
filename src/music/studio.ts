@@ -1,4 +1,5 @@
 /** 曲库和任务。一首歌一个文件夹：song.json、video.mp4。和弦、六线谱各扒各的；助手通过 tools.ts 里的工具用它。 */
+import { recordPractice, progress, type Practice } from "./practice.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ export interface Song {
   /** 已经扒完的段，重试时只补没完成的 */
   segmentsDone: number[];
   canUndo?: boolean;
+  practice?: Practice;
   /** 在哪段对话里聊它 */
   sessionId?: string;
 }
@@ -61,11 +63,11 @@ export class Studio extends EventEmitter {
   get(id: string) { return this.songs.get(id); }
   list() {
     return [...this.songs.values()].sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab }) => ({ id, title, createdAt, duration, sessionId, busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
+      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice }) => ({ id, title, createdAt, duration, sessionId, practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
   }
   view(id: string) {
     const song = this.songs.get(id);
-    return song && { ...song, hasVideo: song.video.state === "done" };
+    return song && { ...song, practice: song.practice && progress(song.practice), hasVideo: song.video.state === "done" };
   }
   isBusy(id: string) { return this.running.has(id); }
 
@@ -275,6 +277,18 @@ export class Studio extends EventEmitter {
     const last = lastBar(score), { from, to } = bars;
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || from > last) throw new Error(`这首歌只有 1–${last} 小节`);
     return { from, to: Math.min(to, last) };
+  }
+
+  practice(id: string, bars: Bars | null, speed?: unknown, goal?: unknown) {
+    const song = this.need(id);
+    if (!bars) delete song.practice;
+    else {
+      if (!song.score) throw new Error("谱还没有出来");
+      const range = this.range(song.score, bars);
+      if (range.to !== bars.to) throw new Error("谱面已更新，请重新选择练习小节");
+      song.practice = recordPractice(song.practice, range, speed, goal);
+    }
+    this.save(song);
   }
 
   /** 让谱面循环几小节 */

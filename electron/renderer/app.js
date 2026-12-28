@@ -1133,6 +1133,7 @@ function renderSide() {
   renderApps();
   $("accountDot").hidden = !settings.attention();
   renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
+  songs.updatePlan(S.tasks, S.brief?.enabled);
   $("skillCount").textContent = S.skills.list.length || "";
   const settingsKey = JSON.stringify([S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id]);
   if (settings.isOpen && settingsKey !== lastSettingsKey) settings.render();

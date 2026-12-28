@@ -497,7 +497,11 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
     songPath: (id: string) => songs.studio.get(id)?.video.state === "done" ? songs.studio.path(id, "video.mp4") : undefined,
     songText: (id: string) => songs.studio.text(id),
     songTitle: (id: string) => songs.studio.get(id)?.title,
-    songRemove: (id: string) => songs.studio.remove(id),
+    songRemove: (id: string) => {
+      const dir = songs.studio.remove(id);
+      for (const task of app.scheduler.list()) if (task.practiceSongId === id) app.cancelTask(task.id);
+      return dir;
+    },
     async run() {
       // Restored messages can start before the window receives the first tool list.
       if (app.turns?.pending().some((row) => driverOf(row.engine) === "pi")) await initialTools;

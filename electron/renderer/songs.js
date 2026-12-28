@@ -1,4 +1,5 @@
 // 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
+import { createPractice } from "./practice.js";
 import { barStart, beatAt, TabView, timeAt } from "./tab.js";
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -27,11 +28,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     const label = bars && (bars.from === bars.to ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`);
     $("loopBars").hidden = $("barsChip").hidden = !bars;
     if (bars) { $("loopBars").textContent = `循环${label} ×`; $("barsChip").textContent = `${label} ×`; }
+    practice.selection(bars);
     report();
   }
 
   // ── 侧栏 ──
-  async function load() { all = await ask("songs"); drawList(); }
+  async function load() { all = await ask("songs"); drawList(); practice.library(all); }
   function drawList() {
     const q = $("search").value.normalize("NFKC").trim().toLowerCase();
     const words = q.split(/\s+/);
@@ -72,14 +74,14 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     show(id);
   }
   $("songChip").onclick = close;
-  function practice(remind) {
+  function draftPractice(remind) {
     if (!song) return;
     const range = bars ? `第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节` : "";
     const target = `《${song.title}》${range}（曲谱 ${song.id}）`;
     draft(remind ? `明晚 8 点提醒我练习${target}，留 20 分钟。` : `结合我的吉他水平，帮我安排今天练习${target}的步骤。`);
   }
-  $("practiceSong").onclick = () => practice(false);
-  $("remindSong").onclick = () => practice(true);
+  $("practiceSong").onclick = () => draftPractice(false);
+  $("remindSong").onclick = () => draftPractice(true);
   function show(id) {
     if (id === current) return;
     video.pause(); video.removeAttribute("src"); video.load();
@@ -120,6 +122,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
   }
 
   function draw() {
+    practice.draw(song);
     $("songContext").hidden = !song;
     if (song) $("songChip").textContent = "♫ " + song.title + " ×";
     app.classList.toggle("has-song", !!current);
@@ -249,6 +252,23 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     box.append(b);
     return box;
   }
+  const practice = createPractice({ $, el, ask, toast, sessionId, reload: load,
+    async resume(id, point) {
+      const where = session;
+      open(id);
+      await refresh();
+      if (where !== session || song?.id !== id || !song.score) return;
+      const score = song.score;
+      if (barStart(score, point.to) >= score.beats.length) return toast("谱面已更新，请重新选择小节");
+      setBars({ from: point.from, to: point.to });
+      $("speed").value = String(point.speed);
+      video.playbackRate = video.defaultPlaybackRate = point.speed;
+      const start = Math.max(0, timeAt(score.beats, barStart(score, point.from)));
+      video.currentTime = start;
+      tab.cursor(start, true);
+      $("tab").focus({ preventScroll: true });
+    },
+  });
   const ready = load().catch((error) => toast(error.message));
-  return { onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url, where) => ask("songAdd", url, where).then((id) => added(id, where)) };
+  return { updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url, where) => ask("songAdd", url, where).then((id) => added(id, where)) };
 }

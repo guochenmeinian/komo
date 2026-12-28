@@ -18,6 +18,7 @@ const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|od[tsp])$/i;
 const assets = new Map([
   ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
   ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
+  ["/practice.js", [join(renderer, "practice.js"), "text/javascript; charset=utf-8"]],
   ["/songs.js", [join(renderer, "songs.js"), "text/javascript; charset=utf-8"]],
   ["/tab.js", [join(renderer, "tab.js"), "text/javascript; charset=utf-8"]],
   ["/songs.css", [join(renderer, "songs.css"), "text/css; charset=utf-8"]],
@@ -159,7 +160,7 @@ function wireRuntime() {
     async songRemove(id) {
       const title = runtime.songTitle(id);
       if (title === undefined) return false;
-      const { response } = await dialog.showMessageBox(win, { type: "question", message: `删除「${title}」？`, detail: "视频和谱会一起移到废纸篓，对话会留着。", buttons: ["移到废纸篓", "取消"], defaultId: 0, cancelId: 1 });
+      const { response } = await dialog.showMessageBox(win, { type: "question", message: `删除「${title}」？`, detail: "视频、谱和练习记录会一起移到废纸篓，谱面设置的每日提醒会取消，对话会留着。", buttons: ["移到废纸篓", "取消"], defaultId: 0, cancelId: 1 });
       if (response !== 0) return false;
       await shell.trashItem(runtime.songRemove(id));
       return true;

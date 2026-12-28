@@ -172,3 +172,19 @@ test("共享曲谱时会话选区独立，关闭后不再隐式操作上次的�
   await assert.rejects(caller(studio)("song_read"), /no song is open/);
   assert.match(await caller(studio, "bbbbbbbb")("song_read"), /tab done/);
 });
+
+test("打卡跨会话恢复，重复打卡更新位置不加天，清除后不再召回", async (t) => {
+  const { studio, source, open } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+  const id = studio.add({ path: source }, "aaaaaaaa");
+  await studio.settled(id);
+  assert.throws(() => studio.practice(id, { from: 1, to: 999 }, 1, 3));
+  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2, 3));
+  studio.practice(id, { from: 1, to: 3 }, 0.5, 3);
+  studio.practice(id, { from: 5, to: 6 }, 0.75, 4);
+  const restored = open();
+  restored.show("bbbbbbbb", id);
+  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0.75x, this week 1\/4 days/);
+  assert.match(await caller(restored, "cccccccc")("song_list"), /today logged/);
+  restored.practice(id, null);
+  assert.equal(open().view(id)?.practice, undefined);
+});

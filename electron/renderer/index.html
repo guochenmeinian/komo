@@ -77,6 +77,19 @@
         <select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
         <button id="loopBars" class="mode-pill" type="button" hidden></button>
       </div>
+      <div id="practice" class="practice" hidden>
+        <button type="button" class="btn quiet" id="resumePractice">接着练</button>
+        <span id="practiceStatus" aria-live="polite"></span>
+        <button type="button" class="btn secondary" id="savePractice">打卡</button>
+        <button type="button" class="btn quiet" id="planPractice" aria-expanded="false" aria-controls="practiceOptions">练习计划</button>
+      </div>
+      <div id="practiceOptions" class="practice" hidden>
+        <label>打卡目标 <select id="practiceGoal" title="打卡时保存目标"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select> 天/周</label>
+        <label>每天 <input id="practiceTime" type="time" value="20:00"></label>
+        <button type="button" id="dailyPractice" class="btn secondary">开启提醒</button>
+        <button type="button" id="stopPractice" class="btn quiet" hidden>取消提醒</button>
+        <button type="button" id="forgetPractice" class="btn quiet">清除打卡</button>
+      </div>
       <div id="tab" class="tab" tabindex="0" aria-label="六线谱"></div>
     </section>
 
@@ -121,7 +134,10 @@
           <span class="avatar xl"></span>
           <h2>今天想做点什么？</h2>
         </div>
-        <section id="brief" class="brief" aria-label="每日简报" hidden></section>
+        <section id="todayCard" class="brief" aria-label="今天" hidden>
+          <div id="brief" aria-label="每日简报" hidden></div>
+          <section id="practiceHome" aria-label="练琴进度" hidden></section>
+        </section>
         <div id="setupSlot" class="pending column"></div>
         <div id="pending" class="pending column"></div>
         <form id="composer" class="composer column-dock">

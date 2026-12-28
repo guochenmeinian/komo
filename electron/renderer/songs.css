@@ -1,3 +1,12 @@
+.practice { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 16px; border-bottom:1px solid var(--edge); font-size:12px; color:var(--ink-2); }
+.practice .btn { padding:4px 8px; min-height:26px; font-size:12px; }
+.practice input, .practice select { color:var(--ink); background:var(--ink-a6); border:none; padding:4px; border-radius:6px; }
+#practiceStatus { flex:1; min-width:110px; }
+#resumePractice { color:var(--brand); }
+#todayCard #brief:not([hidden]) + #practiceHome { border-top:1px solid var(--edge); }
+.app.has-song #todayCard { display:none; }
+#practiceHome .brief-item { border:none; align-items:center; }
+#practiceHome progress { display:block; width:100%; height:5px; accent-color:var(--brand); margin-top:7px; }
 /* 曲谱：打开一首歌时，谱面在中间，对话靠右 */
 :root { --brand: #d97757; }
 [data-skin="daylight"] { --brand: #b9562f; }

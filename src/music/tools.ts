@@ -1,4 +1,5 @@
 /** 助手用的扒谱工具：交一个视频、看谱、改谱、循环、听原声。每个引擎都能用；谱面由界面画在对话旁边。 */
+import { practiceNote } from "./practice.js";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
@@ -23,7 +24,7 @@ const chordLine = (s: Score) => {
 export function openSong(studio: Studio, sessionId: string): string | undefined {
   const at = studio.showing(sessionId), song = at && studio.get(at.id);
   if (!song) return;
-  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
+  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${practiceNote(song.practice)}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
 }
 
 /** 谁在等扒谱的结果。用户这时又说了话，就别再等：先让助手听见，扒谱在后台照跑 */
@@ -117,7 +118,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
       name: "song_list", risk: "read",
       description: "List the songs in the user's tab library, newest first.",
       parameters: Type.Object({}),
-      run: () => studio.list().map((s) => `${s.id} ${JSON.stringify(s.title)} ${new Date(s.createdAt).toLocaleDateString("sv-SE")}${s.busy ? " in progress" : s.failed ? " unfinished" : ""}`).join("\n") || "(no songs yet)",
+      run: () => studio.list().map((s) => `${s.id} ${JSON.stringify(s.title)} ${new Date(s.createdAt).toLocaleDateString("sv-SE")}${s.busy ? " in progress" : s.failed ? " unfinished" : ""}${practiceNote(s.practice)}`).join("\n") || "(no songs yet)",
     }),
     defineTool({
       name: "song_read", risk: "read",
