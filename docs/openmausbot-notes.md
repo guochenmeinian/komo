@@ -1,6 +1,6 @@
 # OpenMausBot runtime 拆解
 
-OpenMausBot（`/Users/arist/Desktop/projects/OpenMausBot`，server 主体是 14.7k 行的 `server/index.ts` 加上它调用的小模块）把每个 bot 做成一个有自己线程、记忆、工具和定时任务的 agent，底层引擎是 Claude Code、Codex 或任意 ACP 命令行。下面按运行时、编排、主动触发、记忆、上下文五块记它怎么做，每块最后写 komo 照着做的简化版。路径都相对 OpenMausBot 仓库根目录，行号是大致位置。
+OpenMausBot（`../OpenMausBot`，server 主体是 14.7k 行的 `server/index.ts` 加上它调用的小模块）把每个 bot 做成一个有自己线程、记忆、工具和定时任务的 agent，底层引擎是 Claude Code、Codex 或任意 ACP 命令行。下面按运行时、编排、主动触发、记忆、上下文五块记它怎么做，每块最后写 komo 照着做的简化版。路径都相对 OpenMausBot 仓库根目录，行号是大致位置。
 
 ## 1. 一轮对话怎么跑
 

@@ -2,7 +2,7 @@
 
 重写 README 之前的完整说明，包括 v0–v6 每一版做了什么和真实运行记录。**部分细节已过时**，现状以 [README](../README.md) 和代码为准。
 
-Komo 是一套可接不同执行引擎的个人助手。Komo 管会话、收件箱、确认、记忆和定时任务，执行引擎负责一轮内的模型和工具循环。架构参考 OpenMausBot（拆解见 [openmausbot-notes.md](../openmausbot-notes.md)）。
+Komo 是一套可接不同执行引擎的个人助手。Komo 管会话、收件箱、确认、记忆和定时任务，执行引擎负责一轮内的模型和工具循环。架构参考 OpenMausBot（拆解见 [openmausbot-notes.md](openmausbot-notes.md)）。
 
 ## 开始
 
