@@ -129,7 +129,7 @@ export class Conversations {
     this.openSession(id);
   }
 
-  snapshot(o: { traceBase?: string; traceUp?: boolean } = {}) {
+  snapshot(o: { traceBase?: string; traceUp?: boolean; skipHistory?: boolean } = {}) {
     const app = this.app;
     const pending = app.turns?.pending() ?? [];
     const reviews = app.turns?.reviews() ?? [];
@@ -172,7 +172,7 @@ export class Conversations {
         ...r, events: app.turns!.events(r.sessionId, r.turnId),
       })),
       approvals: busy ? app.pendingApprovals : [],
-      live: busy ? this.live.slice() : [],
+      live: busy && !o.skipHistory ? this.live.slice() : [],
     };
   }
 }

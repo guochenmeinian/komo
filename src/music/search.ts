@@ -40,8 +40,9 @@ function share(wanted: string[], text: string) {
 
 /** 三种问法：照用户说的、看得见吉他的、画面里可能带谱的 */
 export function queries({ song, artist, version }: Wanted): string[] {
-  const name = [artist, song].filter(Boolean).join(" ");
-  return [...new Set([[name, version || "guitar live"].join(" "), `${name} guitar ${version ?? ""}`.trim(), `${name} guitar cover tab`])];
+  const name = [artist, song].map((v) => v?.trim()).filter(Boolean).join(" ");
+  version = version?.trim() || undefined;
+  return [...new Set([[name, version || (song ? "" : "guitar live")].join(" ").trim(), `${name} guitar ${version ?? ""}`.trim(), `${name} guitar cover tab`])];
 }
 
 export function rank(lists: Found[][], { song, artist, version = "" }: Wanted): Ranked[] {
@@ -64,4 +65,32 @@ export function rank(lists: Found[][], { song, artist, version = "" }: Wanted): 
   // 太长的扒不了，只有实在没有别的才给，让助手说得出为什么
   const short = all.filter((v) => !v.duration || v.duration <= MAX_SECONDS);
   return short.length ? short : all;
+}
+
+/** 首批可用结果到达后给其他问法一点时间。空列表不能掩盖网络错误。 */
+export async function searchVideos(wanted: Wanted, search: (q: string, signal: AbortSignal) => Promise<Found[]>,
+  signal?: AbortSignal, timeout = 15000, grace = 900): Promise<Ranked[]> {
+  signal?.throwIfAborted();
+  const stop = new AbortController();
+  const deadline = AbortSignal.timeout(timeout);
+  const combined = AbortSignal.any([stop.signal, deadline, ...(signal ? [signal] : [])]);
+  const questions = queries(wanted);
+  const lists: Found[][] = questions.map(() => []);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let failure: unknown;
+  try {
+    const attempts = questions.map(async (q, i) => {
+      try {
+        lists[i] = await search(q, combined);
+        if (!timer && lists[i].some((v) => v.duration && v.duration <= MAX_SECONDS))
+          timer = setTimeout(() => stop.abort(), grace);
+      } catch (error) { if (!combined.aborted) failure ??= error; }
+    });
+    await Promise.all(attempts);
+    signal?.throwIfAborted();
+    const found = rank(lists, wanted);
+    if (!found.length && deadline.aborted) throw new Error("YouTube 搜索超时，请检查网络或代理后重试");
+    if (!found.length && failure) throw failure;
+    return found;
+  } finally { clearTimeout(timer); }
 }

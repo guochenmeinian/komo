@@ -40,7 +40,7 @@ export function contextBreakdown(app: App, session = app.session, listed = app.t
   };
 }
 
-export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } = {}, session = app.session) {
+export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean; skipHistory?: boolean } = {}, session = app.session) {
   const v = session.view();
   const engine = app.engineFor(session);
   const { available, listed } = app.toolView(session);
@@ -63,7 +63,7 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean } 
     session: { id: session.id, messages: session.messageCount, compacted: !!v.compaction, context: contextTokens(v), contextLimit: app.settingsOf(session).triggerTokens },
     modes: MODES.map((m) => ({ id: m, label: MODE_LABEL[m] })),
     riskLabels: RISK_LABEL,
-    history: app.history(session),
+    history: o.skipHistory ? [] : app.history(session),
     tasks: app.scheduler.list().map(({ secret: _, ...t }) => ({ ...t, repeat: ruleLabel(t) })),
     waits: app.scheduler.waits(),
     memory: app.memory.all,

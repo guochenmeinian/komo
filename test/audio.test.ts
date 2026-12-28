@@ -1,3 +1,4 @@
+import { analyzeSamples } from "../src/music/analysis.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyze, RATE, retrack } from "../src/music/audio.js";
@@ -43,4 +44,17 @@ test("换和弦都落在第 2 拍时，小节线后移一拍；分散时不动",
   assert.equal(alignBar([4, 7, 10, 13, 18], 3, 3), 4);
   assert.equal(alignBar([3, 8, 9, 11, 12, 14, 15], 3, 3), 3);
   assert.equal(alignBar([], 4, 2), 2);
+});
+
+test("后台分析移交缓冲区，结果和原算法一致，运行中可以取消", async () => {
+  const samples = new Float32Array(RATE * 3);
+  for (let i = 0; i < 6; i++) pluck(samples, i / 2, 55);
+  const expected = analyze(samples);
+  const controller = new AbortController();
+  const pending = analyzeSamples(samples, controller.signal);
+  assert.equal(samples.byteLength, 0);
+  assert.deepEqual(await pending, expected);
+  const next = analyzeSamples(new Float32Array(RATE * 3), controller.signal);
+  controller.abort();
+  await assert.rejects(next, /abort/i);
 });

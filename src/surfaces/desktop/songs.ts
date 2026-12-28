@@ -2,12 +2,12 @@
 import { extname, join } from "node:path";
 import { Codex } from "../../music/codex.js";
 import * as media from "../../music/media.js";
-import { analyzeVideo, Studio, type Bars } from "../../music/studio.js";
+import { analyzeVideo } from "../../music/analysis.js";
+import { Studio, type Bars } from "../../music/studio.js";
 import { openSong, songTools, stopWaiting } from "../../music/tools.js";
 import type { App, AppOptions } from "../../runtime/app.js";
-import type { Conversations } from "../conversations.js";
 
-export type SongEvent = { type: "change"; id: string } | { type: "open"; id: string; sessionId: string } | { type: "loop"; id: string; bars: Bars };
+export type SongEvent = { type: "change"; id: string } | { type: "open"; id: string; sessionId: string } | { type: "loop"; id: string; bars: Bars; sessionId: string };
 
 const text = (value: unknown, label: string) => {
   if (typeof value !== "string" || !value.trim()) throw new Error(`缺少${label}`);
@@ -28,13 +28,13 @@ export function openSongs(userData: string) {
     on(listener: (event: SongEvent) => void) {
       studio.on("change", (id: string) => listener({ type: "change", id }));
       studio.on("open", (id: string, sessionId: string) => listener({ type: "open", id, sessionId }));
-      studio.on("loop", (id: string, bars: Bars) => listener({ type: "loop", id, bars }));
+      studio.on("loop", (id: string, bars: Bars, sessionId: string) => listener({ type: "loop", id, bars, sessionId }));
     },
     close() { studio.close(); codex.close(); },
   };
 }
 
-export function songActions(studio: Studio, app: App, conversations: Conversations) {
+export function songActions(studio: Studio, app: App) {
   return {
     songs: () => studio.list(),
     songView: (id: unknown) => studio.view(text(id, "歌曲编号")),
@@ -45,17 +45,5 @@ export function songActions(studio: Studio, app: App, conversations: Conversatio
     songEditNote: (id: unknown, note: unknown, change: unknown) => studio.editNote(text(id, "歌曲编号"), Number(note), change as { fret?: number; string?: number } | null),
     songUndo: (id: unknown) => studio.undoEdit(text(id, "歌曲编号")),
     songShown: (sessionId: unknown, id: unknown, bars: unknown) => studio.show(text(sessionId, "会话编号"), id === null ? null : text(id, "歌曲编号"), barsOf(bars)),
-    /** 打开一首歌，同时回到聊它的那段对话；那段对话没了就用一段新的 */
-    songOpen(value: unknown) {
-      const id = text(value, "歌曲编号"), song = studio.get(id);
-      if (!song) throw new Error("没有这首歌");
-      const known = song.sessionId && (song.sessionId === conversations.selectedId || app.store.list().some((s) => s.id === song.sessionId));
-      if (known) { if (song.sessionId !== conversations.selectedId) conversations.openSession(song.sessionId!); }
-      else {
-        if (app.getSession(conversations.selectedId).messageCount) conversations.newSession();
-        studio.link(id, conversations.selectedId);
-      }
-      return conversations.selectedId;
-    },
   };
 }

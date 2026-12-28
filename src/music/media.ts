@@ -51,15 +51,26 @@ function check(p: Probe) {
  * YouTube 常改，装了很久的 yt-dlp 会下不动：有 uvx 就用它拿来的版本。
  * 双击打开时 uvx 会挑中系统自带的 Python 3.9，那上面只有旧版，所以写明要新的
  */
-function ytdlp(args: string[], o: Parameters<typeof run>[2]) {
-  if (executable("uvx")) return run("uvx", ["--python", ">=3.11", "yt-dlp[default]", ...args], o);
+let cached: Promise<boolean> | undefined;
+async function ytdlp(args: string[], o: Parameters<typeof run>[2]) {
+  if (executable("uvx")) {
+    const tool = ["--python", ">=3.11", "yt-dlp[default]"];
+    // 先探测本机缓存。首次安装仍可联网，已有工具不用每次等包索引。
+    cached ??= run("uvx", ["--offline", ...tool, "--version"], { signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
+    const offline = await cached;
+    o?.signal?.throwIfAborted();
+    if (!offline && executable("yt-dlp")) return run("yt-dlp", args, o);
+    const result = await run("uvx", [...(offline ? ["--offline"] : []), ...tool, ...args], o);
+    if (!offline) cached = Promise.resolve(true);
+    return result;
+  }
   if (executable("yt-dlp")) return run("yt-dlp", args, o);
   throw new Error("用 YouTube 需要 yt-dlp，请先安装：brew install yt-dlp");
 }
 
 /** 搜 YouTube；只要单个视频，直播和频道不要 */
 export async function search(query: string, signal?: AbortSignal): Promise<Found[]> {
-  const out = JSON.parse(await ytdlp(["--ignore-config", "--no-warnings", "--flat-playlist", "-J", "--", `ytsearch15:${query}`], { signal }));
+  const out = JSON.parse(await ytdlp(["--ignore-config", "--no-warnings", "--socket-timeout", "6", "--retries", "1", "--extractor-retries", "1", "--flat-playlist", "-J", "--", `ytsearch15:${query}`], { signal }));
   return (out.entries ?? []).flatMap((e: any) => {
     const url = e?.id && e.live_status !== "is_live" && e.live_status !== "is_upcoming" && youtubeUrl(`https://www.youtube.com/watch?v=${e.id}`);
     return url ? [{ url, title: String(e.title ?? ""), channel: String(e.channel ?? e.uploader ?? ""), duration: e.duration ?? undefined, views: e.view_count ?? undefined, verified: !!e.channel_is_verified }] : [];

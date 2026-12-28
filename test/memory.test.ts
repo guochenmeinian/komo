@@ -155,3 +155,9 @@ test("工具桥：MCP 工具太大时只列 find_tool / use_tool，按词找到�
   assert.deepEqual(unwrapCall("use_tool", { name: "notion__search", arguments: { q: 1 } }), { name: "notion__search", args: { q: 1 } });
   assert.throws(() => unwrapCall("use_tool", {}), /needs/);
 });
+
+test("双字中文关键词命中一个二元组就能找回", () => {
+  const docs = [{ source: "session", id: "1", text: "今天练吉他" }];
+  assert.equal(search("吉他", docs).length, 1);
+  assert.equal(search("钢琴", docs).length, 0);
+});

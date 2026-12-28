@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld("komo", {
   songEditNote: (id, note, change) => ipcRenderer.invoke("komo:songEditNote", id, note, change),
   songUndo: (id) => ipcRenderer.invoke("komo:songUndo", id),
   songShown: (sessionId, id, bars) => ipcRenderer.invoke("komo:songShown", sessionId, id, bars),
-  songOpen: (id) => ipcRenderer.invoke("komo:songOpen", id),
+  searchSessions: (query) => ipcRenderer.invoke("komo:searchSessions", query),
   songRemove: (id) => ipcRenderer.invoke("komo:songRemove", id),
   songCopy: (id) => ipcRenderer.invoke("komo:songCopy", id),
   pathForFile: (file) => webUtils.getPathForFile(file),

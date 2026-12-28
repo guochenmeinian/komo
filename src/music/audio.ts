@@ -12,7 +12,7 @@ const HOP = 256;
 export interface Onset { time: number; strength: number; pitches: { midi: number; weight: number }[] }
 export interface Analysis { duration: number; bpm: number; beats: number[]; onsets: Onset[]; chroma?: Chroma; /** 130 Hz 以下的起音强度，一帧一个 */ low?: Float32Array }
 
-export async function decode(file: string, signal?: AbortSignal): Promise<Float32Array> {
+export async function decode(file: string, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer>> {
   const child = spawn("ffmpeg", ["-v", "error", "-i", file, "-vn", "-ac", "1", "-ar", String(RATE), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"], signal });
   const parts: Buffer[] = [];
   let problem = "";

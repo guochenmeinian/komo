@@ -186,9 +186,12 @@ export class SessionStore {
   }
 
   /** 按修改时间从新到旧 */
-  list(): { id: string; mtime: Date }[] {
+  list() {
     return readdirSync(this.dir).filter((f) => f.endsWith(".jsonl"))
-      .map((f) => ({ id: f.slice(0, -6), mtime: statSync(join(this.dir, f)).mtime }))
+      .map((f) => {
+        const { mtime, mtimeMs, size } = statSync(join(this.dir, f));
+        return { id: f.slice(0, -6), mtime, revision: `${mtimeMs}:${size}` };
+      })
       .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
   }
 

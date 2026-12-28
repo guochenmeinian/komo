@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { analyze, decode, type Analysis } from "./audio.js";
+import type { Analysis } from "./audio.js";
 import type { Ask } from "./codex.js";
 import * as media from "./media.js";
 import { applyEdits, barOf, barStart, describe, fretOf, lastBar, MAX_FRET, rebeat, settle, STANDARD, timeAt, toText, type BarEdit, type Chord, type Note, type Score } from "./score.js";
-import { queries, rank, type Wanted } from "./search.js";
+import { searchVideos, type Wanted } from "./search.js";
 import { findHarmony, frameTimes, readSegment, segments, type Frame } from "./transcribe.js";
 
 type State = "waiting" | "running" | "done" | "error";
@@ -73,7 +73,6 @@ export class Studio extends EventEmitter {
     if (id && this.songs.has(id)) this.shown.set(sessionId, { id, bars }); else this.shown.delete(sessionId);
   }
   showing(sessionId: string) { const s = this.shown.get(sessionId); return s && this.songs.has(s.id) ? s : undefined; }
-  link(id: string, sessionId: string) { const song = this.need(id); if (song.sessionId !== sessionId) { song.sessionId = sessionId; this.save(song); } }
 
   private need(id: string): Song {
     const song = this.songs.get(id);
@@ -95,7 +94,7 @@ export class Studio extends EventEmitter {
       if (!url) throw new Error("请贴一个 YouTube 视频链接");
       const same = [...this.songs.values()].find((s) => s.source.kind === "youtube" && s.source.url === url);
       if (same) {
-        if (sessionId) { this.link(same.id, sessionId); this.show(sessionId, same.id); }
+        if (sessionId) this.show(sessionId, same.id);
         if ([same.video, same.chords, same.tab].some((j) => j.state === "error")) this.retry(same.id);
         return same.id;
       }
@@ -126,10 +125,7 @@ export class Studio extends EventEmitter {
 
   /** 几种问法同时搜，有一种成了就行 */
   async search(wanted: Wanted, signal?: AbortSignal) {
-    const tried = await Promise.allSettled(queries(wanted).map((q) => this.tools.media.search(q, signal)));
-    const lists = tried.map((t) => t.status === "fulfilled" ? t.value : []);
-    if (tried.every((t) => t.status === "rejected")) throw (tried[0] as PromiseRejectedResult).reason;
-    return rank(lists, wanted);
+    return searchVideos(wanted, (q, stop) => this.tools.media.search(q, stop), signal);
   }
 
   /** 停掉任务，歌留在曲库里，之后还能接着扒 */
@@ -165,7 +161,7 @@ export class Studio extends EventEmitter {
         const ok = await this.job(song, "video", async (job) => {
           if (song.source.kind === "file") return this.tools.media.importFile(song.source.path, dir, signal);
           let shown = 0;
-          const title = await this.tools.media.download(song.source.url, dir, (p) => { if (p - shown >= 3) { shown = job.progress = p; this.save(song); } }, signal);
+          const title = await this.tools.media.download(song.source.url, dir, (p) => { if (p - shown >= 3) { shown = job.progress = p; this.emit("change", song.id); } }, signal);
           if (title) song.title = title;
         }, signal);
         if (!ok) { if (song.title === "正在读取视频…") song.title = "YouTube 视频"; for (const n of ["chords", "tab"] as const) song[n] = { state: "waiting" }; this.save(song); return; }
@@ -282,11 +278,13 @@ export class Studio extends EventEmitter {
   }
 
   /** 让谱面循环几小节 */
-  loop(id: string, bars: Bars) {
+  loop(id: string, bars: Bars, sessionId: string) {
     const { score } = this.need(id);
     if (!score) throw new Error("谱还没有出来");
     const range = this.range(score, bars);
-    this.emit("loop", id, range);
+    this.show(sessionId, id, range);
+    this.emit("open", id, sessionId);
+    this.emit("loop", id, range, sessionId);
     return range;
   }
 
@@ -313,5 +311,3 @@ export class Studio extends EventEmitter {
   text(id: string) { const s = this.need(id); if (!s.score) throw new Error("谱还没有出来"); return toText(s.score, s.title); }
   close() { for (const c of [...this.running.values(), ...this.listening]) c.abort(); }
 }
-
-export const analyzeVideo = async (video: string, signal: AbortSignal) => analyze(await decode(video, signal));

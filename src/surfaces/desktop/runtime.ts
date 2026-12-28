@@ -1,3 +1,4 @@
+import { searchSessions } from "../../runtime/views.js";
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { appFromEnv } from "../../runtime/from-env.js";
@@ -32,7 +33,13 @@ function string(value: unknown, label: string): string {
 
 export function desktopActions(app: App, conversations: Conversations) {
   const workspace = () => app.workspaceOf(app.getSession(conversations.selectedId));
+  let search: AbortController | undefined;
   return {
+    searchSessions(query: unknown) {
+      search?.abort();
+      search = new AbortController();
+      return searchSessions(app.store, string(query, "搜索词"), search.signal);
+    },
     send(text: unknown, sessionId?: unknown, sendId?: unknown) {
       const message = string(text, "消息").trim();
       if (message.length > 1_000_000) throw new Error("消息太长");
@@ -298,7 +305,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   return {
     actions: {
       ...base,
-      ...songActions(songs.studio, app, conversations),
+      ...songActions(songs.studio, app),
       /** 视频不复制进附件，直接开始扒；别的文件照常附加 */
       attach(paths: unknown, sessionId: unknown) {
         const files = Array.isArray(paths) ? paths : [], videos = files.filter((p) => typeof p === "string" && isVideo(p));
@@ -473,8 +480,8 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
         return mcp.test(typeof name === "string" ? name.trim() : "", (input ?? undefined) as McpServerInput | undefined, typeof previous === "string" && previous ? previous : undefined);
       },
     },
-    snapshot: () => ({
-      ...conversations.snapshot({ traceBase, traceUp }),
+    snapshot: (shownId?: string) => ({
+      ...conversations.snapshot({ traceBase, traceUp, skipHistory: shownId === conversations.selectedId }),
       engines: states(),
       mcp: mcp.list(),
       googleReady: !!process.env.GOOGLE_CLIENT_ID,

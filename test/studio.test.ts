@@ -159,3 +159,16 @@ test("重新扒谱：旧谱清掉、全部重跑", async (t) => {
   assert.ok(calls.includes("chords") && calls.includes("tab"));
   assert.equal(studio.get(id)!.score!.notes.length, count);
 });
+
+test("共享曲谱时会话选区独立，关闭后不再隐式操作上次的歌", async (t) => {
+  const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+  const id = studio.add({ path: source }, "aaaaaaaa");
+  await studio.settled(id);
+  studio.show("bbbbbbbb", id, { from: 4, to: 6 });
+  assert.match(openSong(studio, "bbbbbbbb")!, /selected bars 4-6/);
+  assert.doesNotMatch(openSong(studio, "aaaaaaaa")!, /selected bars/);
+  assert.equal(studio.get(id)?.sessionId, "aaaaaaaa");
+  studio.show("aaaaaaaa", null);
+  await assert.rejects(caller(studio)("song_read"), /no song is open/);
+  assert.match(await caller(studio, "bbbbbbbb")("song_read"), /tab done/);
+});

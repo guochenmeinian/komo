@@ -21,7 +21,7 @@
       <div class="side-search">
         <label class="search">
           <i data-icon="search" data-size="16"></i>
-          <input id="search" type="search" aria-label="搜索会话和曲谱" placeholder="搜索会话和曲谱" autocomplete="off" spellcheck="false">
+          <input id="search" type="search" aria-label="搜会话正文、曲谱" placeholder="搜会话正文、曲谱" autocomplete="off" spellcheck="false">
           <kbd id="searchKey"></kbd>
         </label>
       </div>
@@ -127,6 +127,11 @@
         <form id="composer" class="composer column-dock">
           <div class="composer-shell">
             <div id="attachList" class="attach-list" hidden></div>
+            <div id="songContext" class="song-context" hidden>
+              <button id="songChip" type="button" title="当前对话引用的曲谱，点此关闭"></button>
+              <button id="practiceSong" type="button">怎么练</button>
+              <button id="remindSong" type="button">设提醒</button>
+            </div>
             <button id="barsChip" class="mode-pill bars-chip" type="button" title="提问会带上这几小节；点一下取消" hidden></button>
             <textarea id="input" rows="1" aria-label="消息" disabled placeholder="给 Komo 发消息，或贴 YouTube 链接扒谱"></textarea>
             <div class="composer-row">

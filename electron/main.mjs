@@ -96,12 +96,20 @@ function showError(error) {
 }
 
 function wireRuntime() {
+  // 桌面已按事件追加消息，只在订阅或切换会话时传历史。
+  let shownId;
+  function publishState() {
+    if (!subscribed) return;
+    const snapshot = runtime.snapshot(shownId);
+    shownId = snapshot.session.id;
+    publish({ snapshot });
+  }
   const { fileLocation, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
     async scanCodingAgents() {
       const result = await runtime.scanCodingAgents();
-      publish({ snapshot: runtime.snapshot() });
+      publishState();
       return result;
     },
     async chooseCodingAgent(id, automatic = false) {
@@ -114,7 +122,7 @@ function wireRuntime() {
         if (choice.canceled || !choice.filePaths[0]) return false;
         await runtime.chooseCodingAgent(id, choice.filePaths[0]);
       }
-      publish({ snapshot: runtime.snapshot() });
+      publishState();
       return true;
     },
     revealFile: (path) => shell.showItemInFolder(fileLocation(path)),
@@ -183,7 +191,8 @@ function wireRuntime() {
   ipcMain.on("komo:subscribe", (event) => {
     if (!fromDesktop(event)) return;
     subscribed = true;
-    publish({ snapshot: runtime.snapshot() });
+    shownId = undefined;
+    publishState();
     if (!running) {
       running = true;
       void runtime.run().catch(showError);
@@ -198,7 +207,7 @@ function wireRuntime() {
     if (event.type === "brief" && notifications && !win?.isFocused()) {
       new Notification({ title: "今天的简报", body: event.count > 1 ? `${event.title}，还有 ${event.count - 1} 条` : event.title }).show();
     }
-    publish(event.type === "state" ? { snapshot: runtime.snapshot() } : { event });
+    if (event.type === "state") publishState(); else publish({ event });
   });
 }
 

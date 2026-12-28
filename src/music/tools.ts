@@ -57,8 +57,7 @@ const bar = (description: string) => Type.Integer({ minimum: 0, description });
 
 export function songTools({ studio, sessionId }: { studio: Studio; sessionId: () => string }): ToolDef[] {
   const pick = (wanted?: string): Song => {
-    const mine = () => studio.list().find((s) => s.sessionId === sessionId())?.id;
-    const found = wanted || studio.showing(sessionId())?.id || mine();
+    const found = wanted || studio.showing(sessionId())?.id;
     const song = found && studio.get(found);
     if (!song) throw new Error(wanted ? `no song ${wanted}; song_list shows them all` : "no song is open; give an id from song_list");
     return song;
@@ -99,6 +98,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
           const s = studio.get(target)!;
           if ([s.video, s.chords, s.tab].some((j) => j.state !== "done")) studio.retry(target);
         }
+        if (studio.showing(sessionId())?.id !== target) studio.show(sessionId(), target);
         studio.emit("open", target, sessionId());
         const all = await finished(studio, target, sessionId(), ctx.signal), done = studio.get(target);
         if (!done) throw new Error("the user deleted this song");
@@ -160,8 +160,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
       parameters: Type.Object({ song: id, from_bar: bar("First bar"), to_bar: bar("Last bar") }),
       run: ({ song, from_bar, to_bar }) => {
         const s = pick(song);
-        studio.emit("open", s.id, sessionId());
-        const { from, to } = studio.loop(s.id, { from: from_bar, to: to_bar });
+        const { from, to } = studio.loop(s.id, { from: from_bar, to: to_bar }, sessionId());
         return `looping bars ${from}-${to}`;
       },
     }),

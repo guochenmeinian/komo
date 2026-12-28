@@ -156,8 +156,9 @@ let presence = null; // "思考中"那一行，始终在最后
 let lastMessageTime = 0;
 const conversationTime = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long", hour: "2-digit", minute: "2-digit" });
 
+let restoringHistory = false;
 function append(node) {
-  const stick = nearBottom();
+  const stick = !restoringHistory && nearBottom();
   const queued = !node.classList.contains("queued") && queuedBubbles[0];
   const before = queued || presence;
   if (before?.parentNode === log) log.insertBefore(node, before);
@@ -165,7 +166,7 @@ function append(node) {
   if (stick) scrollDown();
   return node;
 }
-function setEmpty() { $("chat").classList.toggle("empty", !log.querySelector(".msg, .run, .sys, details")); }
+function setEmpty() { if (!restoringHistory) $("chat").classList.toggle("empty", !log.querySelector(".msg, .run, .sys, details")); }
 
 function showMessageTime(timestamp, row) {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return;
@@ -465,6 +466,7 @@ const QUIET_MS = 30_000;
 const elapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 function setActivity(text) {
+  if (!text && !presence && $("pillWork").hidden) return;
   $("pillWork").hidden = !text;
   if (text) $("pillWork").dataset.step = text;
   else delete $("pillWork").dataset.step;
@@ -485,7 +487,7 @@ function setActivity(text) {
     live.timer = setInterval(paintPresence, 1000);
   }
   const phrase = presence.querySelector(".shimmer");
-  if (phrase.textContent !== text) { phrase.textContent = text; phrase.classList.remove("phrase-in"); void phrase.offsetWidth; phrase.classList.add("phrase-in"); }
+  if (phrase.textContent !== text) { phrase.textContent = text; phrase.classList.add("phrase-in"); }
   paintPresence();
 }
 function paintPresence() {
@@ -522,6 +524,14 @@ function stepPhrase(name, args) {
 
 /** 按会话历史重画对话区和步骤 */
 function renderHistory() {
+  // 回放期间不逐条测量滚动高度，等整段消息就绪后再定位。
+  restoringHistory = true;
+  try { restoreMessages(); } finally { restoringHistory = false; }
+  setEmpty();
+  select(steps.length - 1);
+  scrollDown();
+}
+function restoreMessages() {
   log.textContent = "";
   $("pending").textContent = "";
   presence = null; lastRun = null;
@@ -546,9 +556,6 @@ function renderHistory() {
   for (const a of S.approvals) {
     if (!$("pending").querySelector(`.ask-card[data-id="${a.id}"]`)) approvalCard(a);
   }
-  setEmpty();
-  select(steps.length - 1);
-  scrollDown();
 }
 
 // ── 右侧：komo 的电脑 ──────────────────────────────────────────
@@ -793,7 +800,12 @@ function renderSessions() {
   const list = $("sessions");
   list.textContent = "";
   const shown = S.sessions.filter((s) => !q || (s.title || "").toLowerCase().includes(q) || s.id.includes(q));
-  if (!shown.length) list.appendChild(el("div", "side-empty", q ? "没有找到" : "还没有会话"));
+  const ids = new Set(shown.map((s) => s.id));
+  for (const hit of matches) {
+    if (!q || ids.has(hit.id)) continue;
+    shown.push({ ...hit, status: S.sessions.find((s) => s.id === hit.id)?.status ?? "idle" });
+  }
+  if (!shown.length) list.appendChild(el("div", "side-empty", searchState || (q ? "没有找到" : "还没有会话")));
   for (const s of shown) {
     const on = s.id === S.session.id;
     const row = el("div", `session-entry${on ? " on" : ""}`);
@@ -804,7 +816,7 @@ function renderSessions() {
     const working = ["queued", "running", "approval"].includes(s.status);
     const step = on && s.status === "running" ? $("pillWork").dataset.step : "";
     t.append(el("div", "row-name", s.title || "新会话"));
-    const status = step || sessionStatus[s.status];
+    const status = step || sessionStatus[s.status] || s.excerpt;
     if (status) t.append(el("div", "row-sub", status));
     b.title = [s.title, status || `${s.messages} 条消息`, stamp(s.mtime)].filter(Boolean).join(" · ");
     const updated = el("time", "row-time", stamp(s.mtime).split(" ").at(-1));
@@ -830,6 +842,7 @@ function renderSessions() {
       remove.disabled = true;
       try {
         await command("trashSession", s.id);
+        if (search.value.trim()) filterSidebar();
         toast(`已删除「${(s.title || "新会话").slice(0, 24)}」`, { label: "撤销", run: () => command("restoreSession", s.id).catch(() => {}) });
       } catch {}
       remove.disabled = working;
@@ -1260,7 +1273,7 @@ function onEvent(e, replay = false) {
       return;
     }
     case "thinking": {
-      live.thought += e.delta;
+      live.thought = (live.thought + e.delta).slice(-512);
       const heads = [...live.thought.matchAll(/\*\*([^*\n]{2,60})\*\*/g)];
       const line = heads.length ? heads.at(-1)[1] : live.thought.split(/\n/).filter(Boolean).at(-1) ?? "";
       if (line) setActivity(`思考 · ${line.trim().slice(0, 48)}`);
@@ -1376,7 +1389,7 @@ $("composer").addEventListener("submit", async (e) => {
   if (text.startsWith("/mode ")) return command("setMode", text.slice(6).trim(), S.session.id).catch(() => {});
   const sessionId = S.session.id;
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
-  if (isVideoLink(text)) songs.link(text).catch((error) => toast(error.message));
+  if (isVideoLink(text)) songs.link(text, sessionId).catch((error) => toast(error.message));
   try {
     await submitOnce(sessionId, text, (sendId) => command("send", text, sessionId, sendId));
     if (S.session.id === sessionId) scrollDown();
@@ -1400,7 +1413,7 @@ function fillInput(text) {
 
 // 悬停或键盘聚焦先预览，点击只填入草稿。
 const STARTERS = [
-  ["music", "扒一首歌", "帮我扒这个视频的吉他谱："],
+  ["music", "找演奏视频", "帮我在 YouTube 找吉他演奏视频，先列出候选："],
   ["activity", "怎么练这首", "看看我最近扒的那首歌，哪几小节最难？先带我练一处。"],
   ["bell", "练琴提醒", "每天晚上 8 点提醒我练琴 20 分钟，从我扒过的歌里挑几小节。"],
   ["calendar-clock", "每日简报", "每天早上 8 点给我一份简报，看我的 todo.md，告诉我今天有什么要紧的。"],
@@ -1482,10 +1495,32 @@ $("panelBack").onclick = () => {
 $("sideToggle").onclick = () => setSide(app.classList.contains("side-closed"));
 $("toggleSidebar").onclick = () => { closeMenus(); setSide(app.classList.contains("side-closed")); $("more").focus(); };
 const search = $("search");
-search.addEventListener("input", () => { if (S) renderSessions(); songs.drawList(); });
+let matches = [], searchState = "", searchTimer, generation = 0;
+function filterSidebar() {
+  const q = search.value.trim(), request = ++generation;
+  clearTimeout(searchTimer);
+  matches = [];
+  searchState = q ? "正在搜正文…" : "";
+  if (S) renderSessions();
+  songs.drawList();
+  if (!q) return;
+  searchTimer = setTimeout(async () => {
+    try {
+      const rows = await ask("searchSessions", q);
+      if (request !== generation) return;
+      matches = rows;
+      searchState = "";
+    } catch {
+      if (request !== generation) return;
+      searchState = "搜索正文失败";
+    }
+    if (S) renderSessions();
+  }, 140);
+}
+search.addEventListener("input", filterSidebar);
 search.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
-  const first = $("sessions").querySelector(".row");
+  const first = $("songs").querySelector(".row") ?? $("sessions").querySelector(".row");
   if (event.key === "Enter" && search.value.trim() && first) {
     first.click();
     input.focus();
@@ -1495,7 +1530,7 @@ search.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     search.value = "";
-    if (S) renderSessions();
+    filterSidebar();
   }
 });
 document.querySelectorAll("#panel button[data-tab]").forEach((b) => {
@@ -1606,18 +1641,19 @@ function renderAttachments() {
     list.append(chip);
   }
 }
-function addAttachments(added) {
-  if (!S) return;
-  if (added.songs.length) void songs.added(added.songs.at(-1), S.session.id);
+function attach(action, ...args) {
+  const id = S.session.id;
+  command(action, ...args, id).then((added) => addAttachments(added, id)).catch(() => {});
+}
+function addAttachments(added, id) {
+  if (added.songs.length) void songs.added(added.songs.at(-1), id);
   added = added.files;
   if (!added.length) return;
-  const id = S.session.id;
   attachments.set(id, [...(attachments.get(id) ?? []), ...added].slice(0, 10));
-  renderAttachments();
-  input.focus();
+  if (S.session.id === id) { renderAttachments(); input.focus(); }
 }
-$("addSong").onclick = () => command("chooseVideo", S.session.id).then(addAttachments).catch(() => {});
-$("attachBtn").onclick = () => command("chooseFiles", S.session.id).then(addAttachments).catch(() => {});
+$("addSong").onclick = () => attach("chooseVideo");
+$("attachBtn").onclick = () => attach("chooseFiles");
 const dock = $("dock");
 dock.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
 dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
@@ -1626,13 +1662,13 @@ dock.addEventListener("drop", (e) => {
   const paths = [...(e.dataTransfer?.files ?? [])].map((f) => desktop.pathForFile(f)).filter(Boolean);
   if (!paths.length) return;
   e.preventDefault();
-  command("attach", paths, S.session.id).then(addAttachments).catch(() => {});
+  attach("attach", paths);
 });
 input.addEventListener("paste", (e) => {
   const paths = [...(e.clipboardData?.files ?? [])].map((f) => desktop.pathForFile(f)).filter(Boolean);
   if (!paths.length) return;
   e.preventDefault();
-  command("attach", paths, S.session.id).then(addAttachments).catch(() => {});
+  attach("attach", paths);
 });
 
 $("folderChip").onclick = () => command("chooseWorkspace", S.session.id, false).catch(() => {});
@@ -1736,7 +1772,7 @@ $("ctxPanel").addEventListener("click", (e) => e.stopPropagation());
 
 /** 谱面、曲谱列表；打开一首歌时把工具面板收起来，窗口不够宽就连侧栏一起收 */
 const songs = createSongs({
-  $, el, icon, toast, ask, sessionId: () => S?.session.id,
+  $, el, icon, toast, ask, draft: fillInput, sessionId: () => S?.session.id,
   makeRoom: () => { setPanel(false); if (innerWidth < 1200) setSide(false); },
 });
 

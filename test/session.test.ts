@@ -1,3 +1,4 @@
+import { searchSessions } from "../src/runtime/views.js";
 /** v2：会话存盘、可变段、折叠。模型用 faux，会话文件写在 test/.tmp-*（跑完删掉）。 */
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -167,4 +168,18 @@ test("窗口按模型名查目录，折叠线跟着走", () => {
   assert.equal(trigger("turing/gpt-5.4-mini"), 217_600);
   assert.equal(trigger("deepseek-v4-pro"), 400_000);
   assert.equal(trigger("turing/gpt-5.4-mini", { KOMO_COMPACT_TOKENS: "5000" }), 5000);
+});
+
+test("侧栏能搜旧会话正文，追加和删除后索引不会过期", async () => {
+  const store = newStore(), s = store.create();
+  const say = (content: string) => s.appendMessages([{ role: "user", content, timestamp: Date.now() }]);
+  say("周末计划");
+  for (let i = 0; i < 32; i++) store.create();
+  assert.deepEqual(await searchSessions(store, "指弹"), []);
+  say("带上吉他练 Fingerstyle 指弹");
+  const hits = await searchSessions(store, "指弹 FINGERSTYLE");
+  assert.equal(hits[0].title, "周末计划");
+  assert.match(hits[0].excerpt, /吉他/);
+  store.trash(s.id);
+  assert.deepEqual(await searchSessions(store, "指弹"), []);
 });

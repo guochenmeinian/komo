@@ -7,11 +7,11 @@ const LINK = /^(https?:\/\/)?([\w-]+\.)*(youtube\.com|youtu\.be)\/\S+$/i;
 export const isVideoLink = (text) => LINK.test(text.trim());
 const SHORT = 5;
 
-export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
+export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draft }) {
   const app = $("app"), video = $("video");
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   /** 每段对话现在开着哪首歌；null 是用户自己关掉的 */
-  const chosen = new Map();
+  const chosen = new Map(), ranges = new Map();
   let all = [], session = null, current = null, song = null, bars = null, everything = false, digits = "", digitTimer;
 
   const tab = new TabView($("tab"), {
@@ -22,6 +22,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
   const report = () => { if (session) void ask("songShown", session, current, bars).catch(() => {}); };
   function setBars(next) {
     bars = next;
+    if (bars) ranges.set(session, { id: current, bars }); else ranges.delete(session);
     tab.range(bars);
     const label = bars && (bars.from === bars.to ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`);
     $("loopBars").hidden = $("barsChip").hidden = !bars;
@@ -32,7 +33,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
   // ── 侧栏 ──
   async function load() { all = await ask("songs"); drawList(); }
   function drawList() {
-    const q = $("search").value.trim().toLowerCase(), found = all.filter((s) => s.title.toLowerCase().includes(q));
+    const q = $("search").value.normalize("NFKC").trim().toLowerCase();
+    const words = q.split(/\s+/);
+    const found = all.filter((s) => {
+      const text = (s.title + " " + s.id).normalize("NFKC").toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
     const shown = q || everything ? found : found.slice(0, SHORT);
     $("songs").replaceChildren(...shown.map((s) => {
       const entry = el("div", "session-entry"), row = el("button", s.id === current ? "row on" : "row"), name = el("div", "row-text");
@@ -46,6 +52,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
       return entry;
     }));
     if (!found.length) $("songs").append(el("div", "side-empty", q ? "没有找到" : "贴 YouTube 链接或拖视频进来，就开始扒谱"));
+    if (q) {
+      const find = el("button", "side-more", "在 YouTube 找视频…");
+      find.type = "button";
+      find.onclick = () => { makeRoom(); draft("帮我在 YouTube 找吉他演奏视频，先列出候选：" + $("search").value.trim()); };
+      $("songs").append(find);
+    }
     if (!q && found.length > SHORT) {
       const more = el("button", "side-more", everything ? "收起" : `全部 ${found.length} 首`);
       more.type = "button"; more.onclick = () => { everything = !everything; drawList(); };
@@ -54,13 +66,20 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
   }
 
   // ── 打开和关上 ──
-  /** 从侧栏或卡片打开：回到聊这首歌的那段对话 */
-  async function open(id) {
-    const target = await run("songOpen", id);
-    if (!target) return;
-    chosen.set(target, id);
-    if (target === session) show(id);
+  // 曲谱是当前对话的上下文。点歌不切换会话，也不改动最初的关联。
+  function open(id) {
+    chosen.set(session, id);
+    show(id);
   }
+  $("songChip").onclick = close;
+  function practice(remind) {
+    if (!song) return;
+    const range = bars ? `第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节` : "";
+    const target = `《${song.title}》${range}（曲谱 ${song.id}）`;
+    draft(remind ? `明晚 8 点提醒我练习${target}，留 20 分钟。` : `结合我的吉他水平，帮我安排今天练习${target}的步骤。`);
+  }
+  $("practiceSong").onclick = () => practice(false);
+  $("remindSong").onclick = () => practice(true);
   function show(id) {
     if (id === current) return;
     video.pause(); video.removeAttribute("src"); video.load();
@@ -76,13 +95,18 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
     if (id === session) return;
     session = id;
     const next = chosen.has(id) ? chosen.get(id) : all.find((s) => s.sessionId === id)?.id ?? null;
-    if (next === current) report(); else show(next);
+    const saved = ranges.get(id);
+    if (next !== current) show(next);
+    setBars(saved && saved.id === next ? saved.bars : null);
   }
 
-  let busy = false, again = false;
-  async function refresh() {
-    if (busy) { again = true; return; }
-    busy = true;
+  let refreshing, again = false;
+  function refresh() {
+    if (refreshing) { again = true; return refreshing; }
+    refreshing = pullSong().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  async function pullSong() {
     try {
       do {
         again = false;
@@ -92,10 +116,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
         song = next || null;
         draw();
       } while (again);
-    } catch (error) { toast(error.message); } finally { busy = false; }
+    } catch (error) { toast(error.message); }
   }
 
   function draw() {
+    $("songContext").hidden = !song;
+    if (song) $("songChip").textContent = "♫ " + song.title + " ×";
     app.classList.toggle("has-song", !!current);
     $("stage").hidden = !current;
     if (!song) { $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
@@ -133,7 +159,8 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
   function tick() {
     if (!song) return;
     const t = video.currentTime, s = song.score;
-    $("clock").textContent = `${clock(t)} / ${clock(video.duration || song.duration || 0)}`;
+    const time = `${clock(t)} / ${clock(video.duration || song.duration || 0)}`;
+    if ($("clock").textContent !== time) $("clock").textContent = time;
     if (document.activeElement !== $("seek") || !video.paused) $("seek").value = video.duration ? 1000 * t / video.duration : 0;
     if (!s) { $("nowChord").textContent = $("nextChord").textContent = chordShown = ""; return; }
     if (bars && !video.paused) {
@@ -145,10 +172,11 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
     if (chordShown !== `${now}|${next}`) { chordShown = `${now}|${next}`; $("nowChord").textContent = now; $("nextChord").textContent = next && `下一个 ${next}`; }
     tab.cursor(t, !video.paused);
   }
-  const frame = () => { tick(); if (!video.paused) requestAnimationFrame(frame); };
+  let animation;
+  const frame = () => { tick(); if (!video.paused) animation = requestAnimationFrame(frame); };
   function playIcon() { const p = video.paused; $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "播放" : "暂停"); }
-  video.addEventListener("play", () => { playIcon(); frame(); });
-  video.addEventListener("pause", playIcon);
+  video.addEventListener("play", () => { playIcon(); cancelAnimationFrame(animation); frame(); });
+  video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
   playIcon();
   const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
@@ -184,18 +212,31 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
 
   /** 刚加进来的歌：在这段对话旁边打开 */
   async function added(id, where = session) {
-    await load().catch(() => {});
+    void load().catch(() => {});
     chosen.set(where, id);
     if (where === session) show(id);
   }
+  const changed = new Set();
   async function onEvent(e) {
     if (e.type === "open") return void added(e.id, e.sessionId);
-    if (e.type === "change") { void load().catch(() => {}); if (e.id === current) void refresh(); return; }
+    if (e.type === "change") {
+      if (!changed.size) requestAnimationFrame(() => {
+        void load().catch(() => {});
+        if (changed.has(current)) void refresh();
+        changed.clear();
+      });
+      changed.add(e.id);
+      return;
+    }
+    if (e.type === "loop" && e.sessionId !== session) {
+      ranges.set(e.sessionId, { id: e.id, bars: e.bars });
+      return;
+    }
     if (e.type === "loop" && e.id === current) {
       await refresh();
-      if (!song?.score) return;
+      if (e.sessionId !== session || e.id !== current || !song?.score) return;
       setBars(e.bars);
-      const start = () => { video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); video.play().catch(() => {}); };
+      const start = () => { if (e.sessionId !== session || e.id !== current || !song?.score) return; video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); video.play().catch(() => {}); };
       if (video.readyState >= 1) start(); else video.addEventListener("loadedmetadata", start, { once: true });
     }
   }
@@ -209,5 +250,5 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
     return box;
   }
   const ready = load().catch((error) => toast(error.message));
-  return { onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url) => ask("songAdd", url, sessionId()).then((id) => added(id, sessionId())) };
+  return { onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url, where) => ask("songAdd", url, where).then((id) => added(id, where)) };
 }

@@ -12,13 +12,14 @@ const cjk = (t: string) => /[一-鿿]/.test(t);
 /** 按命中的词打分，中文二元组算半个；查询词不到 5 个时命中一个就够，否则至少两个 */
 export function search(query: string, docs: readonly Doc[], limit = 12): (Doc & { score: number })[] {
   const q = terms(query);
-  if (!q.length) return [];
+  const phrase = query.trim().toLowerCase();
+  if (!q.length && !cjk(phrase)) return [];
   const weight = q.filter((t) => !cjk(t)).length + q.filter(cjk).length / 2;
-  const need = weight < 5 ? 1 : 2;
+  const need = weight <= 0.5 ? 0.5 : weight < 5 ? 1 : 2;
   return docs.map((d) => {
     const text = d.text.toLowerCase();
     const hit = q.filter((t) => text.includes(t));
-    return { ...d, score: hit.filter((t) => !cjk(t)).length + hit.filter(cjk).length / 2 };
+    return { ...d, score: (text.includes(phrase) ? 1 : 0) + hit.filter((t) => !cjk(t)).length + hit.filter(cjk).length / 2 };
   }).filter((d) => d.score >= need).sort((a, b) => b.score - a.score || (b.at ?? 0) - (a.at ?? 0)).slice(0, limit);
 }
 
