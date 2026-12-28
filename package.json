@@ -1,22 +1,37 @@
 {
-  "name": "komo-music",
+  "name": "komo",
   "version": "0.1.0",
   "private": true,
-  "description": "Komo：看视频扒吉他谱的音乐助手",
+  "description": "Komo：以音乐为主题的个人助手，会看视频扒吉他谱",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "desktop": "electron electron/main.mjs",
-    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
+    "chat": "node --env-file-if-exists=.env --import tsx src/surfaces/cli.ts",
     "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "mcp:check": "node --env-file-if-exists=.env --import tsx src/mcp/check.ts",
+    "obs:up": "docker compose up -d --wait",
+    "obs:down": "docker compose down",
+    "obs:logs": "docker compose logs -f --tail=50 langfuse-web langfuse-worker",
+    "web": "node --env-file-if-exists=.env --import tsx src/surfaces/web.ts",
+    "desktop": "electron electron/main.mjs",
+    "desktop:dev": "node --watch-path=electron --watch-path=src --watch-path=web --watch-preserve-output node_modules/electron/cli.js electron/main.mjs",
+    "desktop:obs": "npm run obs:up && npm run desktop --",
+    "app": "node scripts/make-app.mjs"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "0.84.2",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@openai/codex": "^0.180.0",
+    "@opentelemetry/api": "~1.9.1",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.223.2",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
+    "@opentelemetry/sdk-trace-node": "^2.12.1",
     "tsx": "^4.19.0"
   },
   "devDependencies": {

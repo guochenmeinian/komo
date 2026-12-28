@@ -1,0 +1,15 @@
+#tools > * { flex: none; }
+.scope-head { display: flex; align-items: center; gap: 6px; padding: 14px 6px 6px; font-size: 13px; font-weight: 600; }
+.scope-head strong { flex: 1; font-weight: 600; }
+.scope-head .chip { padding: 0 8px; font-size: 12px; }
+.scope-note { color: var(--ink-2); font-size: 12px; line-height: 1.6; margin: 0 6px 10px; }
+.scope-group { margin-bottom: 5px; background: var(--card); border-radius: 12px; font-size: 14px; }
+.scope-group summary, .scope-group label { display: flex; align-items: center; gap: 9px; padding: 12px; cursor: pointer; }
+.scope-group summary::before { content: ""; width: 6px; height: 6px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.scope-group[open] summary::before { transform: rotate(45deg); }
+.scope-group label { border-top: 1px solid var(--ink-a6); font: 12px/18px var(--font-mono); }
+.scope-group small { display: block; font: 12px/17px var(--font-sans, sans-serif); color: var(--ink-3); }
+.scope-group label small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.scope-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.scope-group input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.scope-group input:disabled { cursor: default; }

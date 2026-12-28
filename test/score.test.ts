@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { partialReply } from "../src/chat.js";
-import { youtubeUrl } from "../src/media.js";
-import { applyEdits, beatAt, describe, fretOf, rebeat, settle, snap, STANDARD, timeAt, toText, type Score } from "../src/score.js";
+import { youtubeUrl } from "../src/music/media.js";
+import { applyEdits, beatAt, describe, fretOf, rebeat, settle, snap, STANDARD, timeAt, toText, type Score } from "../src/music/score.js";
 
 const score = (o: Partial<Score> = {}): Score => ({ bpm: 120, beats: Array.from({ length: 17 }, (_, i) => i / 2), beatsPerBar: 4, firstBeat: 0, key: "C major", capo: 0, tuning: STANDARD, chords: [], notes: [], ...o });
 
@@ -55,11 +54,6 @@ test("只认 YouTube 的单个视频", () => {
   const want = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
   for (const u of [want, "youtu.be/jNQXAC9IVRw?t=3", "https://m.youtube.com/watch?v=jNQXAC9IVRw&list=PL1", "https://www.youtube.com/shorts/jNQXAC9IVRw"]) assert.equal(youtubeUrl(u), want);
   for (const u of ["https://bilibili.com/video/BV1", "https://youtube.com.evil.com/watch?v=jNQXAC9IVRw", "https://youtube.com/playlist?list=PL1", "--exec=ls", ""]) assert.equal(youtubeUrl(u), undefined);
-});
-
-test("回复没收完也能先显示", () => {
-  assert.equal(partialReply('{"reply":"第 3 小节\\n是 \\"F\\'), '第 3 小节\n是 "F');
-  assert.equal(partialReply('{"rep'), "");
 });
 
 test("速度改对之后，音按实际时间重新落拍；更早的音让小节号往前挪", () => {

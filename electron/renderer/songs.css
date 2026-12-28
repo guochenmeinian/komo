@@ -1,0 +1,79 @@
+/* 曲谱：打开一首歌时，谱面在中间，对话靠右 */
+:root { --brand: #d97757; }
+[data-skin="daylight"] { --brand: #b9562f; }
+.side-songs { margin-bottom: 10px; }
+.sec-label.with-add { display: flex; align-items: center; justify-content: space-between; padding-right: 6px; }
+.sec-label .icon-btn { width: 24px; height: 24px; border-radius: 7px; }
+.side-songs .side-empty { padding-top: 0; }
+.side-more { padding: 4px 10px; font-size: 12px; color: var(--ink-3); }
+.side-more:hover { color: var(--ink); }
+
+.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--app); }
+.stage-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 10px 12px 10px 20px; -webkit-app-region: drag; }
+.stage-head button { -webkit-app-region: no-drag; }
+[data-shell="darwin"] .app.side-closed .stage-head { padding-inline-start: 84px; }
+.stage-head h2 { margin: 0; font-size: 14px; line-height: 22px; font-weight: 550; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.facts { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.stage-head .icon-btn { border-radius: 9px; width: 32px; height: 32px; }
+.stage-head .icon-btns { flex: none; display: flex; gap: 2px; }
+.watch { flex: none; height: min(32vh, 320px); margin: 4px 20px 0; display: flex; align-items: center; gap: 24px; }
+.watch video { height: 100%; min-width: 0; max-width: 72%; border-radius: 12px; background: #000; }
+.now span { display: block; font-size: 44px; line-height: 52px; font-weight: 550; min-height: 52px; }
+.now small { color: var(--ink-2); font-size: 14px; }
+.jobs { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 20px 0; color: var(--ink-2); font-size: 13px; }
+.job.done { color: var(--success); }
+.job.error { color: var(--danger); }
+.controls { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--edge); }
+.controls #seek { flex: 1; min-width: 60px; accent-color: var(--brand); }
+.controls #clock { font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.controls select { height: 30px; border: 0; border-radius: 8px; padding: 0 6px; background: var(--ink-a6); color: var(--ink); font-size: 12px; }
+#play { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--identity); color: var(--app); flex: none; }
+#play svg { fill: currentColor; }
+#loopBars, .bars-chip { color: var(--brand); }
+.bars-chip { align-self: flex-start; }
+
+.app.has-song .chat { flex: none; width: clamp(340px, 30vw, 420px); border-left: 1px solid var(--edge); animation: panel-in .2s var(--ease-out); }
+[data-shell="darwin"] .app.has-song.side-closed .chat-head { padding-inline-start: 12px; }
+.app.has-song .chat-head { padding-inline: 12px; gap: 6px; }
+.app.has-song .chat-head .avatar { display: none; }
+.app.has-song .model-pill { max-width: 128px; padding: 0 8px; }
+.app.has-song .dock { padding-inline: 12px; }
+.app.has-song .log { padding-inline: 14px; }
+.app.has-song :is(.composer .mode-pill, .folder-chip) > :is(span, svg:last-child:not(:first-child)) { display: none; }
+.app.has-song .chat.empty .welcome-head { padding-bottom: 14px; }
+.app.has-song .chat.empty .welcome-head h2 { font-size: 20px; line-height: 28px; }
+.app.has-song .chat.empty .avatar.xl { width: 36px; height: 36px; }
+.app.has-song .chat.empty .brief { display: none; }
+/* 工具面板盖在对话上，不挤谱面 */
+.app.has-song:not(.panel-closed) .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: var(--shadow-pop); }
+
+.tab { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 24px 40px; outline: none; }
+.line { display: block; width: 100%; overflow: visible; margin-bottom: 6px; }
+.line text { font-family: var(--font-mono); font-size: 12px; fill: var(--ink); user-select: none; }
+.line .chord { font-family: var(--font-sans); font-size: 14px; font-weight: 600; fill: var(--brand); }
+.line .string { stroke: var(--ink-a22); stroke-width: 1; }
+.line .wall, .line .tick { stroke: var(--ink-3); }
+.line .hit { fill: transparent; cursor: pointer; }
+.line .bar:hover .hit { fill: var(--ink-a4); }
+.line .bar.picked .hit { fill: color-mix(in srgb, var(--brand) 14%, transparent); }
+.line .note { cursor: pointer; }
+.line .note rect { fill: var(--app); }
+.line .note text { font-weight: 600; }
+.line .note.unsure text { fill: var(--warning); }
+.line .note:hover rect { fill: var(--raised); }
+.line .note.on rect { fill: var(--ink); }
+.line .note.on text { fill: var(--app); }
+.line .pick { cursor: pointer; }
+.line .pick rect { fill: transparent; }
+.line .pick text { font-size: 10px; fill: var(--ink-3); }
+.line .pick:hover text { fill: var(--ink); }
+.line .playhead { stroke: var(--brand); stroke-width: 2; pointer-events: none; }
+
+/* 窗口窄：谱面和对话上下放 */
+@media (max-width: 900px) {
+  .app.has-song { flex-wrap: wrap; }
+  .app.has-song .sidebar { position: absolute; left: 0; top: 0; bottom: 0; z-index: 11; box-shadow: var(--shadow-pop); }
+  .app.has-song .stage { flex: 1 0 100%; height: 58%; }
+  .app.has-song .chat { flex: 1 0 100%; width: 100%; height: 42%; border-left: 0; border-top: 1px solid var(--edge); }
+  .watch { height: 18vh; }
+}

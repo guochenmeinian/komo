@@ -1,0 +1,213 @@
+// 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
+import { barStart, beatAt, TabView, timeAt } from "./tab.js";
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const LINK = /^(https?:\/\/)?([\w-]+\.)*(youtube\.com|youtu\.be)\/\S+$/i;
+/** 整条消息就是一个 YouTube 链接 */
+export const isVideoLink = (text) => LINK.test(text.trim());
+const SHORT = 5;
+
+export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom }) {
+  const app = $("app"), video = $("video");
+  const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
+  /** 每段对话现在开着哪首歌；null 是用户自己关掉的 */
+  const chosen = new Map();
+  let all = [], session = null, current = null, song = null, bars = null, everything = false, digits = "", digitTimer;
+
+  const tab = new TabView($("tab"), {
+    seek: (time) => { video.currentTime = time; },
+    pick: (bar, extend) => setBars(extend && bars ? { from: Math.min(bars.from, bar), to: Math.max(bars.to, bar) } : bars?.from === bar && bars.to === bar ? null : { from: bar, to: bar }),
+  });
+
+  const report = () => { if (session) void ask("songShown", session, current, bars).catch(() => {}); };
+  function setBars(next) {
+    bars = next;
+    tab.range(bars);
+    const label = bars && (bars.from === bars.to ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`);
+    $("loopBars").hidden = $("barsChip").hidden = !bars;
+    if (bars) { $("loopBars").textContent = `循环${label} ×`; $("barsChip").textContent = `${label} ×`; }
+    report();
+  }
+
+  // ── 侧栏 ──
+  async function load() { all = await ask("songs"); drawList(); }
+  function drawList() {
+    const q = $("search").value.trim().toLowerCase(), found = all.filter((s) => s.title.toLowerCase().includes(q));
+    const shown = q || everything ? found : found.slice(0, SHORT);
+    $("songs").replaceChildren(...shown.map((s) => {
+      const entry = el("div", "session-entry"), row = el("button", s.id === current ? "row on" : "row"), name = el("div", "row-text");
+      row.type = "button"; row.title = s.title; row.onclick = () => open(s.id);
+      name.append(el("div", "row-name", s.title));
+      row.append(name, s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)));
+      const trash = el("button", "session-trash");
+      trash.type = "button"; trash.title = "删除"; trash.setAttribute("aria-label", `删除 ${s.title}`); trash.append(icon("trash", 15));
+      trash.onclick = () => run("songRemove", s.id);
+      entry.append(row, trash);
+      return entry;
+    }));
+    if (!found.length) $("songs").append(el("div", "side-empty", q ? "没有找到" : "贴 YouTube 链接或拖视频进来，就开始扒谱"));
+    if (!q && found.length > SHORT) {
+      const more = el("button", "side-more", everything ? "收起" : `全部 ${found.length} 首`);
+      more.type = "button"; more.onclick = () => { everything = !everything; drawList(); };
+      $("songs").append(more);
+    }
+  }
+
+  // ── 打开和关上 ──
+  /** 从侧栏或卡片打开：回到聊这首歌的那段对话 */
+  async function open(id) {
+    const target = await run("songOpen", id);
+    if (!target) return;
+    chosen.set(target, id);
+    if (target === session) show(id);
+  }
+  function show(id) {
+    if (id === current) return;
+    video.pause(); video.removeAttribute("src"); video.load();
+    tab.clear(); song = null; current = id;
+    if (id) makeRoom();
+    setBars(null);
+    draw(); drawList();
+    if (id) void refresh();
+  }
+  function close() { chosen.set(session, null); show(null); }
+  /** 换了对话：有歌就开着它的歌 */
+  function onSession(id) {
+    if (id === session) return;
+    session = id;
+    const next = chosen.has(id) ? chosen.get(id) : all.find((s) => s.sessionId === id)?.id ?? null;
+    if (next === current) report(); else show(next);
+  }
+
+  let busy = false, again = false;
+  async function refresh() {
+    if (busy) { again = true; return; }
+    busy = true;
+    try {
+      do {
+        again = false;
+        const id = current, next = id && await ask("songView", id);
+        if (id !== current) { again = true; continue; }
+        if (id && !next) { chosen.set(session, null); show(null); return; }
+        song = next || null;
+        draw();
+      } while (again);
+    } catch (error) { toast(error.message); } finally { busy = false; }
+  }
+
+  function draw() {
+    app.classList.toggle("has-song", !!current);
+    $("stage").hidden = !current;
+    if (!song) { $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
+    const s = song.score;
+    $("songTitle").textContent = $("songTitle").title = song.title;
+    $("songFacts").textContent = s?.key ? `${Math.round(s.bpm)} BPM · ${s.beatsPerBar} 拍一小节 · ${s.key} · ${s.capo ? `变调夹 ${s.capo} 品` : "无变调夹"}` : "";
+    $("songRedo").disabled = !song.hasVideo || [song.video, song.chords, song.tab].some((j) => j.state === "running");
+    $("songUndo").disabled = !song.canUndo; $("songCopy").disabled = !s?.notes.length;
+    if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
+    jobs();
+    if (s) tab.draw(s); else tab.clear();
+    tick();
+  }
+
+  /** 一直显示已经等了多久；平时一分钟左右，超过两分钟多半是网络慢 */
+  function waited(j) {
+    if (!j.startedAt) return "";
+    const s = Math.max(0, Math.floor((Date.now() - j.startedAt) / 1000));
+    return ` · ${clock(s)}${s >= 120 ? "，比平时久，可能是网络慢" : ""}`;
+  }
+  const working = () => song && [song.video, song.chords, song.tab].some((j) => j.state === "running");
+  setInterval(() => { if (working()) jobs(); }, 1000);
+  function jobs() {
+    const names = { video: song.source.kind === "youtube" ? "下载视频" : "导入视频", chords: "和弦", tab: "六线谱" };
+    const list = Object.keys(names).map((k) => [k, names[k], song[k]]);
+    const failed = list.some(([, , j]) => j.state === "error"), running = working();
+    $("jobs").hidden = !failed && !running;
+    $("jobs").replaceChildren(...list.filter(([, , j]) => j.state !== "waiting").map(([k, name, j]) => el("span", `job ${j.state}`,
+      j.state === "done" ? `${name} ✓` : j.state === "error" ? `${name}：${j.error}` : `${name}${j.progress ? ` ${Math.round(j.progress)}%` : k === "video" ? "中" : " 识别中"}${waited(j)}`)));
+    if (failed && !running) { const b = el("button", "btn quiet", "重试"); b.type = "button"; b.onclick = () => run("songRetry", song.id); $("jobs").append(b); }
+  }
+
+  // ── 播放 ──
+  let chordShown;
+  function tick() {
+    if (!song) return;
+    const t = video.currentTime, s = song.score;
+    $("clock").textContent = `${clock(t)} / ${clock(video.duration || song.duration || 0)}`;
+    if (document.activeElement !== $("seek") || !video.paused) $("seek").value = video.duration ? 1000 * t / video.duration : 0;
+    if (!s) { $("nowChord").textContent = $("nextChord").textContent = chordShown = ""; return; }
+    if (bars && !video.paused) {
+      const from = timeAt(s.beats, barStart(s, bars.from)), to = timeAt(s.beats, barStart(s, bars.to + 1));
+      if (t >= to || t < from - 0.3) video.currentTime = Math.max(0, from);
+    }
+    const beat = beatAt(s.beats, t) + 0.05, i = s.chords.findLastIndex((c) => c.beat <= beat);
+    const now = s.chords[i]?.name ?? "", next = s.chords[i + 1]?.name ?? "";
+    if (chordShown !== `${now}|${next}`) { chordShown = `${now}|${next}`; $("nowChord").textContent = now; $("nextChord").textContent = next && `下一个 ${next}`; }
+    tab.cursor(t, !video.paused);
+  }
+  const frame = () => { tick(); if (!video.paused) requestAnimationFrame(frame); };
+  function playIcon() { const p = video.paused; $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "播放" : "暂停"); }
+  video.addEventListener("play", () => { playIcon(); frame(); });
+  video.addEventListener("pause", playIcon);
+  for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
+  playIcon();
+  const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
+  video.onclick = $("play").onclick = toggle;
+  $("seek").oninput = (e) => { if (video.duration) video.currentTime = e.target.value / 1000 * video.duration; };
+  $("speed").onchange = (e) => { video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
+  $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
+
+  $("songClose").onclick = close;
+  $("songUndo").onclick = () => run("songUndo", current);
+  $("songCopy").onclick = () => ask("songCopy", current).then(() => toast("已复制文字谱"), (error) => toast(error.message));
+  $("songRedo").onclick = () => { if (confirm("重新扒这首歌？现在的谱和你改过的地方会被替换，对话会保留。")) run("songRedo", current); };
+
+  /* 键盘：空格播放；选中一个音后，数字改品位，↑↓ 换弦（音高不变），退格删掉 */
+  $("stage").addEventListener("pointerup", (e) => { if (!e.target.closest("button, input, select, .tab")) $("tab").focus({ preventScroll: true }); });
+  $("stage").addEventListener("keydown", (e) => {
+    if (!song || e.target.closest("input, select")) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); run("songUndo", song.id); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === " " && !e.target.closest("button")) { e.preventDefault(); toggle(); return; }
+    if (e.key === "Escape") { e.stopPropagation(); tab.select(null); setBars(null); return; }
+    const note = song.score?.notes.find((n) => n.id === tab.selected);
+    if (!note) return;
+    if (/^\d$/.test(e.key)) {
+      digits = (digits + e.key).slice(-2); if (Number(digits) > 22) digits = e.key;
+      clearTimeout(digitTimer); digitTimer = setTimeout(() => { digits = ""; }, 900);
+      run("songEditNote", song.id, note.id, { fret: Number(digits) });
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      run("songEditNote", song.id, note.id, { string: note.string + (e.key === "ArrowUp" ? -1 : 1) });
+    } else if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); tab.select(null); run("songEditNote", song.id, note.id, null); }
+  });
+
+  /** 刚加进来的歌：在这段对话旁边打开 */
+  async function added(id, where = session) {
+    await load().catch(() => {});
+    chosen.set(where, id);
+    if (where === session) show(id);
+  }
+  async function onEvent(e) {
+    if (e.type === "open") return void added(e.id, e.sessionId);
+    if (e.type === "change") { void load().catch(() => {}); if (e.id === current) void refresh(); return; }
+    if (e.type === "loop" && e.id === current) {
+      await refresh();
+      if (!song?.score) return;
+      setBars(e.bars);
+      const start = () => { video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); video.play().catch(() => {}); };
+      if (video.readyState >= 1) start(); else video.addEventListener("loadedmetadata", start, { once: true });
+    }
+  }
+  /** 对话里的卡片，点一下看谱 */
+  function card(id, title) {
+    const box = el("div", "file-card"), b = el("button", "file-result");
+    box.dataset.song = id;
+    b.type = "button"; b.append(icon("music", 17), el("span", null, all.find((s) => s.id === id)?.title ?? title ?? "打开谱面"), icon("chevron-right", 14));
+    b.onclick = () => open(id);
+    box.append(b);
+    return box;
+  }
+  const ready = load().catch((error) => toast(error.message));
+  return { onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link: (url) => ask("songAdd", url, sessionId()).then((id) => added(id, sessionId())) };
+}

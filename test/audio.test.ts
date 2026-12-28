@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analyze, RATE, retrack } from "../src/audio.js";
-import { alignBar, segments } from "../src/transcribe.js";
+import { analyze, RATE, retrack } from "../src/music/audio.js";
+import { alignBar, segments } from "../src/music/transcribe.js";
 
 /** 拨弦的近似：几个谐波，指数衰减 */
 function pluck(x: Float32Array, time: number, midi: number) {

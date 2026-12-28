@@ -3,12 +3,14 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { Analysis } from "../src/audio.js";
-import type { Ask, AskOptions } from "../src/codex.js";
-import { Studio, type Tools } from "../src/studio.js";
+import type { Analysis } from "../src/music/audio.js";
+import type { Ask, AskOptions } from "../src/music/codex.js";
+import { Studio, type Tools } from "../src/music/studio.js";
+import { openSong, songTools, stopWaiting } from "../src/music/tools.js";
+import { riskOf } from "../src/tools/permission.js";
 
 const analysis: Analysis = { duration: 40, bpm: 120, beats: Array.from({ length: 80 }, (_, i) => i / 2), onsets: Array.from({ length: 80 }, (_, i) => ({ time: i / 2, strength: 0.5, pitches: [{ midi: 60, weight: 1 }] })) };
-const kind = (o: AskOptions) => { const p = (o.schema as any).properties; return p.reply ? "chat" : p.capo ? "chords" : "tab"; };
+const kind = (o: AskOptions) => { const p = (o.schema as any).properties; return p.capo ? "chords" : "tab"; };
 const firstOnset = (o: AskOptions) => Number(/\n(\d+) \| /.exec((o.input[0] as any).text)![1]);
 const harmony = { bpm: 120, beatsPerBar: 4, firstDownbeat: 0, key: "C major", capo: 0, tuning: [64, 59, 55, 50, 45, 40], chords: [{ onset: 0, name: "C" }, { onset: 4, name: "G" }] };
 
@@ -18,7 +20,7 @@ function setup(t: TestContext, answer: (o: AskOptions) => unknown) {
   writeFileSync(source, "x");
   const tools: Tools = {
     ask: (async (o: AskOptions) => answer(o)) as Ask, analyze: async () => analysis,
-    media: { download: async (_u, d) => { writeFileSync(join(d, "video.mp4"), "x"); return "标题"; }, importFile: async (_p, d) => { writeFileSync(join(d, "video.mp4"), "x"); }, cutAudio: async () => "", grabFrames: async () => [] },
+    media: { download: async (_u, d) => { writeFileSync(join(d, "video.mp4"), "x"); return "标题"; }, importFile: async (_p, d) => { writeFileSync(join(d, "video.mp4"), "x"); }, cutAudio: async () => "", grabFrames: async () => [], search: async (q) => [{ url: "https://www.youtube.com/watch?v=82Bx4OfWQ_Q", title: q, channel: "John Mayer", duration: 462 }, { url: "https://www.youtube.com/watch?v=mtKIsvYbdDs", title: "课", channel: "J", duration: 836 }] },
   };
   const open = () => new Studio(join(dir, "songs"), tools);
   return { studio: open(), open, source };
@@ -26,18 +28,20 @@ function setup(t: TestContext, answer: (o: AskOptions) => unknown) {
 const until = async (ok: () => boolean) => { for (let i = 0; i < 400; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 5)); } assert.fail("等不到"); };
 const note = (o: AskOptions) => ({ notes: [{ onset: firstOnset(o), midi: 60, string: 2, sure: 0.9 }] });
 
-test("和弦、六线谱、聊天同时跑，谁也不等谁", async (t) => {
+test("和弦、六线谱同时跑；等的人停下来，任务照跑", async (t) => {
   const started: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  const { studio, source } = setup(t, async (o) => { started.push(kind(o)); if (kind(o) === "chat") return { reply: "好", edits: [], loop: null }; await gate; return kind(o) === "chords" ? harmony : note(o); });
+  const { studio, source } = setup(t, async (o) => { started.push(kind(o)); await gate; return kind(o) === "chords" ? harmony : note(o); });
   const id = studio.add({ path: source });
   await until(() => started.includes("chords") && started.filter((k) => k === "tab").length >= 2);
-  await studio.say(id, "你好");
-  assert.equal(studio.get(id)!.chat.at(-1)!.text, "好");
+  const stop = new AbortController(), waiting = studio.settled(id, stop.signal);
+  stop.abort();
+  await assert.rejects(waiting, /停止等待/);
   assert.equal(studio.get(id)!.tab.state, "running");
   release();
-  await until(() => studio.get(id)!.tab.state === "done" && studio.get(id)!.chords.state === "done");
+  await studio.settled(id);
+  assert.equal(studio.get(id)!.tab.state, "done");
   assert.equal(studio.get(id)!.score!.chords.length, 2);
 });
 
@@ -58,32 +62,80 @@ test("一段失败不影响其他段，重试只补失败的那段，和弦不�
   assert.equal(again.get(id)!.score!.notes.length, before + 1);
 });
 
-test("聊天能改谱，撤销只还原改过的小节", async (t) => {
-  const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : kind(o) === "tab" ? note(o)
-    : { reply: "改了", edits: [{ bar: 1, notes: [{ beat: 1, string: 5, fret: 3 }], chords: null }], loop: { from: 1, to: 2 } });
-  const id = studio.add({ path: source });
-  await until(() => studio.get(id)!.tab.state === "done" && studio.get(id)!.chords.state === "done");
+/** 像引擎那样调用一个工具 */
+const caller = (studio: Studio, sessionId = "aaaaaaaa") => {
+  const tools = songTools({ studio, sessionId: () => sessionId });
+  return async (name: string, args: Record<string, unknown> = {}) => String(await tools.find((x) => x.name === name)!.run(args, { now: () => new Date() }));
+};
+
+test("助手的工具：扒完再答，看谱、改谱、撤销、循环都用当前这首", async (t) => {
+  const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+  const call = caller(studio), seen: unknown[] = [];
+  studio.on("open", (...e) => seen.push(e)); studio.on("loop", (...e) => seen.push(e));
+  const done = await call("song_transcribe", { source });
+  const id = studio.list()[0].id;
+  assert.match(done, new RegExp(`^song ${id}: "in"\n120 BPM.*key C major`)); assert.match(done, /tab done\nchords by bar: 1: C \| 2: G\n/);
+  assert.deepEqual(seen, [[id, "aaaaaaaa"]]);
   const before = studio.get(id)!.score!.notes;
-  let loop; studio.on("loop", (_id, b) => { loop = b; });
-  await studio.say(id, "简单点");
-  assert.deepEqual(studio.get(id)!.chat.at(-1)!.edited, [1]); assert.deepEqual(loop, { from: 1, to: 2 });
+  assert.match(await call("song_edit", { edits: [{ bar: 1, notes: [{ beat: 1, string: 5, fret: 3 }] }] }), /\n1 \| .* \| 1:5\/3$/);
   assert.equal(studio.get(id)!.score!.notes[0].midi, 48);
-  studio.undoEdit(id);
+  assert.equal((await call("song_read", { from_bar: 1, to_bar: 1 })).split("\n\n")[1].split("\n").length, 1);
+  assert.equal(await call("song_loop", { from_bar: 1, to_bar: 999 }), `looping bars 1-21`);
+  await call("song_edit", { undo: true });
   assert.deepEqual(studio.get(id)!.score!.notes, before);
+  await assert.rejects(call("song_edit", { edits: [{ bar: 1, notes: [{ beat: 1, string: 9, fret: 3 }] }] }), /按不出/);
+  assert.deepEqual(studio.get(id)!.score!.notes, before);
+  await assert.rejects(caller(studio, "bbbbbbbb")("song_read"), /no song is open/);
   studio.editNote(id, before[0].id, { fret: 3 });
   assert.equal(studio.get(id)!.score!.notes[0].midi, 62);
   studio.editNote(id, before[0].id, null);
   assert.equal(studio.get(id)!.score!.notes.length, before.length - 1);
 });
 
-test("模型给了按不出的改动：谱不变，并告诉用户", async (t) => {
-  const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : kind(o) === "tab" ? note(o) : { reply: "改了", edits: [{ bar: 1, notes: [{ beat: 1, string: 9, fret: 3 }], chords: null }], loop: null });
+test("等扒谱时用户又说话：工具马上回来，任务照跑；说错了视频能停", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { studio, source } = setup(t, async (o) => { await gate; o.signal?.throwIfAborted(); return kind(o) === "chords" ? harmony : note(o); });
+  const call = caller(studio), waiting = call("song_transcribe", { source });
+  await until(() => studio.list()[0]?.busy);
+  stopWaiting(studio, "bbbbbbbb"); // 别的对话插话不影响
+  assert.equal(await Promise.race([waiting, new Promise((r) => setTimeout(() => r("还在等"), 30))]), "还在等");
+  stopWaiting(studio, "aaaaaaaa");
+  assert.match(await waiting, /Still running in the background/);
+  const { id } = studio.list()[0];
+  assert.equal(studio.isBusy(id), true);
+  assert.equal(await call("song_stop"), `stopped ${id}`);
+  release();
+  await studio.settled(id);
+  assert.equal(studio.get(id)!.tab.error, "已停止");
+  assert.equal(await call("song_stop"), `${id} was not running`);
+  assert.match(await call("song_transcribe", { source: "https://www.youtube.com/results?search_query=x" }).catch((e) => e.message), /song_search/);
+  assert.equal(await call("song_search", { artist: "John Mayer", version: "jam" }), "https://www.youtube.com/watch?v=82Bx4OfWQ_Q | 7:42 | John Mayer | John Mayer jam | [jam]"); // 太长的不给
+  await assert.rejects(call("song_search", { version: "jam" }), /song or artist/);
+});
+
+test("<context> 里写着开着的歌和选中的小节；重扒要先问", async (t) => {
+  const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+  const id = studio.add({ path: source }, "aaaaaaaa");
+  await studio.settled(id);
+  assert.match(openSong(studio, "aaaaaaaa")!, /tab done$/); // 加进来就算打开了
+  assert.equal(openSong(studio, "bbbbbbbb"), undefined);
+  studio.show("aaaaaaaa", id, { from: 2, to: 3 });
+  assert.match(openSong(studio, "aaaaaaaa")!, new RegExp(`^open song: ${id} "in"; 120 BPM.*selected bars 2-3$`));
+  studio.remove(id);
+  assert.equal(openSong(studio, "aaaaaaaa"), undefined);
+  const tool = songTools({ studio, sessionId: () => "aaaaaaaa" }).find((x) => x.name === "song_transcribe")!;
+  assert.equal(riskOf(tool, { source: "x" }), "write"); assert.equal(riskOf(tool, { song: id, redo: true }), "destructive");
+});
+
+test("听原声：把选的几小节和问题交给模型，剪出来的声音用完就删", async (t) => {
+  let asked: AskOptions | undefined;
+  const { studio, source } = setup(t, (o) => { if ((o.schema as any).properties.answer) { asked = o; return { answer: "是 G" }; } return kind(o) === "chords" ? harmony : note(o); });
   const id = studio.add({ path: source });
-  await until(() => studio.get(id)!.tab.state === "done" && studio.get(id)!.chords.state === "done");
-  const before = studio.get(id)!.score;
-  await studio.say(id, "改");
-  assert.deepEqual(studio.get(id)!.score, before);
-  assert.match(studio.get(id)!.chat.at(-1)!.text, /没有改成/);
+  await studio.settled(id);
+  assert.equal(await studio.listen(id, { from: 2, to: 3 }, "低音是什么"), "是 G");
+  assert.match((asked!.input[0] as any).text, /bars 2-3[\s\S]*低音是什么/); assert.equal(asked!.input[1].type, "localAudio");
+  await assert.rejects(studio.listen(id, { from: 5, to: 2 }, "?"), /小节/);
 });
 
 test("只收 YouTube 和视频文件；同一个链接不重复建", (t) => {
@@ -94,4 +146,16 @@ test("只收 YouTube 和视频文件；同一个链接不重复建", (t) => {
   assert.equal(studio.add({ url: "https://www.youtube.com/watch?v=jNQXAC9IVRw" }), id);
   const dir = studio.remove(id);
   assert.ok(existsSync(dir)); assert.equal(studio.list().length, 0);
+});
+
+test("重新扒谱：旧谱清掉、全部重跑", async (t) => {
+  const calls: string[] = [];
+  const { studio, source } = setup(t, (o) => { calls.push(kind(o)); return kind(o) === "chords" ? harmony : note(o); });
+  const id = studio.add({ path: source }), done = () => studio.get(id)!.tab.state === "done" && studio.get(id)!.chords.state === "done" && !studio.list()[0].busy;
+  await until(done); await new Promise((r) => setTimeout(r, 20));
+  const count = studio.get(id)!.score!.notes.length;
+  calls.length = 0; studio.redo(id);
+  await until(() => calls.length >= 3 && done());
+  assert.ok(calls.includes("chords") && calls.includes("tab"));
+  assert.equal(studio.get(id)!.score!.notes.length, count);
 });
