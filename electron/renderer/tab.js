@@ -1,5 +1,6 @@
 // 六线谱：一行几小节，一行一个 SVG。只重画变了的行，扒谱过程中不闪。
 const NS = "http://www.w3.org/2000/svg";
+const BAR_WIDTH = 274;
 const GAP = 13, TOP = 40, HEIGHT = TOP + GAP * 5 + 26, PAD = 14;
 
 const svg = (tag, attrs, text) => {
@@ -34,7 +35,7 @@ export class TabView {
       this.select(null);
       if (num) this.on.pick(Number(num.dataset.pick), e.shiftKey);
       else if (bar) {
-        const box = bar.querySelector(".hit").getBoundingClientRect(), pad = (PAD + 4) * box.width * this.perLine / 1000;
+        const box = bar.querySelector(".hit").getBoundingClientRect(), pad = (PAD + 4) * box.width / BAR_WIDTH;
         const part = Math.max(0, Math.min(0.999, (e.clientX - box.left - pad) / (box.width - pad)));
         this.on.seek(timeAt(this.score.beats, barStart(this.score, Number(bar.dataset.bar)) + part * this.score.beatsPerBar));
       }
@@ -43,7 +44,7 @@ export class TabView {
 
   layout() { return Math.max(1, Math.min(4, Math.floor((this.root.clientWidth - 48) / 230))); }
 
-  clear() { this.root.replaceChildren(); this.lines = []; this.score = null; this.selected = null; }
+  clear() { this.lastTime = null; this.root.replaceChildren(); this.lines = []; this.score = null; this.selected = null; }
 
   draw(score) {
     this.score = score;
@@ -66,10 +67,11 @@ export class TabView {
       this.lines[i] = { key, el, bars };
     }
     this.mark();
+    if (this.lastTime != null) this.cursor(this.lastTime, false);
   }
 
   line(score, bars, byBar) {
-    const W = 1000, w = W / this.perLine, el = svg("svg", { viewBox: `0 0 ${W} ${HEIGHT}`, class: "line" });
+    const W = BAR_WIDTH * this.perLine, w = BAR_WIDTH, el = svg("svg", { viewBox: `0 0 ${W} ${HEIGHT}`, class: "line" });
     for (const [i, bar] of bars.entries()) {
       const x = i * w, g = svg("g", { "data-bar": bar, class: "bar" }), at = (beat) => x + PAD + (beat - barStart(score, bar)) / score.beatsPerBar * (w - PAD) + 4;
       g.append(svg("rect", { x, y: TOP - 12, width: w, height: GAP * 5 + 24, class: "hit" }));
@@ -101,12 +103,13 @@ export class TabView {
   }
 
   cursor(time, follow) {
+    this.lastTime = time;
     if (!this.score || !this.lines.length) return;
     const beat = beatAt(this.score.beats, time), bar = Math.max(this.first, Math.min(lastBar(this.score), barOf(this.score, beat)));
     const line = this.lines[Math.floor((bar - this.first) / this.perLine)];
     if (!line) return;
     this.head ??= svg("line", { class: "playhead", y1: TOP - 10, y2: TOP + GAP * 5 + 8 });
-    const w = 1000 / this.perLine, part = Math.max(0, Math.min(1, (beat - barStart(this.score, bar)) / this.score.beatsPerBar));
+    const w = BAR_WIDTH, part = Math.max(0, Math.min(1, (beat - barStart(this.score, bar)) / this.score.beatsPerBar));
     const x = (bar - this.first) % this.perLine * w + PAD + part * (w - PAD) + 4;
     this.head.setAttribute("x1", x); this.head.setAttribute("x2", x);
     if (this.head.parentNode !== line.el) {

@@ -37,6 +37,7 @@ export function openSongs(userData: string) {
 export function songActions(studio: Studio, app: App) {
   return {
     songs: () => studio.list(),
+    songGoal: (id: unknown, goal: unknown) => studio.setGoal(text(id, "歌曲编号"), goal),
     songPractice(id: unknown, bars: unknown, speed: unknown, goal: unknown) {
       const range = barsOf(bars);
       if (bars !== null && !range) throw new Error("请先选择练习小节");

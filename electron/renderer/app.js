@@ -574,11 +574,11 @@ applySkin();
 const narrow = matchMedia("(max-width: 760px)");
 const overlay = matchMedia("(max-width: 1060px)");
 let panelOpener;
-function setPanel(open) {
+function setPanel(open, remember = true) {
   app.classList.toggle("panel-closed", !open);
   $("screen").classList.toggle("on", open);
   $("screen").setAttribute("aria-expanded", open);
-  if (!overlay.matches) store.set("panel", open ? "1" : "0");
+  if (remember && !overlay.matches) store.set("panel", open ? "1" : "0");
 }
 function openPanel(tab) {
   if (narrow.matches) setSide(false);
@@ -592,17 +592,20 @@ function showConversation() {
 function restorePanel() { setPanel(!overlay.matches && store.get("panel", "0") === "1"); }
 overlay.addEventListener("change", restorePanel);
 restorePanel();
-function setSide(open) {
+function setSide(open, remember = true) {
   app.classList.toggle("side-closed", !open);
   $("sidebar").inert = !open;
-  if (!narrow.matches) store.set("side", open ? "1" : "0");
-  else if (open) setPanel(false);
+  if (remember && !narrow.matches) store.set("side", open ? "1" : "0");
+  else if (open && narrow.matches) setPanel(false, false);
   $("sideToggle").title = open ? "收起侧栏" : "展开侧栏";
   $("sideToggle").setAttribute("aria-label", $("sideToggle").title);
   $("sideToggle").setAttribute("aria-expanded", open);
   $("sidebarLabel").textContent = $("sideToggle").title;
 }
-function restoreSide() { setSide(!narrow.matches && store.get("side", "1") === "1"); }
+function restoreSide() {
+  const covered = app.classList.contains("has-song") && innerWidth < 1200;
+  setSide(!covered && !narrow.matches && store.get("side", "1") === "1", false);
+}
 narrow.addEventListener("change", restoreSide);
 restoreSide();
 $("chat").addEventListener("pointerdown", (event) => {
@@ -1185,7 +1188,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? `给 ${engine.driver === "pi" ? "Komo" : engine.label} 发消息，或贴 YouTube 链接扒谱` : "先把 AI 接上";
+  input.placeholder = available ? app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `给 ${engine.driver === "pi" ? "Komo" : engine.label} 发消息，或贴 YouTube 链接扒谱` : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1415,10 +1418,10 @@ function fillInput(text) {
 // 悬停或键盘聚焦先预览，点击只填入草稿。
 const STARTERS = [
   ["music", "找演奏视频", "帮我在 YouTube 找吉他演奏视频，先列出候选："],
-  ["activity", "怎么练这首", "看看我最近扒的那首歌，哪几小节最难？先带我练一处。"],
+  ["activity", "安排今天", "结合我的待办和已有安排，帮我规划今天，标出需要我确认的时间。"],
   ["bell", "练琴提醒", "每天晚上 8 点提醒我练琴 20 分钟，从我扒过的歌里挑几小节。"],
   ["calendar-clock", "每日简报", "每天早上 8 点给我一份简报，看我的 todo.md，告诉我今天有什么要紧的。"],
-  ["brain", "记住偏好", "记住我的吉他水平：会基本开放和弦，横按还不熟，讲指法时照这个来。"],
+  ["brain", "记住偏好", "请记住我的偏好："],
 ];
 const starterPreview = $("starterPreview");
 for (const [ic, title, prompt] of STARTERS) {
@@ -1774,7 +1777,9 @@ $("ctxPanel").addEventListener("click", (e) => e.stopPropagation());
 /** 谱面、曲谱列表；打开一首歌时把工具面板收起来，窗口不够宽就连侧栏一起收 */
 const songs = createSongs({
   $, el, icon, toast, ask, draft: fillInput, sessionId: () => S?.session.id,
-  makeRoom: () => { setPanel(false); if (innerWidth < 1200) setSide(false); },
+  makeRoom: () => { setPanel(false, false); if (innerWidth < 1200) setSide(false, false); },
+  restoreRoom: () => { setSide(!narrow.matches && store.get("side", "1") === "1", false); restorePanel(); },
+  contextChanged: renderBusy,
 });
 
 desktop.connect((update) => {

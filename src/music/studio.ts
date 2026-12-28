@@ -1,5 +1,5 @@
 /** 曲库和任务。一首歌一个文件夹：song.json、video.mp4。和弦、六线谱各扒各的；助手通过 tools.ts 里的工具用它。 */
-import { recordPractice, progress, type Practice } from "./practice.js";
+import { checkedGoal, recordPractice, progress, type Practice } from "./practice.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -23,6 +23,7 @@ export interface Song {
   segmentsDone: number[];
   canUndo?: boolean;
   practice?: Practice;
+  weeklyGoal?: number;
   /** 在哪段对话里聊它 */
   sessionId?: string;
 }
@@ -279,6 +280,13 @@ export class Studio extends EventEmitter {
     return { from, to: Math.min(to, last) };
   }
 
+  setGoal(id: string, value: unknown) {
+    const song = this.need(id);
+    song.weeklyGoal = checkedGoal(value);
+    if (song.practice) song.practice.goal = song.weeklyGoal;
+    this.save(song);
+  }
+
   practice(id: string, bars: Bars | null, speed?: unknown, goal?: unknown) {
     const song = this.need(id);
     if (!bars) delete song.practice;
@@ -287,6 +295,7 @@ export class Studio extends EventEmitter {
       const range = this.range(song.score, bars);
       if (range.to !== bars.to) throw new Error("谱面已更新，请重新选择练习小节");
       song.practice = recordPractice(song.practice, range, speed, goal);
+      song.weeklyGoal = song.practice.goal;
     }
     this.save(song);
   }

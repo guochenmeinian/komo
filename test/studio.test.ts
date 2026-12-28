@@ -188,3 +188,19 @@ test("打卡跨会话恢复，重复打卡更新位置不加天，清除后不�
   restored.practice(id, null);
   assert.equal(open().view(id)?.practice, undefined);
 });
+
+test("设置目标独立保存，修改目标不新增打卡日期", async (t) => {
+  const { studio, source, open } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+  const id = studio.add({ path: source });
+  await studio.settled(id);
+  studio.setGoal(id, 5);
+  assert.equal(open().get(id)?.weeklyGoal, 5);
+  assert.equal(open().get(id)?.practice, undefined);
+  studio.practice(id, { from: 1, to: 3 }, 0.5, 5);
+  studio.setGoal(id, 4);
+  const restored = open().view(id)!;
+  assert.equal(restored.practice?.count, 1);
+  assert.equal(restored.practice?.goal, 4);
+  assert.throws(() => studio.setGoal(id, 0));
+  assert.equal(studio.get(id)?.weeklyGoal, 4);
+});

@@ -78,14 +78,33 @@
 .line .pick:hover text { fill: var(--ink); }
 .line .playhead { stroke: var(--brand); stroke-width: 2; pointer-events: none; }
 
-/* 窗口窄：谱面和对话上下放 */
-@media (max-width: 900px) {
-  .app.has-song { flex-wrap: wrap; }
-  .app.has-song .sidebar { position: absolute; left: 0; top: 0; bottom: 0; z-index: 11; box-shadow: var(--shadow-pop); }
-  .app.has-song .stage { flex: 1 0 100%; height: 58%; }
-  .app.has-song .chat { flex: 1 0 100%; width: 100%; height: 42%; border-left: 0; border-top: 1px solid var(--edge); }
-  .watch { height: 18vh; }
+/* 保留谱面高度，窗口变窄时侧栏浮在工作区上方。 */
+@media (max-width: 1199px) {
+  .app.has-song .sidebar { position: absolute; inset: 0 auto 0 0; z-index: 11; box-shadow: var(--shadow-pop); }
+  .app.has-song .watch { height: min(24vh, 190px); margin-inline: 12px; gap: 10px; }
+  .app.has-song .controls { flex-wrap: wrap; gap: 6px; padding: 6px 12px; }
+  .app.has-song .controls #seek { flex-basis: 80px; }
+  .app.has-song .practice { gap: 4px; padding: 5px 10px; }
+  .app.has-song .jobs { padding: 6px 12px; }
 }
+@media (max-width: 900px) {
+  .app.has-song .chat { width: 316px; }
+  .stage-head { gap: 3px; padding-right: 6px; }
+  .stage-head .icon-btn { width: 27px; }
+  .app.has-song .watch { height: min(21vh, 150px); }
+  .app.has-song .chat-head { padding-inline: 6px; }
+  .app.has-song .model-pill { max-width: 96px; }
+  .app.has-song .now span { font-size: 24px; }
+  .app.has-song .controls #clock { font-size: 10px; }
+}
+.stage { min-height: 0; overflow: auto; }
+.stage .tab { min-height: 135px; }
+.jobs { overflow-wrap: anywhere; }
+.practice-heading { font-size: 13px; font-weight: 550; margin: 6px 0 0; color: var(--ink-2); }
+#practiceHome .practice-tip { margin-top: 9px; color: var(--ink); }
+#practiceTip { display: none; }
+.app.has-song .chat.empty #practiceTip { display: block; font-size: 14px; line-height: 1.6; color: var(--ink-2); margin: 0 auto 18px; }
+.app.has-song .chat.empty :is(.starters, .starter-preview) { display: none; }
 
 .song-context { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .song-context button { flex: none; color: var(--ink-3); font-size: 12px; padding: 4px; border-radius: 6px; }

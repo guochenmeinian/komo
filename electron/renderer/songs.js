@@ -8,7 +8,7 @@ const LINK = /^(https?:\/\/)?([\w-]+\.)*(youtube\.com|youtu\.be)\/\S+$/i;
 export const isVideoLink = (text) => LINK.test(text.trim());
 const SHORT = 5;
 
-export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draft }) {
+export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft }) {
   const app = $("app"), video = $("video");
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   /** 每段对话现在开着哪首歌；null 是用户自己关掉的 */
@@ -83,18 +83,23 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
   $("practiceSong").onclick = () => draftPractice(false);
   $("remindSong").onclick = () => draftPractice(true);
   function show(id) {
-    if (id === current) return;
+    if (id === current) { if (id) makeRoom(); return; }
+    const hadSong = !!current;
+    digits = "";
+    $("speed").value = "1";
     video.pause(); video.removeAttribute("src"); video.load();
     tab.clear(); song = null; current = id;
-    if (id) makeRoom();
+    if (id) makeRoom(); else if (hadSong) restoreRoom();
     setBars(null);
-    draw(); drawList();
+    draw(); drawList(); contextChanged();
     if (id) void refresh();
   }
   function close() { chosen.set(session, null); show(null); }
   /** 换了对话：有歌就开着它的歌 */
   function onSession(id) {
     if (id === session) return;
+    video.pause();
+    tab.select(null);
     session = id;
     const next = chosen.has(id) ? chosen.get(id) : all.find((s) => s.sessionId === id)?.id ?? null;
     const saved = ranges.get(id);
@@ -127,6 +132,11 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     if (song) $("songChip").textContent = "♫ " + song.title + " ×";
     app.classList.toggle("has-song", !!current);
     $("stage").hidden = !current;
+    $("welcomeTitle").textContent = current ? "一起练这首" : "今天想做点什么？";
+    const playable = song?.hasVideo && !video.error;
+    video.closest(".watch").hidden = !playable;
+    $("play").disabled = $("seek").disabled = !playable;
+    $("play").closest(".controls").hidden = !song?.hasVideo && !song?.score;
     if (!song) { $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
     const s = song.score;
     $("songTitle").textContent = $("songTitle").title = song.title;
@@ -135,6 +145,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     $("songUndo").disabled = !song.canUndo; $("songCopy").disabled = !s?.notes.length;
     if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
     jobs();
+    if (bars && (!s || barStart(s, bars.to) >= s.beats.length)) setBars(null);
     if (s) tab.draw(s); else tab.clear();
     tick();
   }
@@ -158,6 +169,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
   }
 
   // ── 播放 ──
+  video.addEventListener("error", () => {
+    if (!song?.hasVideo || !video.getAttribute("src")) return;
+    $("play").disabled = $("seek").disabled = true;
+    video.closest(".watch").hidden = true;
+    toast("本地视频无法播放，仍可查看曲谱");
+  });
   let chordShown;
   function tick() {
     if (!song) return;
@@ -166,7 +183,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     if ($("clock").textContent !== time) $("clock").textContent = time;
     if (document.activeElement !== $("seek") || !video.paused) $("seek").value = video.duration ? 1000 * t / video.duration : 0;
     if (!s) { $("nowChord").textContent = $("nextChord").textContent = chordShown = ""; return; }
-    if (bars && !video.paused) {
+    if (bars && !video.paused && !video.seeking) {
       const from = timeAt(s.beats, barStart(s, bars.from)), to = timeAt(s.beats, barStart(s, bars.to + 1));
       if (t >= to || t < from - 0.3) video.currentTime = Math.max(0, from);
     }
@@ -182,10 +199,20 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
   video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
   playIcon();
-  const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
+  const play = () => video.play().catch((error) => {
+    if (error.name !== "AbortError") toast("播放失败，请检查本地视频文件");
+  });
+  video.addEventListener("ended", () => {
+    if (!bars || !song?.score) return;
+    const start = Math.max(0, timeAt(song.score.beats, barStart(song.score, bars.from)));
+    if (start >= video.duration) return;
+    video.currentTime = start;
+    void play();
+  });
+  const toggle = () => { if (!song?.hasVideo) return; if (video.paused) void play(); else video.pause(); };
   video.onclick = $("play").onclick = toggle;
   $("seek").oninput = (e) => { if (video.duration) video.currentTime = e.target.value / 1000 * video.duration; };
-  $("speed").onchange = (e) => { video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
+  $("speed").onchange = (e) => { practice.selection(bars); video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
   $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
 
   $("songClose").onclick = close;
@@ -239,7 +266,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
       await refresh();
       if (e.sessionId !== session || e.id !== current || !song?.score) return;
       setBars(e.bars);
-      const start = () => { if (e.sessionId !== session || e.id !== current || !song?.score) return; video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); video.play().catch(() => {}); };
+      const start = () => { if (e.sessionId !== session || e.id !== current || !song?.score || bars !== e.bars) return; video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); void play(); };
       if (video.readyState >= 1) start(); else video.addEventListener("loadedmetadata", start, { once: true });
     }
   }
@@ -256,12 +283,13 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, draf
     async resume(id, point) {
       const where = session;
       open(id);
+      if (!point) return;
       await refresh();
       if (where !== session || song?.id !== id || !song.score) return;
       const score = song.score;
       if (barStart(score, point.to) >= score.beats.length) return toast("谱面已更新，请重新选择小节");
-      setBars({ from: point.from, to: point.to });
       $("speed").value = String(point.speed);
+      setBars({ from: point.from, to: point.to });
       video.playbackRate = video.defaultPlaybackRate = point.speed;
       const start = Math.max(0, timeAt(score.beats, barStart(score, point.from)));
       video.currentTime = start;
