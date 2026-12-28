@@ -1,7 +1,17 @@
 :root { --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif; }
 #desk, #panes, #reader { display:flex; flex:1; min-width:0; min-height:0; background:var(--app); }
 #desk, #reader { flex-direction:column }
-#sessionId { display:none }
+/* Keep overlay controls clickable over the native draggable title bar. */
+#panel, #panel button, #sessionId, #workspaceTabs .resource-tab { -webkit-app-region:no-drag; }
+#panelClose, #panelBack { width:30px; height:30px; }
+#panel .panel-head { min-height:44px; padding:7px 12px; }
+#sessionId { opacity:1; }
+.app.has-song #sessionId { display:inline-flex; align-items:center; }
+.app.has-song .head-title { gap:2px; }
+.app.has-song .head-end { gap:2px; }
+.app.has-song .model-pill { max-width:92px; }
+.app.has-song .chat-head { gap:4px; }
+.app.has-song .chat-head .icon-btn { width:27px; }
 .library-link, .read-tools, #workspaceTabs, #openTabs, .resource-tab, .tab-label, #studyContext, #importIssue { display:flex; align-items:center; gap:8px }
 .library-link { padding:7px 10px; width:100%; border-radius:6px; font-size:13px; gap:11px; }
 .library-link kbd, #toggleLibrary svg:last-child { margin-left:auto; font:12px var(--font-sans); color:var(--ink-3); }

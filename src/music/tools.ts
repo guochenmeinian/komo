@@ -8,9 +8,9 @@ import { MAX_SECONDS, youtubeUrl } from "./media.js";
 import { barOf, describe, lastBar, type Score } from "./score.js";
 import type { Song, Studio } from "./studio.js";
 
-const STATE = { waiting: "waiting", running: "in progress", done: "done", error: "failed" };
+const STATE = { skipped: "skipped (static image, no verified performance)", waiting: "waiting", running: "in progress", done: "done", error: "failed" };
 const progress = (s: Song) => (["video", "chords", "tab"] as const).map((k) => `${k} ${STATE[s[k].state]}${s[k].state === "running" && s[k].progress ? ` ${Math.round(s[k].progress!)}%` : ""}${s[k].error ? ` (${s[k].error})` : ""}`).join(", ");
-const facts = ({ score }: Song) => score ? `${Math.round(score.bpm)} BPM, ${score.beatsPerBar} beats per bar, key ${score.key || "unknown"}, capo ${score.capo}, ${lastBar(score)} bars` : "no tab yet";
+const facts = ({ score, staticImage }: Song) => staticImage ? "static cover, no verified fingering; any existing tab is an unverified estimate" : score ? `${Math.round(score.bpm)} BPM, ${score.beatsPerBar} beats per bar, key ${score.key || "unknown"}, capo ${score.capo}, ${lastBar(score)} bars` : "no tab yet";
 const head = (s: Song) => `song ${s.id}: ${JSON.stringify(s.title)}\n${facts(s)}\n${progress(s)}`;
 
 /** 逐小节的和弦，免得模型只拿到调和速度就自己猜和弦 */
@@ -97,13 +97,14 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
         if (redo) studio.redo(target);
         else if (!source && !studio.isBusy(target)) {
           const s = studio.get(target)!;
-          if ([s.video, s.chords, s.tab].some((j) => j.state !== "done")) studio.retry(target);
+          if ([s.video, s.chords, s.tab].some((j) => j.state !== "done" && j.state !== "skipped")) studio.retry(target);
         }
         if (studio.showing(sessionId())?.id !== target) studio.show(sessionId(), target);
         studio.emit("open", target, sessionId());
         const all = await finished(studio, target, sessionId(), ctx.signal), done = studio.get(target);
         if (!done) throw new Error("the user deleted this song");
         if (!all) return `${head(done)}\nStill running in the background, and the tab keeps filling in by itself. You stopped waiting because the user just wrote something: answer that now. If they meant another video, stop this one with song_stop and find the right one.`;
+        if (done.tab.state === "skipped") return head(done) + "\nPlayback only. Ask for a performance video with a visible hand or readable tab. Do not invent fingering.";
         if (!done.score) throw new Error(progress(done));
         return `${head(done)}\n${chordLine(done.score)}\nUse song_read for the notes.`;
       },

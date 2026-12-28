@@ -43,12 +43,21 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     const following = available && follow;
     $("views").hidden = $("board").hidden = !available;
     $("lane").hidden = !following;
-    $("tab").hidden = following || !song?.score;
+    $("tab").hidden = following || !song?.score || (!song.score.notes.length && !song.score.chords.length);
+    $("scoreNotice").hidden = !song?.hasVideo && !song?.score;
+    const cover = song?.staticImage;
+    const notice = cover ? song.score ? "Static image · Existing tab is an unverified estimate" : "Static image · Playback only. Open a performance video for tab."
+      : song?.score?.notes.length ? "Estimated fingering" : "";
+    $("scoreNotice").textContent = notice;
+    if (!following && song?.score?.notes.some(n => n.sure < .6)) {
+      $("scoreNotice").append(el("span", "uncertain-key", "Amber · check by ear"));
+    }
+    if (!$("scoreNotice").textContent) $("scoreNotice").hidden = true;
     $("stage").classList.toggle("following", following);
     $("follow").setAttribute("aria-pressed", following);
     $("sheet").setAttribute("aria-pressed", !following);
     if (following) tab.select(null);
-    else if (song?.score) tab.draw(song.score);
+    else if (!$("tab").hidden && tab.score !== song.score) tab.draw(song.score);
     tick();
   }
   function switchView(next) {
@@ -76,12 +85,21 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   }
 
   // ── 侧栏 ──
+  let libraryVersion = 0, libraryKey;
   async function load() {
-    all = await ask("songs");
+    const version = ++libraryVersion;
+    const list = await ask("songs");
+    if (version !== libraryVersion) return;
+    all = list;
+    // Segment completions update the score, not the library rows. Keep the
+    // current DOM (including a pointer-down row) until its contents change.
+    const key = JSON.stringify(list.map(s => [s.id, s.title, s.duration, s.busy, s.failed, s.practice, s.playbackOnly]));
+    if (key === libraryKey) return;
+    libraryKey = key;
     workspace.prune(new Set(all.map(s => s.id)));
     for (const s of all) workspace.rename(s.id, s.title);
     drawList();
-    practice.library(all.filter(s => !s.failed && !s.busy));
+    practice.library(all.filter(s => !s.failed && !s.busy && !s.playbackOnly));
   }
   function drawList() {
     workspace.library();
@@ -141,7 +159,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     firstView = true;
     follow = saved?.follow ?? true;
     $("speed").value = saved?.speed || "1";
-    $("importIssue").hidden = true;
+    $("importIssue").hidden = $("songActivity").hidden = true;
+    $("songActivity").replaceChildren();
+    $("log").querySelectorAll(".before-import").forEach(node => node.classList.remove("before-import"));
     tab.clear(); song = null; current = id;
     if (id) makeRoom(); else if (hadSong) restoreRoom();
     setBars(saved?.bars || null);
@@ -178,6 +198,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
         const next = await ask("songView", id);
         if (id !== current) { again = true; continue; }
         if (id && !next) { close(); return; }
+        if (!song && next && [next.video,next.chords,next.tab].some(j => j.state === "running")) {
+          for (const node of $("log").children) node.classList.add("before-import");
+        }
         song = next || null;
         draw();
       } while (again);
@@ -186,6 +209,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
 
   function draw() {
     practice.draw(song);
+    if (song?.score && !song.score.chords.length && !song.score.notes.length) $("practice").hidden = true;
     const visible = !!(song?.hasVideo || song?.score);
     $("songContext").hidden = !visible;
     if (visible) $("songChip").textContent = "♫ " + song.title + " ×";
@@ -212,7 +236,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("songTitle").textContent = $("songTitle").title = Object.hasOwn(fallback, song.title) ? fallback[song.title] : song.title;
     $("songFacts").textContent = $("songFacts").title = s?.key ? `${Math.round(s.bpm)} BPM · ${s.beatsPerBar} beats/bar · ${s.key} · ${s.capo ? `Capo ${s.capo}` : "No capo"}` : "";
     workspace.rename(song.id, $("songTitle").textContent);
-    $("songRedo").disabled = !song.hasVideo || [song.video, song.chords, song.tab].some((j) => j.state === "running");
+    $("songRedo").disabled = !!song.staticImage || !song.hasVideo || [song.video, song.chords, song.tab].some((j) => j.state === "running");
     $("songUndo").disabled = !song.canUndo; $("songCopy").disabled = !s?.notes.length;
     if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
     jobs();
@@ -235,14 +259,42 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (focusLane) $("lane").focus({ preventScroll: true });
   }
 
-  /** 一直显示已经等了多久；平时一分钟左右，超过两分钟多半是网络慢 */
-  function waited(j) {
-    if (!j.startedAt) return "";
-    const s = Math.max(0, Math.floor((Date.now() - j.startedAt) / 1000));
-    return ` · ${clock(s)}${s >= 120 ? " · Taking longer than usual" : ""}`;
+  const working = () => song && [song.video, song.chords, song.tab].some(j => j.state === "running");
+  function activity() {
+    const host = $("songActivity"), {video, chords, tab} = song;
+    const progress = tab.total ? song.segmentsDone.length + " / " + tab.total : "";
+    const downloading = video.state === "running";
+    const busy = working();
+    const message = video.state === "error" ? "导入失败" : downloading ? (song.source.kind === "youtube" ? "正在下载视频" : "正在导入视频") + (video.progress ? " · " + Math.round(video.progress) + "%" : "")
+      : song.staticImage ? song.score ? "静态画面，已有指法仅供参考" : "检测到静态画面，仅播放。请换一段能看到演奏的视频。"
+      : tab.state === "running" ? progress ? "正在识别指法 · 已处理 " + progress + " 段" : "正在分析节拍与起音"
+      : chords.state === "running" ? "正在分析和弦" : tab.state === "error" || chords.state === "error" ? "部分分析未完成"
+      : song.score?.notes.length ? "指法为估计值，黄色数字需听辨确认" : "未识别到可用指法";
+    if (downloading) $("issueTitle").textContent = message;
+    host.hidden = !song.hasVideo && !song.score && !downloading;
+    if (host.hidden) $("log").classList.add("show-previous");
+    if (!host.firstChild) {
+      const title = el("strong"), detail = el("span"), meter = el("progress"), history = el("button", "", "显示之前的对话");
+      history.type = "button";
+      history.onclick = () => {
+        const show = $("log").classList.toggle("show-previous");
+        history.textContent = show ? "收起之前的对话" : "显示之前的对话";
+      };
+      $("log").classList.remove("show-previous");
+      host.append(title,detail,meter,history);
+    }
+    const [title, detail, meter, history] = host.children;
+    title.textContent = song.title;
+    detail.textContent = message;
+    meter.hidden = !busy;
+    meter.setAttribute("aria-label", message);
+    if ((downloading && video.progress != null) || (tab.state === "running" && tab.total)) {
+      meter.max = 100;
+      meter.value = downloading ? video.progress : tab.progress ?? 0;
+    } else meter.removeAttribute("value");
+    history.hidden = host.hidden || !$("log").querySelector(".before-import");
+    return progress;
   }
-  const working = () => song && [song.video, song.chords, song.tab].some((j) => j.state === "running");
-  setInterval(() => { if (working()) jobs(); }, 1000);
   $("useFile").onclick = () => $("addSong").click();
   $("useLink").onclick = () => { workspace.home(); $("input").focus(); };
   $("dismissIssue").onclick = close;
@@ -252,21 +304,30 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     finally { $("tryAgain").disabled = false; }
   };
   function jobs() {
+    const progress = activity();
     const youtube = song.source.kind === "youtube";
     const names = { video: youtube ? "Download" : "Import", chords: "Chords", tab: "Tab" };
     const list = Object.keys(names).map((k) => [names[k], song[k]]);
     const failed = list.some(([, j]) => j.state === "error"), running = working();
     $("jobs").hidden = !failed && !running;
-    const items = list.filter(([, j]) => j.state !== "waiting").map(([name, j]) => {
+    const items = list.filter(([, j]) => j.state !== "waiting" && j.state !== "skipped").map(([name, j]) => {
       if (j.state === "error") {
         const detail = el("details", "job");
         detail.append(el("summary", null, name + " unavailable"), el("pre", null, j.error));
         return detail;
       }
       return el("span", "job " + j.state, j.state === "done" ? name + " ✓" :
-        name + (j.progress ? " " + Math.round(j.progress) + "%" : "…") + waited(j));
+        j === song.tab && progress ? "Tab · " + progress + " sections" :
+        name + (j.progress ? " " + Math.round(j.progress) + "%" : "…"));
     });
     $("jobs").replaceChildren(...items);
+    if (running && progress) {
+      const meter = el("progress");
+      meter.max = song.tab.total;
+      meter.value = song.segmentsDone.length;
+      meter.setAttribute("aria-label", "Tab sections completed");
+      $("jobs").append(meter);
+    }
     if (failed && !running) {
       const b = el("button", "btn quiet", "Retry");
       b.type = "button";
@@ -378,7 +439,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   /* 键盘：空格播放；选中一个音后，数字改品位，↑↓ 换弦（音高不变），退格删掉 */
   $("stage").addEventListener("pointerup", (e) => { if (!e.target.closest("button, input, select, .tab")) $("tab").focus({ preventScroll: true }); });
   $("stage").addEventListener("keydown", (e) => {
-    if (!song || e.target.closest("input, select")) return;
+    if (!song || !$("panel").hidden || e.target.closest("input, select")) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); run("songUndo", song.id); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target === $("lane") && ["ArrowLeft", "ArrowRight"].includes(e.key)) {

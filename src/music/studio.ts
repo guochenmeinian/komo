@@ -11,13 +11,14 @@ import { applyEdits, barOf, barStart, describe, fretOf, lastBar, MAX_FRET, rebea
 import { searchVideos, type Wanted } from "./search.js";
 import { findHarmony, frameTimes, readSegment, segments, type Frame } from "./transcribe.js";
 
-type State = "waiting" | "running" | "done" | "error";
-export interface Job { state: State; progress?: number; startedAt?: number; error?: string }
+type State = "skipped" | "waiting" | "running" | "done" | "error";
+export interface Job { state: State; progress?: number; total?: number; startedAt?: number; error?: string }
 export interface Song {
   id: string; title: string; createdAt: number;
   source: { kind: "youtube"; url: string } | { kind: "file"; path: string };
   video: Job; chords: Job; tab: Job;
   duration?: number;
+  staticImage?: boolean;
   score?: Score;
   /** 已经扒完的段，重试时只补没完成的 */
   segmentsDone: number[];
@@ -28,7 +29,7 @@ export interface Song {
   sessionId?: string;
 }
 export interface Bars { from: number; to: number }
-export interface Tools { ask: Ask; media: Pick<typeof media, "download" | "importFile" | "search" | "cutAudio" | "grabFrames">; analyze: (video: string, signal: AbortSignal) => Promise<Analysis> }
+export interface Tools { ask: Ask; media: Partial<Pick<typeof media, "staticCover">> & Pick<typeof media, "download" | "importFile" | "search" | "cutAudio" | "grabFrames">; analyze: (video: string, signal: AbortSignal) => Promise<Analysis> }
 
 interface Undo { inside: (x: { beat: number }) => boolean; notes: Note[]; chords: Chord[] }
 
@@ -42,6 +43,7 @@ export class Studio extends EventEmitter {
   private readonly songs = new Map<string, Song>();
   private readonly undo = new Map<string, Undo[]>();
   private readonly running = new Map<string, AbortController>();
+  private readonly checking = new Set<string>();
   private readonly listening = new Set<AbortController>();
   /** 每段对话右边现在开着哪首歌、选中了哪几小节，由界面告诉这里 */
   private readonly shown = new Map<string, { id: string; bars?: Bars }>();
@@ -64,10 +66,21 @@ export class Studio extends EventEmitter {
   get(id: string) { return this.songs.get(id); }
   list() {
     return [...this.songs.values()].sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice }) => ({ id, title, createdAt, duration, sessionId, practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
+      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice }) => ({ id, title, createdAt, duration, sessionId, playbackOnly: tab.state === "skipped", practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
   }
   view(id: string) {
     const song = this.songs.get(id);
+    // Old scores predate the cover check. Annotate on first open, without
+    // re-transcribing, modifying notes, or delaying playback.
+    if (song?.duration && song.score && song.staticImage == null && this.tools.media.staticCover &&
+        !this.running.has(id) && !this.checking.has(id)) {
+      this.checking.add(id);
+      void this.tools.media.staticCover(this.path(id, "video.mp4"), song.duration).then(value => {
+        if (this.songs.get(id) !== song || this.running.has(id)) return;
+        song.staticImage = value;
+        if (value) this.emit("change", id);
+      }).catch(() => {});
+    }
     return song && { ...song, practice: song.practice && progress(song.practice), hasVideo: song.video.state === "done" };
   }
   isBusy(id: string) { return this.running.has(id); }
@@ -120,6 +133,7 @@ export class Studio extends EventEmitter {
   /** 视频留着，和弦和六线谱从头再扒；手改过的内容会丢，由界面先问 */
   redo(id: string) {
     const song = this.need(id);
+    if (song.staticImage) throw new Error("静态封面无法核对指法，已保留原有内容");
     if (this.running.has(id) || song.video.state !== "done") return;
     song.chords = { state: "waiting" }; song.tab = { state: "waiting" }; song.segmentsDone = [];
     delete song.score; song.canUndo = false; this.undo.delete(id);
@@ -169,7 +183,6 @@ export class Studio extends EventEmitter {
         }, signal);
         if (!ok) { if (song.title === "正在读取视频…") song.title = "YouTube 视频"; for (const n of ["chords", "tab"] as const) song[n] = { state: "waiting" }; this.save(song); return; }
       } else song.video = { state: "done" };
-      mkdirSync(temp, { recursive: true });
       const wantChords = song.chords.state !== "done", wantTab = song.tab.state !== "done";
       if (wantChords) song.chords = { state: "running", startedAt: Date.now() };
       if (wantTab) song.tab = { state: "running", startedAt: Date.now() };
@@ -183,6 +196,23 @@ export class Studio extends EventEmitter {
         return;
       }
       song.duration = a.duration;
+      if (song.staticImage == null && this.tools.media.staticCover) {
+        try {
+          song.staticImage = await this.tools.media.staticCover(video, a.duration, signal);
+        } catch {
+          if (signal.aborted) {
+            for (const job of [song.chords, song.tab]) if (job.state === "running") Object.assign(job, { state:"error", error:"已停止" });
+            return;
+          }
+          // An unavailable decoder is not evidence of a static cover.
+        }
+      }
+      if (song.staticImage && !song.score) {
+        song.chords = { state: "skipped" };
+        song.tab = { state: "skipped" };
+        return;
+      }
+      mkdirSync(temp, { recursive: true });
       song.score ??= { bpm: a.bpm, beats: a.beats, beatsPerBar: 4, firstBeat: 0, key: "", capo: 0, tuning: STANDARD, chords: [], notes: [] };
       await Promise.all([
         wantChords && this.job(song, "chords", async () => {
@@ -205,6 +235,9 @@ export class Studio extends EventEmitter {
 
   private async tab(song: Song, job: Job, a: Analysis, video: string, temp: string, signal: AbortSignal) {
     const all = segments(a), queue = all.filter((s) => !song.segmentsDone.includes(s.index)), failures: string[] = [];
+    job.total = all.length;
+    job.progress = Math.round(100 * song.segmentsDone.length / all.length);
+    this.emit("change", song.id);
     const worker = async () => {
       for (let seg = queue.shift(); seg; seg = queue.shift()) {
         try {

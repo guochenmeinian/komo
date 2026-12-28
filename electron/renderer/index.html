@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-skin="midnight">
+<html lang="zh-CN" data-skin="daylight">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -100,6 +100,7 @@
           </div>
         </div>
       </div>
+      <div id="scoreNotice" hidden></div>
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>
@@ -149,6 +150,7 @@
             <button id="modelButton" class="model-pill" type="button" aria-label="AI 和模型" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu"><span class="model-mark" aria-hidden="true"><span class="attn" id="modelDot" hidden></span></span><span id="model">Pi</span><i data-icon="chevron-down" data-size="12"></i></button>
             <div id="modelMenu" class="menu model-menu" role="menu" hidden></div>
           </div>
+          <button id="themeToggle" class="icon-btn" type="button" title="切换主题"><i data-icon="contrast" data-size="16"></i></button>
           <button id="screen" class="icon-btn" type="button" title="Komo 的电脑" aria-label="Komo 的电脑" aria-controls="panel"><i data-icon="monitor" data-size="19"></i><span class="live-dot" hidden></span></button>
           <div class="menu-wrap">
             <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><i data-icon="more" data-size="16"></i></button>
@@ -158,12 +160,14 @@
               <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
               <button type="button" role="menuitem" id="toggleSidebar"><i data-icon="rail" data-size="16"></i><span id="sidebarLabel">收起侧栏</span></button>
               <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i>设置</button>
+              <button type="button" role="menuitem" id="copySession"><i data-icon="copy" data-size="16"></i><span></span></button>
               <div id="meta" class="meta"></div>
             </div>
           </div>
         </div>
       </header>
 
+      <section id="songActivity" aria-live="polite" hidden></section>
       <div id="scroller" class="scroller">
         <div id="log" class="log column" aria-label="对话记录"></div>
       </div>
@@ -227,7 +231,7 @@
     </div>
     </div>
 
-    <aside class="panel" id="panel" aria-labelledby="panelTitle">
+    <aside hidden class="panel" id="panel" aria-labelledby="panelTitle">
       <header class="panel-head">
         <button id="panelBack" class="icon-btn sm" type="button" title="返回电脑" aria-label="返回电脑" hidden><i data-icon="chevron-left" data-size="16"></i></button>
         <h2 id="panelTitle">Komo 的电脑</h2>

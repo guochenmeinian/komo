@@ -14,13 +14,13 @@ const kind = (o: AskOptions) => { const p = (o.schema as any).properties; return
 const firstOnset = (o: AskOptions) => Number(/\n(\d+) \| /.exec((o.input[0] as any).text)![1]);
 const harmony = { bpm: 120, beatsPerBar: 4, firstDownbeat: 0, key: "C major", capo: 0, tuning: [64, 59, 55, 50, 45, 40], chords: [{ onset: 0, name: "C" }, { onset: 4, name: "G" }] };
 
-function setup(t: TestContext, answer: (o: AskOptions) => unknown) {
+function setup(t: TestContext, answer: (o: AskOptions) => unknown, staticCover?: Tools["media"]["staticCover"]) {
   const dir = mkdtempSync(join(tmpdir(), "komo-")), source = join(dir, "in.mp4");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(source, "x");
   const tools: Tools = {
     ask: (async (o: AskOptions) => answer(o)) as Ask, analyze: async () => analysis,
-    media: { download: async (_u, d) => { writeFileSync(join(d, "video.mp4"), "x"); return "标题"; }, importFile: async (_p, d) => { writeFileSync(join(d, "video.mp4"), "x"); }, cutAudio: async () => "", grabFrames: async () => [], search: async (q) => [{ url: "https://www.youtube.com/watch?v=82Bx4OfWQ_Q", title: q, channel: "John Mayer", duration: 462 }, { url: "https://www.youtube.com/watch?v=mtKIsvYbdDs", title: "课", channel: "J", duration: 836 }] },
+    media: { staticCover, download: async (_u, d) => { writeFileSync(join(d, "video.mp4"), "x"); return "标题"; }, importFile: async (_p, d) => { writeFileSync(join(d, "video.mp4"), "x"); }, cutAudio: async () => "", grabFrames: async () => [], search: async (q) => [{ url: "https://www.youtube.com/watch?v=82Bx4OfWQ_Q", title: q, channel: "John Mayer", duration: 462 }, { url: "https://www.youtube.com/watch?v=mtKIsvYbdDs", title: "课", channel: "J", duration: 836 }] },
   };
   const open = () => new Studio(join(dir, "songs"), tools);
   return { studio: open(), open, source };
@@ -43,6 +43,7 @@ test("和弦、六线谱同时跑；等的人停下来，任务照跑", async (t
   await studio.settled(id);
   assert.equal(studio.get(id)!.tab.state, "done");
   assert.equal(studio.get(id)!.score!.chords.length, 2);
+  assert.ok(studio.get(id)!.score!.notes.every(n => n.sure < .6));
 });
 
 test("一段失败不影响其他段，重试只补失败的那段，和弦不重跑", async (t) => {
@@ -203,4 +204,35 @@ test("设置目标独立保存，修改目标不新增打卡日期", async (t) =
   assert.equal(restored.practice?.goal, 4);
   assert.throws(() => studio.setGoal(id, 0));
   assert.equal(studio.get(id)?.weeklyGoal, 4);
+});
+
+
+test("静态封面只播放，不请求模型；重开后保持跳过状态", async t => {
+  let calls = 0;
+  const { studio, open, source } = setup(t, () => { calls++; }, async () => true);
+  const id = studio.add({ path: source });
+  await studio.settled(id);
+  const saved = open().view(id)!;
+  assert.equal(calls, 0);
+  assert.equal(saved.hasVideo, true);
+  assert.equal(saved.staticImage, true);
+  assert.equal(saved.score, undefined);
+  assert.equal(saved.chords.state, "skipped");
+  assert.equal(saved.tab.state, "skipped");
+});
+
+test("分段进度来自完成的段数", async t => {
+  const { studio, source } = setup(t, o => kind(o) === "chords" ? harmony : note(o), async () => false);
+  const totals = new Set<number>();
+  studio.on("change", id => {
+    const song = studio.get(id)!;
+    const total = song.tab.total;
+    if (!total) return;
+    totals.add(total);
+    assert.equal(song.tab.progress, Math.round(100 * song.segmentsDone.length / total));
+  });
+  const id = studio.add({ path: source });
+  await studio.settled(id);
+  assert.deepEqual([...totals], [studio.get(id)!.segmentsDone.length]);
+  assert.equal(studio.get(id)!.tab.state, "done");
 });

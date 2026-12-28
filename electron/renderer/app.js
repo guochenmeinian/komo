@@ -630,9 +630,13 @@ const app = $("app");
 const store = { get: (k, d) => localStorage.getItem(`komo.${k}`) ?? d, set: (k, v) => localStorage.setItem(`komo.${k}`, v) };
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function applySkin() {
-  const choice = store.get("skin", "system");
+  const choice = store.get("skin", "daylight");
   document.documentElement.dataset.skin = choice === "system" ? (darkQuery.matches ? "midnight" : "daylight") : choice;
+  const label = document.documentElement.dataset.skin === "midnight" ? "切换到浅色" : "切换到深色";
+  $("themeToggle").title = label;
+  $("themeToggle").setAttribute("aria-label", label);
 }
+$("themeToggle").onclick = () => setAppearance(document.documentElement.dataset.skin === "midnight" ? "daylight" : "midnight");
 function setAppearance(choice) { store.set("skin", choice); applySkin(); }
 darkQuery.addEventListener("change", applySkin);
 applySkin();
@@ -641,10 +645,11 @@ const narrow = matchMedia("(max-width: 760px)");
 const overlay = matchMedia("(max-width: 1060px)");
 let panelOpener;
 function setPanel(open, remember = true) {
+  $("panel").hidden = !open;
   app.classList.toggle("panel-closed", !open);
   $("screen").classList.toggle("on", open);
   $("screen").setAttribute("aria-expanded", open);
-  if (remember && !overlay.matches) store.set("panel", open ? "1" : "0");
+  if (remember && !overlay.matches && (!open || !app.classList.contains("has-song"))) store.set("panel", open ? "1" : "0");
 }
 function openPanel(tab) {
   if (narrow.matches) setSide(false);
@@ -655,7 +660,7 @@ function showConversation() {
   if (narrow.matches) setSide(false);
   if (overlay.matches) setPanel(false);
 }
-function restorePanel() { setPanel(!overlay.matches && store.get("panel", "0") === "1"); }
+function restorePanel() { setPanel(!app.classList.contains("has-song") && !overlay.matches && store.get("panel", "0") === "1", false); }
 overlay.addEventListener("change", restorePanel);
 restorePanel();
 function setSide(open, remember = true) {
@@ -678,6 +683,7 @@ compactScore.addEventListener("change", () => {
   if (app.classList.contains("has-song")) restoreSide();
 });
 $("panes").addEventListener("pointerdown", e => {
+  if (!$("panel").hidden && app.classList.contains("has-song") && !e.target.closest("#screen")) setPanel(false);
   if (!app.classList.contains("has-song")) return;
   if (compactScore.matches && !app.classList.contains("side-closed") && !e.target.closest("#libraryToggle, #readerSide")) setSide(false, false);
 });
@@ -1166,7 +1172,7 @@ function renderSide() {
   const title = $("pillThread");
   title.textContent = cur?.title || "Komo";
   title.title = title.textContent;
-  $("sessionId").hidden = !cur;
+  $("sessionId").hidden = !S.session.id;
   if (!cur) delete title.closest(".head-title").querySelector(".avatar").dataset.tone;
   if (changedPanel("sessions", [S.session.id, S.sessions])) renderSessions();
 
@@ -1209,11 +1215,15 @@ function renderSide() {
   meta.append(folder);
   const sid = $("sessionId"), key = `${S.channel}:${S.session.id}`;
   if (sid.dataset.copied !== key) sid.textContent = S.session.id;
-  sid.title = `会话编号 ${S.session.id}\nLangfuse 里的 session：${key}\n点一下复制`;
-  sid.onclick = () => navigator.clipboard.writeText(key).then(() => {
+  sid.title = `会话编号 ${S.session.id}\nLangfuse 里的 session：${key}\n点一下复制会话编号`;
+  $("copySession").querySelector("span").textContent = "复制会话 ID · " + S.session.id;
+  $("copySession").onclick = () => { closeMenus(); sid.click(); };
+  sid.onclick = () => navigator.clipboard.writeText(S.session.id).then(() => {
+    toast("已复制会话 ID");
+    if (key !== S.channel + ":" + S.session.id) return;
     sid.textContent = "已复制"; sid.dataset.copied = key;
     setTimeout(() => { sid.textContent = S.session.id; delete sid.dataset.copied; }, 1200);
-  }).catch(() => {});
+  }).catch(() => toast("复制失败，会话 ID 为 " + S.session.id));
   renderComposerExtras();
   renderBusy();
 
@@ -1311,6 +1321,7 @@ function onSnapshot(snap) {
   S = snap;
   renderSide();
   if (switched) {
+    if (sessionShown) { closeMenus(); setPanel(false, false); }
     sessionShown = S.session.id;
     follow = true;
     renderHistory();
@@ -1595,7 +1606,6 @@ async function setNotifications(enabled) {
 }
 function closePanel() {
   setPanel(false);
-  switchTab(tabNow);
   (panelOpener?.getClientRects().length ? panelOpener : $("screen")).focus();
 }
 function toggleComputer(event) {
@@ -1677,6 +1687,12 @@ document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
+  if (!$("panel").hidden && (e.key === "Escape" || (mod && ["w","e"].includes(e.key.toLowerCase())))) {
+    e.preventDefault();
+    closePanel();
+    if (e.key.toLowerCase() === "e" && app.classList.contains("has-song")) songs.drawer.show(true);
+    return;
+  }
   if (mod && e.key.toLowerCase() === "e" && app.classList.contains("has-song")) {
     e.preventDefault(); songs.drawer.toggle(); return;
   }
@@ -1688,8 +1704,6 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") {
     if (document.querySelector(".menu:not([hidden])")) closeMenus();
     else if (narrow.matches && !app.classList.contains("side-closed")) setSide(false);
-    else if (e.target instanceof Element && e.target.closest("#panel") && tabNow !== "home") $("panelBack").click();
-    else if (!app.classList.contains("panel-closed") && (overlay.matches || e.target.closest?.("#panel"))) closePanel();
   }
 });
 
@@ -1736,7 +1750,7 @@ const settings = createSettings({
   desktop, icon, el, toast, platform: desktop.platform,
   snapshot: () => S, stamp, draft: fillInput,
   hydrate: hydrateIcons,
-  appearance: { get: () => store.get("skin", "system"), set: setAppearance },
+  appearance: { get: () => store.get("skin", "daylight"), set: setAppearance },
   notifications: { get: () => notifications, set: (on) => setNotifications(on).catch(() => {}) },
 });
 $("settingsKey").textContent = `${modifier},`;

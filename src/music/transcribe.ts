@@ -121,9 +121,9 @@ ${table}
 
 The onset times are accurate. The candidates are not: they include overtones (often one or two octaves above the real note), strings still ringing from earlier onsets, and other instruments. A real note may be missing. Listen to the clip to decide what the guitar newly plays at each onset. A picked arpeggio usually has one new note per onset; a strum has several. Leave out onsets the guitar does not play, and do not repeat a note that is only ringing on.
 
-If a frame shows tablature or a chord name on screen, read it and match it to the onsets; it outranks your ear.
+Only report notes supported by the supplied clip. Do not complete a pattern from memory. If there is no identifiable guitar, return an empty notes array. A cover photo or chord label is not evidence of exact fingering. Set readNotation only for legible tablature aligned with this clip.
 
-Choose strings the way a guitarist would: follow the visible left hand in the frames when it is clear, otherwise stay in one hand position and keep chord shapes.
+Choose strings the way a guitarist would: follow the visible left hand in the frames when it is clear, otherwise mark inferred fingerings with sure below 0.6.
 
 In "hands", give the fret of the index finger for every frame where the fretting hand and neck are clear. Count from the nut using the inlays (usually frets 1 or 3, 5, 7, 9, 12, 15, 17); the index finger is the finger nearest the nut. Skip frames you cannot read.
 
@@ -132,14 +132,16 @@ Use a low "sure" when you are guessing.` },
     ...frames.flatMap((f, i): Input[] => [{ type: "text", text: `Frame ${i} at ${(f.time - seg.start).toFixed(2)}s in clip:` }, { type: "localImage", path: f.path }]),
   ];
   const { notes, hands, readNotation } = await ask<{ notes: { onset: number; midi: number; string: number; sure: number }[]; hands?: { frame: number; fret: number }[]; readNotation?: boolean }>({ system: "You are an expert guitar transcriber. Answer from the attached audio, frames and onset table.", input, schema, signal });
+  const positions = (hands ?? []).flatMap((h) => frames[h.frame] && h.fret >= 0 && h.fret <= 20 ? [{ time: frames[h.frame].time, fret: h.fret }] : []);
+  const visibleTab = readNotation && frames.length > 0;
   const heard = notes.flatMap((n): Note[] => {
     if (n.onset < seg.first || n.onset > seg.last || !Number.isInteger(n.midi)) return [];
     // 这时还不知道调弦，低到 C2 都先收下，等和弦任务定了再换弦
     if (n.midi < 36 || n.midi > 88) return [];
     const string = n.string >= 1 && n.string <= 6 ? n.string : placeOn({ tuning: STANDARD, capo: 0 }, n.midi, 0) ?? 6;
     const { time } = a.onsets[n.onset];
-    return [{ id: nextId(), time, beat: snap(beatAt(beats(), time)), string, midi: n.midi, sure: Math.max(0, Math.min(1, n.sure)) }];
+    return [{ id: nextId(), time, beat: snap(beatAt(beats(), time)), string, midi: n.midi, sure: Math.max(0, Math.min(visibleTab || positions.some(p => Math.abs(p.time - time) <= 2) ? 1 : .59, n.sure)) }];
   });
-  if (readNotation) return heard;
-  return finger(heard, (hands ?? []).flatMap((h) => frames[h.frame] && h.fret >= 0 && h.fret <= 20 ? [{ time: frames[h.frame].time, fret: h.fret }] : []), STANDARD);
+  if (visibleTab) return heard;
+  return finger(heard, positions, STANDARD);
 }

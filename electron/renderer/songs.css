@@ -44,7 +44,7 @@
 .app.has-song .chat { flex: none; width: min(var(--score-chat-width, 370px), calc(100vw - 390px)); }
 [data-shell="darwin"] .app.has-song.side-closed .chat-head { padding-inline-start: 12px; }
 .app.has-song .chat-head { padding-inline: 12px; gap: 6px; }
-.app.has-song .chat-head :is(.avatar, .head-start, #sessionId) { display: none; }
+.app.has-song .chat-head :is(.avatar, .head-start) { display: none; }
 .app.has-song .model-pill { max-width: 128px; padding: 0 8px; }
 .app.has-song .dock { padding-inline: 12px; }
 .app.has-song .log { padding-inline: 14px; }
@@ -243,4 +243,17 @@
   #askKomo:hover .buddy { transform: rotate(-7deg) scale(1.08); }
   .stage button:active:not(:disabled) { transform: scale(.95); }
   .switcher button { transition: background-color .2s, box-shadow .2s; }
+}
+
+#songActivity { margin:0 16px 8px; padding:10px 0; border-bottom:1px solid var(--edge); color:var(--ink-2); font-size:12px; flex:none; }
+#songActivity strong { display:block; font-size:13px; font-weight:550; color:var(--ink); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin-bottom:3px; }
+#songActivity button { display:block; color:var(--brand); margin-top:6px; }
+#songActivity progress, #jobs progress { height:5px; accent-color:var(--brand); }
+#songActivity progress { display:block; width:100%; margin-top:8px; }
+#jobs progress { width:clamp(70px,14cqw,180px); }
+.chat:has(#songActivity:not([hidden])) #log:not(.show-previous) > .before-import { display:none; }
+#scoreNotice { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; padding:6px 16px 0; color:var(--ink-2); }
+.uncertain-key { color:var(--warning); }
+@media(prefers-reduced-motion:no-preference) {
+  #songActivity, #scoreNotice, .stage .tab, #lane { animation:enter-score .18s ease-out; }
 }

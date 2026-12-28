@@ -25,12 +25,12 @@
 /* Shared surface and text colors */
 [data-skin="midnight"] {
   color-scheme: dark;
-  --app: #17191d; --panel: #131519; --card: #202329; --raised: #292d34; --raised-hover: #333840;
-  --inset: #191d22; --control: #282c32; --menu: #23272d; --composer: #202328;
+  --app: #25282e; --panel: #2e3239; --card: #2e3239; --raised: #383d45; --raised-hover: #404650;
+  --inset: #292c32; --control: #363b43; --menu: #30343b; --composer: #30343b;
   --ink: #eceef3; --prose: #d3d7dc; --ink-2: #a8b1bc; --ink-3: #979da8; --ink-rgb: 236 238 243;
-  --hairline: #373d46; --edge: rgb(var(--ink-rgb) / .09);
+  --hairline: #454b54; --edge: rgb(var(--ink-rgb) / .09);
   --success: #81bd94; --warning: #efb975; --danger: #ff897d;
-  --own-bubble: #292d34; --scrollbar: #414752;
+  --own-bubble: #383d45; --scrollbar: #414752;
   --shadow-float: none;
   --shadow-pop: 0 12px 36px -8px rgb(0 0 0 / .42);
 }

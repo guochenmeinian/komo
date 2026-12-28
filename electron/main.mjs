@@ -242,7 +242,7 @@ function createWindow() {
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
     trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
     titleBarOverlay: isMac ? undefined : { height: frameHeight, color: "#00000000", symbolColor: "#f5f5f5" },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121211" : "#f5f4f1",
+    backgroundColor: "#fdfdfd",
     autoHideMenuBar: !isMac,
     show: false,
     webPreferences: {

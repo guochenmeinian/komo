@@ -19,11 +19,12 @@ export function youtubeUrl(text: string): string | undefined {
   return id && /^[\w-]{11}$/.test(id) ? `https://www.youtube.com/watch?v=${id}` : undefined;
 }
 
-function run(command: string, args: string[], o: { signal?: AbortSignal; onLine?: (line: string) => void } = {}): Promise<string> {
+function run(command: string, args: string[], o: { signal?: AbortSignal; onBytes?: (chunk: Buffer) => void; onLine?: (line: string) => void } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], signal: o.signal });
     let out = "", err = "", rest = "";
     child.stdout.on("data", (b: Buffer) => {
+      if (o.onBytes) return o.onBytes(b);
       out += b; rest += b;
       const lines = rest.split("\n"); rest = lines.pop()!;
       for (const l of lines) o.onLine?.(l);
@@ -121,4 +122,24 @@ export async function grabFrames(video: string, dir: string, prefix: string, tim
     await run("ffmpeg", ["-v", "error", "-y", "-ss", time.toFixed(3), "-i", video, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", path], { signal }).then(() => out.push({ time, path }), (e) => { if (signal?.aborted) throw e; });
   }
   return out;
+}
+
+// Seek to sparse samples rather than decoding a full performance. A missing
+// sample is inconclusive. Small differences from video compression are normal.
+export async function staticCover(video: string, duration: number, signal?: AbortSignal) {
+  if (!Number.isFinite(duration) || duration < 3) return false;
+  let first: Buffer | undefined;
+  for (const fraction of [.1, .5, .9, .3, .7, .95]) {
+    const chunks: Buffer[] = [];
+    await run("ffmpeg", ["-v", "error", "-ss", (fraction * duration).toFixed(3), "-i", video,
+      "-an", "-frames:v", "1", "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "pipe:1"],
+    { signal, onBytes: chunk => chunks.push(chunk) });
+    const frame = Buffer.concat(chunks);
+    if (frame.length !== 64 * 36) return false;
+    first ??= frame;
+    let changed = 0;
+    for (let i = 0; i < frame.length; i++) if (Math.abs(frame[i] - first[i]) > 6) changed++;
+    if (changed > 10) return false;
+  }
+  return true;
 }
