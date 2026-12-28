@@ -157,13 +157,13 @@ let lastMessageTime = 0;
 const conversationTime = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long", hour: "2-digit", minute: "2-digit" });
 
 let restoringHistory = false;
+let outputLog = log;
 function append(node) {
-  const stick = !restoringHistory && nearBottom();
   const queued = !node.classList.contains("queued") && queuedBubbles[0];
   const before = queued || presence;
-  if (before?.parentNode === log) log.insertBefore(node, before);
-  else log.appendChild(node);
-  if (stick) scrollDown();
+  if (before?.parentNode === outputLog) outputLog.insertBefore(node, before);
+  else outputLog.appendChild(node);
+  if (restoringHistory) node.classList.add("restored");
   return node;
 }
 function setEmpty() { if (!restoringHistory) $("chat").classList.toggle("empty", !log.querySelector(".msg, .run, .sys, details")); }
@@ -174,7 +174,7 @@ function showMessageTime(timestamp, row) {
   if (!lastMessageTime || date.toDateString() !== new Date(lastMessageTime).toDateString() || timestamp - lastMessageTime > 60 * 60 * 1000) {
     const divider = el("time", "conversation-time", conversationTime.format(date));
     divider.dateTime = date.toISOString();
-    log.insertBefore(divider, row);
+    outputLog.insertBefore(divider, row);
   }
   lastMessageTime = timestamp;
 }
@@ -209,7 +209,7 @@ function userBubble(text, queued, timestamp) {
     }
     bubble.append(chips);
   }
-  const prev = log.lastElementChild === presence ? presence?.previousElementSibling : log.lastElementChild;
+  const prev = outputLog.lastElementChild === presence ? presence?.previousElementSibling : outputLog.lastElementChild;
   if (prev && prev.classList.contains("me")) row.classList.add("same");
   lastRun = null;
   append(row);
@@ -251,7 +251,7 @@ function botBubble(text, timestamp) {
     hydrate(b, fileHost);
     replyActions(row, text, timestamp);
   }
-  const prev = log.lastElementChild === presence ? presence?.previousElementSibling : log.lastElementChild;
+  const prev = outputLog.lastElementChild === presence ? presence?.previousElementSibling : outputLog.lastElementChild;
   if (prev && prev.classList.contains("bot")) row.classList.add("same");
   lastRun = null;
   append(row);
@@ -340,7 +340,7 @@ function paintTool(step) {
     step.body.replaceChildren(el("pre", "step-out", step.running ? stepStatus(step) : step.output || "（没有输出）"), inspector);
   }
   paintRun(step.run);
-  if (step === steps.at(-1)) renderComputerPreview();
+  if (!restoringHistory && step === steps.at(-1)) renderComputerPreview();
 }
 
 // 文档用这台电脑的默认应用打开，别的在右边预览
@@ -363,7 +363,7 @@ const fileHost = {
 
 /** 同一轮里同一个文件只留最新的一张卡片 */
 function appendFile(path, caption) {
-  for (let node = log.lastElementChild; node && !node.classList.contains("me"); ) {
+  for (let node = outputLog.lastElementChild; node && !node.classList.contains("me"); ) {
     const before = node.previousElementSibling;
     if (node.dataset.path === path) node.remove();
     node = before;
@@ -467,10 +467,11 @@ const elapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s
 
 function setActivity(text) {
   if (!text && !presence && $("pillWork").hidden) return;
+  if (text && presence && $("pillWork").dataset.step === text) return;
   $("pillWork").hidden = !text;
   if (text) $("pillWork").dataset.step = text;
   else delete $("pillWork").dataset.step;
-  const sub = document.querySelector(".session-entry.on .row-sub");
+  const sub = $("sessions").querySelector(".session-entry.on .row-sub");
   const running = S?.sessions.find((x) => x.id === S.session.id)?.status === "running";
   if (sub && running && text) sub.textContent = text;
   if (!text) { presence?.remove(); presence = null; clearInterval(live.timer); live.timer = null; return; }
@@ -480,9 +481,7 @@ function setActivity(text) {
     const dot = () => el("span", "p-dot", "·");
     status.append(el("span", "p-lead", "工作中"), dot(), el("span", "p-time"), dot(), el("span", "p-steps"), dot(), el("span", "shimmer"), dot(), el("span", "p-quiet"));
     presence.append(el("span", "avatar sm"), status);
-    const stick = nearBottom();
     log.appendChild(presence);
-    if (stick) scrollDown();
     if (!live.since) live.since = Date.now();
     live.timer = setInterval(paintPresence, 1000);
   }
@@ -531,13 +530,9 @@ function renderHistory() {
   select(steps.length - 1);
   scrollDown();
 }
-function restoreMessages() {
-  log.textContent = "";
-  $("pending").textContent = "";
-  presence = null; lastRun = null;
-  lastMessageTime = 0;
-  steps.length = 0; current = -1; turn = null; queuedBubbles.length = 0;
-  for (const h of S.history) {
+const PAGE_SIZE = 48;
+function drawMessages(items) {
+  for (const h of items) {
     if (h.role === "user") userBubble(h.text, false, h.timestamp);
     else if (h.role === "task") sys("task", "zap", h.text.replace(/^\[(?:scheduled task|automation) ([^,\] ]+)[^\]]*\]\s*/, "自动化 $1 · ").replace(/^\[check back (\w+)[^\]]*\]\s*/, "回来看看 $1 · ").replace(/^\[wait (\w+) "([^"]*)"[^\]]*\].*/s, "等待 $1 · $2").replace(/^\[assignment (\S+) from conversation [^\]]*\]\s*/, "委派 $1 · ").replace(/^\[assignment (\S+) (\w+)\]\s*/, "委派 $1 的结果（$2） · "));
     else if (h.role === "assistant") botBubble(h.text, h.timestamp);
@@ -552,6 +547,60 @@ function restoreMessages() {
       steps.push(s); toolNode(s); showFile(s);
     }
   }
+}
+
+// 只构建新的一页，不替换用户正在阅读的节点、进行中的回复或审批卡。
+function prependMessages(items, anchor) {
+  const fragment = document.createDocumentFragment();
+  const count = steps.length, tail = lastRun, timestamp = lastMessageTime;
+  outputLog = fragment;
+  lastRun = null;
+  lastMessageTime = 0;
+  restoringHistory = true;
+  try { drawMessages(items); }
+  finally {
+    outputLog = log;
+    lastRun = tail;
+    lastMessageTime = timestamp;
+    restoringHistory = false;
+  }
+  const added = steps.splice(count);
+  if (added.length) {
+    steps.unshift(...added);
+    select(current + added.length);
+    renderComputerPreview();
+  }
+  log.insertBefore(fragment, anchor);
+}
+
+function restoreMessages() {
+  log.textContent = "";
+  $("pending").textContent = "";
+  clearInterval(live.timer); live.timer = null;
+  presence = null; lastRun = null;
+  lastMessageTime = 0;
+  steps.length = 0; current = -1; turn = null; queuedBubbles.length = 0;
+  const history = S.history;
+  let start = Math.max(0, history.length - PAGE_SIZE);
+  if (start) {
+    const older = el("button", "btn quiet older-messages");
+    older.type = "button";
+    older.id = "olderMessages";
+    const label = () => { older.textContent = `加载更早的消息（还剩 ${start} 条）`; };
+    label();
+    log.append(older);
+    older.onclick = () => {
+      const end = start;
+      start = Math.max(0, start - PAGE_SIZE);
+      const anchor = older.nextElementSibling;
+      const top = anchor.getBoundingClientRect().top;
+      prependMessages(history.slice(start, end), anchor);
+      if (start) label(); else older.remove();
+      pinned = false;
+      scroller.scrollTop += anchor.getBoundingClientRect().top - top;
+    };
+  }
+  drawMessages(history.slice(start));
   for (const event of S.live) onEvent(event, true);
   for (const a of S.approvals) {
     if (!$("pending").querySelector(`.ask-card[data-id="${a.id}"]`)) approvalCard(a);
@@ -1069,6 +1118,14 @@ function setupPane(engine, compact = false) {
   return pane;
 }
 
+const panelKeys = new Map();
+function changedPanel(name, data) {
+  const key = JSON.stringify(data);
+  if (panelKeys.has(name) && panelKeys.get(name) === key) return false;
+  panelKeys.set(name, key);
+  return true;
+}
+
 function renderSide() {
   const current = S.engines.find((engine) => engine.id === S.engine);
   $("model").textContent = S.driver === "pi" ? S.model : current?.label ?? "已移除的 AI";
@@ -1082,7 +1139,7 @@ function renderSide() {
   title.title = title.textContent;
   $("sessionId").hidden = !cur;
   if (!cur) delete title.closest(".head-title").querySelector(".avatar").dataset.tone;
-  renderSessions();
+  if (changedPanel("sessions", [S.session.id, S.sessions])) renderSessions();
 
   // 权限模式：输入框里的小胶囊
   $("modeName").textContent = MODE_NAME[S.mode] ?? S.mode;
@@ -1133,16 +1190,22 @@ function renderSide() {
 
   $("taskCount").textContent = S.tasks.length || "";
   $("memCount").textContent = S.memory.length || "";
-  renderApps();
+  if (changedPanel("apps", S.mcp)) renderApps();
   $("accountDot").hidden = !settings.attention();
-  renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
-  songs.updatePlan(S.tasks, S.brief?.enabled);
+  const briefChanged = changedPanel("brief", S.brief);
+  if (briefChanged) renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
+  if (changedPanel("plan", [S.tasks, S.brief?.enabled]) || briefChanged) songs.updatePlan(S.tasks, S.brief?.enabled);
   $("skillCount").textContent = S.skills.list.length || "";
-  const settingsKey = JSON.stringify([S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id]);
-  if (settings.isOpen && settingsKey !== lastSettingsKey) settings.render();
-  lastSettingsKey = settingsKey;
+  if (settings.isOpen && changedPanel("settings", [S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id])) settings.render();
+  if (!settings.isOpen) panelKeys.delete("settings");
   const nextTask = S.tasks.filter((t) => t.enabled && t.next).reduce((next, task) => !next || task.next < next.next ? task : next, null);
   $("computerNextTask").textContent = nextTask ? `${stamp(nextTask.next)} · ${nextTask.name}` : "暂无自动化";
+  if (changedPanel("tasks", [S.tasks, S.waits])) drawTasks();
+  if (changedPanel("memory", [S.memory, S.memoryStatus])) drawMemory();
+  if (changedPanel("tools", [S.session.id, S.sessionTools])) drawTools();
+}
+
+function drawTasks() {
   const tasks = $("tasks");
   tasks.textContent = "";
   if (!S.tasks.length && !S.waits.length) emptyPane(tasks, "没有自动化", "可以说「每天 9 点提醒我看 todo」或「构建好了告诉我」");
@@ -1164,7 +1227,9 @@ function renderSide() {
     row.append(icon("calendar-clock", 16, "lead"), g, b);
     tasks.appendChild(row);
   }
+}
 
+function drawMemory() {
   const mem = $("memory");
   mem.textContent = "";
   if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
@@ -1175,7 +1240,9 @@ function renderSide() {
     row.append(icon("brain", 16, "lead"), g);
     mem.appendChild(row);
   }
+}
 
+function drawTools() {
   const n = new Set(S.sessionTools.catalog.filter((t) => t.enabled).map((t) => t.source)).size;
   $("toolsName").textContent = n ? `应用 · ${n}` : "工具";
   $("sessionTools").title = `这段对话可用的应用 · ${n} 个`;
@@ -1249,7 +1316,10 @@ function closeText() {
   turn.textNode = null;
 }
 function renderStreamText() {
+  if (turn.rendered === turn.raw && turn.renderedNode === turn.textNode) return;
   turn.textNode.innerHTML = md(turn.raw);
+  turn.rendered = turn.raw;
+  turn.renderedNode = turn.textNode;
 }
 let paintPending = false;
 function paintText() {
@@ -1258,9 +1328,7 @@ function paintText() {
   requestAnimationFrame(() => {
     paintPending = false;
     if (!turn || !turn.textNode) return;
-    const stick = nearBottom();
     renderStreamText();
-    if (stick) scrollDown();
   });
 }
 
@@ -1370,9 +1438,12 @@ const input = $("input");
 function syncSend() {
   $("send").disabled = input.disabled || (!input.value.trim() && !attachments.get(S?.session.id)?.length);
 }
+const nativeGrow = CSS.supports("field-sizing", "content");
 const grow = () => {
-  input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  if (!nativeGrow) {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 144)}px`;
+  }
   syncSend();
 };
 input.addEventListener("input", grow);
@@ -1611,7 +1682,6 @@ function renderApps() {
   $("connectApps").classList.toggle("warn", failed);
 }
 
-let lastSettingsKey = "";
 let setupShown = null;
 const settings = createSettings({
   desktop, icon, el, toast, platform: desktop.platform,

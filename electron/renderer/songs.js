@@ -175,25 +175,47 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     video.closest(".watch").hidden = true;
     toast("本地视频无法播放，仍可查看曲谱");
   });
-  let chordShown;
+  let chordShown, lastClock, lastDuration;
+  // 和弦按拍号排好。跳转和正常播放复用同一查找，不逐帧倒扫整首。
+  function chordAt(chords, beat) {
+    let lo = 0, hi = chords.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (chords[mid].beat <= beat) lo = mid + 1; else hi = mid;
+    }
+    return lo - 1;
+  }
   function tick() {
     if (!song) return;
     const t = video.currentTime, s = song.score;
-    const time = `${clock(t)} / ${clock(video.duration || song.duration || 0)}`;
-    if ($("clock").textContent !== time) $("clock").textContent = time;
-    if (document.activeElement !== $("seek") || !video.paused) $("seek").value = video.duration ? 1000 * t / video.duration : 0;
+    const duration = video.duration || song.duration || 0;
+    const seconds = Math.floor(t);
+    if (lastClock !== seconds || lastDuration !== duration) {
+      $("clock").textContent = `${clock(t)} / ${clock(duration)}`;
+      lastClock = seconds;
+      lastDuration = duration;
+    }
+    const position = video.duration ? Math.round(1000 * t / video.duration) : 0;
+    if ($("seek").valueAsNumber !== position && (document.activeElement !== $("seek") || !video.paused)) $("seek").value = position;
     if (!s) { $("nowChord").textContent = $("nextChord").textContent = chordShown = ""; return; }
     if (bars && !video.paused && !video.seeking) {
       const from = timeAt(s.beats, barStart(s, bars.from)), to = timeAt(s.beats, barStart(s, bars.to + 1));
       if (t >= to || t < from - 0.3) video.currentTime = Math.max(0, from);
     }
-    const beat = beatAt(s.beats, t) + 0.05, i = s.chords.findLastIndex((c) => c.beat <= beat);
+    const beat = beatAt(s.beats, t), i = chordAt(s.chords, beat + 0.05);
     const now = s.chords[i]?.name ?? "", next = s.chords[i + 1]?.name ?? "";
     if (chordShown !== `${now}|${next}`) { chordShown = `${now}|${next}`; $("nowChord").textContent = now; $("nextChord").textContent = next && `下一个 ${next}`; }
-    tab.cursor(t, !video.paused);
+    tab.cursor(t, !video.paused, beat);
   }
   let animation;
-  const frame = () => { tick(); if (!video.paused) animation = requestAnimationFrame(frame); };
+  let paintedTime;
+  const frame = () => {
+    if (paintedTime !== video.currentTime) {
+      paintedTime = video.currentTime;
+      tick();
+    }
+    if (!video.paused) animation = requestAnimationFrame(frame);
+  };
   function playIcon() { const p = video.paused; $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "播放" : "暂停"); }
   video.addEventListener("play", () => { playIcon(); cancelAnimationFrame(animation); frame(); });
   video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });

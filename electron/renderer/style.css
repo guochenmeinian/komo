@@ -80,7 +80,7 @@ svg.ic { display: block; flex: none; fill: none; stroke: currentColor; stroke-wi
 .app.side-closed .sidebar { pointer-events: none; margin-left: calc(-1 * var(--sidebar-w)); opacity: 0; }
 
 /* 侧栏 */
-.sidebar { transition: margin-left .23s var(--ease-out), opacity .16s; border-right: 1px solid var(--edge); width: var(--sidebar-w); flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.sidebar { transition: opacity .1s; border-right: 1px solid var(--edge); width: var(--sidebar-w); flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .side-top { height: 54px; flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 84px; }
 .brand { margin-right: auto; display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; line-height: 22px; color: var(--ink); user-select: none; }
 .avatar.brand-mark { width: 20px; height: 20px; }
@@ -287,6 +287,8 @@ html:not([data-shell="darwin"]) .side-top { padding-left: 16px; }
 
 .msg { display: flex; align-items: flex-end; gap: 8px; animation: msg-in .18s ease-out; }
 .msg.me { justify-content: flex-end; }
+.msg.restored { animation: none; }
+.older-messages { align-self: center; color: var(--ink-2); }
 .msg + .msg.same { margin-top: -8px; }
 .bubble { border-radius: 18px; padding: 10px 14px; min-width: 36px; max-width: var(--bubble-max); overflow-wrap: anywhere; }
 .msg.bot { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -393,7 +395,7 @@ details.summary pre { white-space: pre-wrap; font: 12px/18px var(--font-mono); m
 .composer-shell:hover { border-color: var(--ink-a22); }
 .composer-shell:focus-within { border-color: rgb(var(--ink-rgb) / .32); box-shadow: var(--shadow-composer); }
 .composer-shell textarea:focus-visible { outline: 0; }
-#input { width: 100%; min-height: 36px; max-height: 144px; border: 0; outline: 0; resize: none; background: none; padding: 3px 5px; font-size: 15px; line-height: 24px; }
+#input { field-sizing: content; width: 100%; min-height: 36px; max-height: 144px; border: 0; outline: 0; resize: none; background: none; padding: 3px 5px; font-size: 15px; line-height: 24px; }
 textarea::placeholder { color: var(--ink-3); }
 #modeMenu { width: 324px; max-width: calc(100vw - 32px); }
 #modeMenu button .sub { white-space: normal; }
