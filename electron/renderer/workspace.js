@@ -95,7 +95,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     if (active.path) {
       reader.open(null);
       $("reader").hidden = true;
-      $("welcomeTitle").textContent = "今天想聊点什么？";
+      $("welcomeTitle").textContent = "今天练什么？";
       app.classList.remove("has-song", "has-doc", "score-focus");
       restoreRoom();
     } else stash(active);

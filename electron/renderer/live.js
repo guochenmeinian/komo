@@ -14,7 +14,7 @@ function put(parent, tag, cls, text, x, y) {
 
 export function bindLive({ $, seek, select, video, play }) {
   const lane = $("lane"), belt = $("belt"), neck = $("neck");
-  let score, groups, indexed, current, lastGroup, offset, width, barWidth, selection, drag;
+  let score, groups, indexed, harmonies, current, lastGroup, offset, width, barWidth, selection, drag;
   const tiles = new Map();
   const active = new Set();
   const dots = [];
@@ -38,6 +38,12 @@ export function bindLive({ $, seek, select, video, play }) {
     indexed = new Map();
     groups = [];
     if (!s) return;
+    harmonies = new Map();
+    for (const chord of s.chords ?? []) {
+      const bar = barOf(s, chord.beat);
+      if (!harmonies.has(bar)) harmonies.set(bar, []);
+      harmonies.get(bar).push(chord);
+    }
     labels.forEach((node, i) => node.textContent = pitch(s.tuning[i] + s.capo));
     const events = s.notes.map(n => {
       const time = n.time ?? timeAt(s.beats, n.beat);
@@ -127,6 +133,9 @@ export function bindLive({ $, seek, select, video, play }) {
         tile.style.left = (i - 1) * barWidth + "px";
         tile.style.width = barWidth + "px";
         put(tile, "small", "number", i);
+        for (const chord of harmonies.get(i) ?? []) {
+          put(tile, "span", "harmony", chord.name, (chord.beat - start) * 100 / size);
+        }
         for (let j = 1; j < size; j++) put(tile, "span", "subbeat", "", j * 100 / size);
         for (const n of indexed.get(i) ?? []) {
           n.node = put(tile, "b", active.has(n) ? "sounding" : "", n.fret, (n.beat - start) * 100 / size, (n.string - 1) * 20);
@@ -143,7 +152,7 @@ export function bindLive({ $, seek, select, video, play }) {
   new ResizeObserver(([entry]) => {
     width = entry.contentRect.width;
     if (!width || !score) return;
-    barWidth = Math.max(260, Math.min(440, width / 3));
+    barWidth = Math.max(215, Math.min(320, width / 4));
     current = undefined;
     for (const [i, tile] of tiles) {
       tile.style.left = (i - 1) * barWidth + "px";

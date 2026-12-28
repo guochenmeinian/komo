@@ -193,7 +193,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("stage").hidden = !visible;
     if (!visible) app.classList.remove("score-focus");
     else if (firstView) drawer.show(true, false);
-    $("welcomeTitle").textContent = visible ? "一起练这首" : "今天想聊点什么？";
+    $("welcomeTitle").textContent = visible ? "一起练这首" : "今天练什么？";
     $("importIssue").hidden = !song || visible;
     if (song && !visible) {
       const failed = song.video.state === "error";

@@ -1,7 +1,7 @@
 // 六线谱：一行几小节，一行一个 SVG。只重画变了的行，扒谱过程中不闪。
 const NS = "http://www.w3.org/2000/svg";
-const BAR_WIDTH = 274;
-const GAP = 13, TOP = 40, HEIGHT = TOP + GAP * 5 + 26, PAD = 14;
+const BAR_WIDTH = 220;
+const GAP = 11, TOP = 30, HEIGHT = TOP + GAP * 5 + 26, PAD = 14;
 
 const svg = (tag, attrs, text) => {
   const el = document.createElementNS(NS, tag);
@@ -94,7 +94,7 @@ export class TabView {
     });
   }
 
-  layout() { return Math.max(1, Math.min(4, Math.floor((this.root.clientWidth - 48) / 230))); }
+  layout() { return Math.max(1, Math.min(7, Math.round((this.root.clientWidth - 48) / BAR_WIDTH))); }
 
   clear() { this.observer.disconnect(); this.activeNote = null; this.byBar = null; this.lastTime = null; this.root.replaceChildren(); this.lines = []; this.score = null; this.selected = null; }
 
@@ -150,7 +150,7 @@ export class TabView {
       for (const n of notes) {
         const label = String(fretOf(score, n)), cx = at(n.beat), cy = TOP + (n.string - 1) * GAP, half = label.length * 3.6 + 2;
         const note = svg("g", { "data-note": n.id, class: n.sure < 0.6 ? "note unsure" : "note" });
-        note.append(svg("rect", { x: cx - half, y: cy - 6.5, width: half * 2, height: 13, rx: 3 }), svg("text", { x: cx, y: cy + 4, "text-anchor": "middle" }, label));
+        note.append(svg("rect", { x: cx - half, y: cy - 5.5, width: half * 2, height: 11, rx: 3 }), svg("text", { x: cx, y: cy + 4, "text-anchor": "middle" }, label));
         if (n.sure < 0.6) note.append(svg("title", {}, "Uncertain note. Check against the recording."));
         if (n.id === this.selected) { this.activeNote = note; note.classList.add("on"); }
         g.append(note);
@@ -188,7 +188,7 @@ export class TabView {
     this.head.setAttribute("transform", `translate(${x} 0)`);
     if (this.head.parentNode !== line.el) {
       this.populate(line.el);
-      line.el.append(this.head);
+      line.el.prepend(this.head);
       this.visibility.observe(this.head);
       if (follow) line.el.scrollIntoView({ block: "center", behavior: "smooth" });
     }

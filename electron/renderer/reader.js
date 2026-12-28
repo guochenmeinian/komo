@@ -1,3 +1,5 @@
+import { engrave } from "./engrave.js";
+const PAGE_BARS = 18;
 // Only the visible page is painted. Keep the page, selection and zoom on the tab.
 export const readable = path => /\.(pdf|txt|tab|gp[3-8]?|gpx|musicxml|mxl)$/i.test(path);
 
@@ -14,14 +16,14 @@ function tabBars(staff) {
     const columns = [...events].sort(([a], [b]) => a - b).map(([, notes]) => notes);
     const tab = Array.from({ length: strings }, (_, i) => i + 1 + " │-" +
       columns.map(col => col[i].padEnd(Math.max(...col.map(s => s.length)) + 1, "-")).join("") + "│").join("\n");
-    return { tab, columns, strings };
+    return { tab };
   });
 }
 
 export function createReader({ $, el, ask, changed, focusChat }) {
   const paper = $("paper"), tracks = $("trackSelect");
   let selectedText = "";
-  let item, pdf, task, painting, generation = 0, lines, blocks, text, canvas;
+  let api, staff, item, pdf, task, painting, generation = 0, lines, blocks, text, canvas;
   function hint(value) {
     $("readHint").textContent = value;
     changed();
@@ -32,7 +34,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     selectedText = "";
     painting?.cancel();
     task?.destroy().catch(() => {});
-    painting = task = pdf = lines = blocks = item = canvas = null;
+    staff = painting = task = pdf = lines = blocks = item = canvas = null;
     text = "";
     paper.replaceChildren();
     tracks.onchange = null;
@@ -65,9 +67,10 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       } else if (/\.(txt|tab)$/i.test(item.path)) {
         lines = new TextDecoder().decode(data).split(/\r?\n/);
       } else {
-        const { importer } = await import("./alphaTab.mjs");
+        const library = await import("./alphaTab.mjs");
         if (version !== generation) return;
-        const score = importer.ScoreLoader.loadScoreFromBytes(data);
+        api = library;
+        const score = api.importer.ScoreLoader.loadScoreFromBytes(data);
         const staves = score.tracks.flatMap(track => track.staves.filter(s => s.tuning.length));
         if (!staves.length) throw Error("文件没有可用的弦乐音轨。");
         staves.forEach((s, i) => tracks.add(new Option(s.track.name || "Track " + (i + 1), String(i))));
@@ -75,10 +78,12 @@ export function createReader({ $, el, ask, changed, focusChat }) {
         tracks.selectedIndex = Math.min(item.track || 0, staves.length - 1);
         tracks.onchange = () => {
           item.track = tracks.selectedIndex;
-          blocks = tabBars(staves[item.track]);
+          staff = staves[item.track];
+          blocks = tabBars(staff);
           turn(1);
         };
-        blocks = tabBars(staves[tracks.selectedIndex]);
+        staff = staves[tracks.selectedIndex];
+        blocks = tabBars(staff);
       }
       paint();
     } catch (error) { fail(error, version); }
@@ -97,7 +102,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     painting?.cancel();
     text = "";
     canvas = null;
-    const count = pdf?.numPages ?? Math.max(1, Math.ceil(blocks ? blocks.length / 8 : lines.length / 60));
+    const count = pdf?.numPages ?? Math.max(1, Math.ceil(blocks ? blocks.length / PAGE_BARS : lines.length / 60));
     const page = item.page = Math.max(1, Math.min(item.page || 1, count));
     const zoom = item.zoom ||= 1;
     $("prevPage").disabled = page === 1;
@@ -120,31 +125,21 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       hint("选中文字后点「问 Komo」");
     } else {
       sheet.classList.add("string-sheet");
-      const start = (page - 1) * 8;
-      const list = blocks.slice(start, start + 8);
+      const start = (page - 1) * PAGE_BARS;
+      const list = blocks.slice(start, start + PAGE_BARS);
       text = list.map((b, i) => "Bar " + (start+i+1) + "\n" + b.tab).join("\n\n");
-      list.forEach((b, i) => {
-        const n = start + i + 1, button = el("button", "read-bar");
-        button.append(el("small", null, "Bar " + n));
-        for (let i = 0; i < b.strings; i++) {
-          const line = el("span", "gp-string");
-          line.append(el("small", null, String(i + 1)));
-          for (const column of b.columns) {
-            const cell = el("span");
-            if (column[i] !== "-") cell.append(el("b", null, column[i]));
-            line.append(cell);
-          }
-          button.append(line);
-        }
-        button.setAttribute("aria-pressed", item.bar === n);
-        button.onclick = () => {
-          item.bar = item.bar === n ? null : n;
-          for (const [j, node] of [...sheet.children].entries()) node.setAttribute("aria-pressed", item.bar === start + j + 1);
-          changed();
-        };
-        sheet.append(button);
-      });
-      hint("点击小节提问 · 简化指法谱，不含节奏与装饰音 · ♪ alphaTab.net");
+      try {
+        engrave(api, staff, sheet, start, list.length, zoom, (button, n) => {
+          button.setAttribute("aria-pressed", item.bar === n);
+          button.onclick = () => {
+            sheet.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+            item.bar = item.bar === n ? null : n;
+            button.setAttribute("aria-pressed", item.bar === n);
+            changed();
+          };
+        });
+        hint("点选小节，向 Komo 提问 · alphaTab.net");
+      } catch (error) { fail(error, version); }
     }
     paper.scrollTop = item.scroll || 0;
   }
@@ -231,7 +226,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     if (width === paper.clientWidth) return;
     width = paper.clientWidth;
     clearTimeout(timer);
-    if (width && pdf) timer = setTimeout(() => { if (pdf) paint(); }, 120);
+    if (width && (pdf || blocks)) timer = setTimeout(() => { if (pdf || blocks) paint(); }, 120);
   }).observe(paper);
   return { open, context };
 }

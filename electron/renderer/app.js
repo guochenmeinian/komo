@@ -1284,7 +1284,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? app.classList.contains("has-doc") ? "问问这份资料…" : app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `给 ${engine.driver === "pi" ? "Komo" : engine.label} 发消息，或贴 YouTube 链接扒谱` : "先把 AI 接上";
+  input.placeholder = available ? app.classList.contains("has-doc") ? "问问这份资料…" : app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `问 ${engine.driver === "pi" ? "Komo" : engine.label}，或粘贴视频链接…` : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1777,6 +1777,8 @@ function addAttachments(added, id, action) {
   attachments.set(id, [...(attachments.get(id) ?? []), ...added].slice(0, 10));
   if (S.session.id === id) { songs.drawer.show(true, false); renderAttachments(); input.focus(); }
 }
+$("homeScore").onclick = () => $("openStudy").click();
+$("homeVideo").onclick = () => $("addSong").click();
 $("openStudy").onclick = () => attach("chooseStudy");
 $("addSong").onclick = () => attach("chooseVideo");
 $("attachBtn").onclick = () => attach("chooseFiles");

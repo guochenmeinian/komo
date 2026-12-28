@@ -8,8 +8,8 @@
 #practiceHome .brief-item { border:none; align-items:center; }
 #practiceHome progress { display:block; width:100%; height:5px; accent-color:var(--brand); margin-top:7px; }
 /* 曲谱：打开一首歌时，谱面在中间，对话靠右 */
-:root { --brand: #d97757; }
-[data-skin="daylight"] { --brand: #b9562f; }
+:root { --brand: #91b7ec; }
+[data-skin="daylight"] { --brand: #375e94; }
 .side-songs { margin-bottom: 10px; }
 .sec-label.with-add { display: flex; align-items: center; justify-content: space-between; padding-right: 6px; }
 .sec-label .icon-btn { width: 24px; height: 24px; border-radius: 7px; }
@@ -18,7 +18,7 @@
 .side-more:hover { color: var(--ink); }
 
 .stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--app); }
-.stage-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 10px 12px 10px 20px; -webkit-app-region: drag; }
+.stage-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 7px 12px 7px 16px; -webkit-app-region: drag; }
 .stage-head button { -webkit-app-region: no-drag; }
 [data-shell="darwin"] .app.side-closed .stage-head { padding-inline-start: 84px; }
 .stage-head h2 { margin: 0; font-size: 14px; line-height: 22px; font-weight: 550; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -57,7 +57,7 @@
 .app.has-song:not(.panel-closed) .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: var(--shadow-pop); }
 
 .tab { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 24px 40px; outline: none; }
-.line { display: block; width: 100%; overflow: visible; margin-bottom: 6px; }
+.line { display: block; width: 100%; overflow: visible; margin-bottom: 2px; }
 .line text { font-family: var(--font-mono); font-size: 12px; fill: var(--ink); user-select: none; }
 .line .chord { font-family: var(--font-sans); font-size: 14px; font-weight: 600; fill: var(--brand); }
 .line .string { stroke: var(--ink-a22); stroke-width: 1; }
@@ -145,7 +145,7 @@
 .buddy { width: 24px; height: 24px; }
 .stage .watch:has(#board:not([hidden])) { display: grid; grid-template-columns: 1.13fr 1fr; height: clamp(190px, min(40vh, 30cqw), 460px); gap: 3cqw; }
 .stage.following .watch { height: clamp(190px, min(46vh, 28cqw), 470px); }
-.stage .watch:has(#board:not([hidden])) video { width: 100%; max-width: none; min-height: 0; border-radius: 17px; background: transparent; }
+.stage .watch:has(#board:not([hidden])) video { width: 100%; max-width: none; min-height: 0; border-radius: 9px; background: transparent; }
 .partner { min-width: 0; flex: 1; }
 .partner:has(#board:not([hidden])) { height: 100%; display: flex; flex-direction: column; justify-content: space-evenly; gap: 6px; padding-inline: 6px; }
 .partner:has(#board:not([hidden])) .now { display: flex; align-items: baseline; gap: 10px; min-height: 30px; }
@@ -170,18 +170,19 @@
 .switcher [aria-pressed=true] { background: var(--app); color: var(--ink); box-shadow: 0 1px 3px #0001; }
 .following .controls { position: sticky; bottom: 0; background: var(--app); z-index: 3; order: 5; border: 0; padding-block: 14px 20px; }
 .following .practice { border: 0; padding-top: 15px; }
-#lane { flex: 1 0 180px; margin: 4px 20px; position: relative; overflow: hidden; user-select: none; touch-action: none; cursor: crosshair; border-radius: 16px; background: var(--ink-a4); }
+#lane { flex: 1 0 180px; margin: 4px 20px; position: relative; overflow: hidden; user-select: none; touch-action: none; cursor: crosshair; border-radius: 8px; background: var(--ink-a4); }
 #liveBar { position: absolute; top: 12px; right: 18px; font-size: 12px; color: var(--ink-2); }
-.staff { position: absolute; top: 53%; left: 0; right: 0; height: min(52%,165px); transform: translateY(-50%); }
+.staff { position: absolute; top: 53%; left: 0; right: 0; height: min(49%,104px); transform: translateY(-50%); }
 .staff::before { content: ""; position: absolute; inset: 0 0 -1px; background: repeating-linear-gradient(to bottom,var(--ink-a22) 0 1px,transparent 1px calc(20% - .2px)); }
-#belt { position: absolute; inset: 0; will-change: transform; }
-.measure { position: absolute; height: 100%; border-left: 1px solid var(--ink-3); }
+#belt { position: absolute; z-index: 1; inset: 0; will-change: transform; }
+.measure { position: absolute; height: 100%; border-left: 1px solid var(--ink-a22); }
 .measure.picked { background: color-mix(in srgb,var(--brand) 12%,transparent); }
-.measure small { position: absolute; bottom: calc(100% + 9px); left: 5px; color: var(--ink-3); font: 12px var(--font-mono); }
+.measure small { position: absolute; top: calc(100% + 6px); left: 5px; color: var(--ink-3); font: 12px var(--font-mono); }
 .subbeat { position: absolute; top: calc(100% + 9px); height: 5px; border-left: 1px solid var(--ink-3); }
-.measure b { position: absolute; transform: translate(-50%,-50%); font: 600 clamp(13px,1.6cqw,18px) var(--font-mono); background: var(--app); border-radius: 6px; padding: 0 3px; }
+.measure b { position: absolute; transform: translate(-50%,-50%); font: 550 clamp(12px,1.45cqw,15px) var(--font-mono); background: var(--app); border-radius: 6px; padding: 0 3px; }
+.measure .harmony { position:absolute; bottom:calc(100% + 9px); margin-left:2px; font:600 13px var(--font-sans); color:var(--brand); white-space:nowrap; }
 .measure .sounding { color: white; background: var(--brand); }
-.needle { position: absolute; left: 32%; width: 2px; top: -8px; bottom: -14px; background: var(--brand); pointer-events: none; }
+.needle { position: absolute; left: 32%; width: 2px; top: -14px; bottom: -14px; background: var(--brand); pointer-events: none; }
 .needle::before { content: ""; position: absolute; left: -4px; border: 5px solid transparent; border-top-color: var(--brand); }
 @container (max-width: 710px) {
   .stage .watch:has(#board:not([hidden])) { grid-template-columns: 1fr; height: auto; max-height: none; gap: 6px; }
@@ -195,7 +196,7 @@
   .following .practice { padding-top: 5px; }
   #lane { flex-basis: 152px; margin-inline: 12px; }
   #liveBar { top: 5px; font-size: 11px; }
-  .measure small { bottom: calc(100% + 6px); }
+
   .stage-head #libraryToggle { width: 27px; }
   .stage-head .score-info { flex: 1; }
   .stage-head { flex-wrap: wrap; }
@@ -206,7 +207,7 @@
 .avatar.pick-avatar::before,.avatar.pick-avatar::after { display: none; }
 .avatar.brand-mark.pick-avatar { width: 30px; height: 28px; }
 .pick-avatar .buddy { width: 100%; height: 100%; }
-.stage:not(.following) .watch:has(#board:not([hidden])) { height: min(31vh, 26cqw); min-height: 202px; }
+.stage:not(.following) .watch:has(#board:not([hidden])) { height: min(26vh, 24cqw); min-height: 164px; }
 .stage:not(.following) #neck { height: min(11cqw, 12vh); }
 @container (max-width: 710px) {
   .stage:not(.following) .watch:has(#board:not([hidden])) { height: auto; }
