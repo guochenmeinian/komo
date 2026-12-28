@@ -33,7 +33,7 @@
 .resource-tab:has([aria-current=true]), #homeTab[aria-current=true] { background:var(--app); color:var(--ink); box-shadow:0 1px 3px var(--ink-a6); }
 .chat.empty .welcome-head { justify-content:center; gap:12px; }
 .chat.empty .welcome-head h2 { font-weight:520; font-size:22px; letter-spacing:0; }
-.chat.empty .welcome-head .avatar.xl, .music-actions { display:none; }
+.music-actions { display:none; }
 .app:not(.has-song) .chat.empty .music-actions { display:flex; gap:12px; margin:12px auto 0; }
 .music-actions button { display:flex; align-items:center; gap:7px; padding:5px 9px; color:var(--ink-2); border-radius:6px; }
 .music-actions button:hover { color:var(--brand); background:var(--ink-a4); }
@@ -100,15 +100,6 @@
 .app:not(.has-song) .chat.empty #resumeStudy { display:block; order:2; align-self:center; padding:6px 10px; margin-top:6px; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:6px; max-width:100%; }
 #resumeStudy:hover { background:var(--ink-a4); color:var(--brand); }
 
-.side-top { height:40px; }
-#new { width:100%; height:34px; font-weight:500; }
-.side-search { gap:3px; }
-.side-search .search { background:transparent; cursor:text; gap:11px; }
-.side-search .search:is(:hover,:focus-within) { background:var(--ink-a6); }
-#accountMenu { width:min(248px, calc(100vw - 32px)); padding:6px; }
-#accountMenu :is(button,a) { display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center; gap:10px; padding:6px 10px; text-align:left; font-size:13px; }
-#workspaceName { max-width:110px; }
-#accountMenu .account-head { padding:8px 10px; }
 .reference.current-source, .reference.shot { display:inline-flex; align-items:center; gap:6px; }
 .current-source span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .current-source svg { flex:none; }

@@ -51,7 +51,6 @@
 .app.has-song :is(.composer .mode-pill, .folder-chip) > :is(span, svg:last-child:not(:first-child)) { display: none; }
 .app.has-song .chat.empty .welcome-head { padding-bottom: 14px; }
 .app.has-song .chat.empty .welcome-head h2 { font-size: 20px; line-height: 28px; }
-.app.has-song .chat.empty .avatar.xl { width: 36px; height: 36px; }
 .app.has-song .chat.empty .brief { display: none; }
 /* 工具面板盖在对话上，不挤谱面 */
 .app.has-song:not(.panel-closed) .panel { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: var(--shadow-pop); }
@@ -203,10 +202,6 @@
   .stage-head .icon-btns { width: 100%; }
 }
 
-.avatar.pick-avatar { background: none; box-shadow: none; border-radius: 0; }
-.avatar.pick-avatar::before,.avatar.pick-avatar::after { display: none; }
-.avatar.brand-mark.pick-avatar { width: 30px; height: 28px; }
-.pick-avatar .buddy { width: 100%; height: 100%; }
 .stage:not(.following) .watch:has(#board:not([hidden])) { height: min(26vh, 24cqw); min-height: 164px; }
 .stage:not(.following) #neck { height: min(11cqw, 12vh); }
 @container (max-width: 710px) {

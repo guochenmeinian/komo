@@ -15,10 +15,6 @@ const SHORT = 5;
 export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft }) {
   const app = $("app"), video = $("video");
   const drawer = bindDrawer({ $, app });
-  for (const slot of document.querySelectorAll(".brand-mark, .welcome-head .avatar")) {
-    slot.replaceChildren($("askKomo").querySelector(".buddy").cloneNode(true));
-    slot.classList.add("pick-avatar");
-  }
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   const ranges = new Map();
   const workspace = createWorkspace({ $, el, icon, ask, toast, drawer, makeRoom, restoreRoom, contextChanged,

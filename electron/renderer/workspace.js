@@ -1,7 +1,8 @@
+import { prepareStudy } from "./study-context.js";
 import { bindCapture } from "./capture.js";
 import { createReader, readable } from "./reader.js";
 
-export const CONTEXT = "\n\n[komo selection]\n";
+
 const storageKey = id => "komo.tabs.v1." + id;
 const documentsKey = "komo.documents.v1";
 function stored(key) {
@@ -123,21 +124,6 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   function sent(values) {
     if (screenshot && values.includes(screenshot)) { screenshot = undefined; references(); contextChanged(); }
   }
-  async function prepare(values, id, question = "") {
-    const files = [], excerpts = [];
-    const document = values.find(value => value.pages);
-    const remaining = 4 - values.filter(value => !value.pages && value.image).length;
-    const parts = document ? [...values.filter(v => v !== document), ...await document.pages(remaining, question)] : values;
-    for (const value of parts) {
-      if (value.image) {
-        const blob = await new Promise(resolve => value.image.toBlob(resolve, "image/png"));
-        if (!blob) throw Error("图片生成失败，请重试");
-        files.push(await ask("studyClip", id, new Uint8Array(await blob.arrayBuffer())));
-      }
-      excerpts.push({ source: value.label, excerpt: value.text, image: value.image ? files.length : undefined });
-    }
-    return { files, suffix: excerpts.length ? CONTEXT + JSON.stringify(excerpts) : "" };
-  }
   function draw() {
     $("workspaceTabs").hidden = !tabs.length;
     $("homeTab").setAttribute("aria-current", !active);
@@ -254,7 +240,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   $("tabAdd").onclick = () => $("openStudy").click();
   window.addEventListener("pagehide", () => { if (active?.song) stash(active); save(); });
   library();
-  return { use, add, library, documentTab, capture, prepare, sent, isDoc,
+  return { use, add, library, documentTab, capture, prepare: (values, id, question) => prepareStudy(values, id, question, ask), sent, isDoc,
     hasScreenshot: () => !!screenshot, active: () => active, close: () => remove(active), home: () => activate(undefined),
     rename(id, name) {
       const tab = tabs.find(t => t.song === id);

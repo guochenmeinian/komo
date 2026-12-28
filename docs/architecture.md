@@ -2,6 +2,12 @@
 
 [返回使用说明](../README.md) · [桌面交互和搜索](desktop.md)
 
+## 桌面工作区
+
+[主进程](../electron/main.mjs)通过 IPC 调用桌面运行时。[资源清单](../electron/assets.mjs)显式列出界面脚本、样式、字体和阅读器依赖。增加界面模块时同步登记，不能直接把整个项目目录开放给渲染进程。
+
+以第 2 页的四小节练习为例，用户框选扫描谱并问「这里怎么换把？」。[阅读器](../electron/renderer/reader.js)把选区存为页面比例坐标，缩放不改变引用范围。[工作区](../electron/renderer/workspace.js)合并固定引用和当前选区，[提问模块](../electron/renderer/study-context.js)生成 PNG 与来源信息。消息内的 `image: 1` 指向第一张附件。[运行时](../src/runtime/study.ts)校验会话目录、文件名和大小后为引擎加载图片。测试应确认换页后引用仍指向正确区域，且不会读取其他会话的附件。
+
 ## 从界面到引擎
 
 ```text
@@ -48,13 +54,26 @@ src/
 | 助手能对谱做什么 | [`music/tools.ts`](../src/music/tools.ts) |
 | 权限与沙盒 | [`tools/permission.ts`](../src/tools/permission.ts)、[`tools/shell.ts`](../src/tools/shell.ts) |
 
-## 关键取舍
+## 开发与验证
 
-| 选择 | 换来 | 代价 |
-|---|---|---|
-| 复用 Codex / Claude Code | 成熟的编码能力和订阅额度 | 控制不了它们内部的上下文压缩 |
-| 中断后不自动重跑 | 有副作用的操作不会被重复执行 | 需要人核对一次 |
-| 同一时间只跑一轮 | 两个 agent 不会同时改一份文件 | 委派的子任务也是串行 |
-| 记忆用 Markdown，不用向量库 | 可读、可改、可核对 | 主题笔记超过 4000 字后靠关键词，近义词可能漏 |
-| 记忆放在用户消息前，不进系统提示词 | 记忆变化不影响系统提示词的缓存 | 折叠后要重新放一次 |
-| 窗口用到 80% 就折叠，最多 400k（仅 Pi） | 长对话的成本和延迟有上限 | 早期细节只剩摘要，原文仍在磁盘 |
+运行 `npm run desktop:dev`，保存后按 ⌘⇧R 刷新渲染界面。改动主进程或预加载脚本需要重启。修改应用图标后用 `npm run app` 重新生成 macOS 包。应用图标使用独立的 1024 px PNG，主体宽约 825 px。界面内的 SVG 保留原来的紧凑布局。
+
+提交前运行 `npm run typecheck` 和 `npm test`。自动化测试使用模拟结果，不验证远程模型或视频平台可用性。手工检查可用两页 PDF，依次测试整份提问、框选、截图取消和切换会话。
+
+## 长会话与曲谱回归检查
+
+桌面初次展示最近 48 条历史记录。滚到顶部点「加载更早的消息」可以继续往前看。已载入的消息保留原节点，历史分页不会改变模型上下文。谱面先绘制靠近视口的行，滚动和跳转时继续补齐。
+
+在 macOS 项目根目录执行以下命令，用临时会话和曲库测试界面。测试不发送消息。输出包括三次长会话切换、120 次合成输入事件、打开曲谱首屏和连续选择 80 个音符的毫秒数。它还会验证全部 600 条消息、分页时的像素偏移和谱尾的第 1,500 个音符。
+
+```bash
+node_modules/.bin/electron --user-data-dir="$(mktemp -d /private/tmp/komo-test-XXXXXXXX)" test/desktop-performance.mjs
+```
+
+### 播放器回归检查
+
+在装有 ffmpeg 和 libx264 的 macOS 上运行以下命令。测试用独立目录生成 81 秒静音视频，通过 Electron 鼠标事件检查跨小节拖选、播放和暂停时拖动、退出循环、调整助手宽度及换行后光标位置。
+
+```sh
+node_modules/.bin/electron --user-data-dir="$(mktemp -d /private/tmp/komo-test-XXXXXXXX)" test/desktop-scrub.mjs
+```

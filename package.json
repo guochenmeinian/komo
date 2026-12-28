@@ -9,7 +9,7 @@
   },
   "scripts": {
     "chat": "node --env-file-if-exists=.env --import tsx src/surfaces/cli.ts",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts test/*.test.mjs",
     "typecheck": "tsc --noEmit -p .",
     "mcp:check": "node --env-file-if-exists=.env --import tsx src/mcp/check.ts",
     "obs:up": "docker compose up -d --wait",

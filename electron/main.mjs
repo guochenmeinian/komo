@@ -1,3 +1,4 @@
+import { assets } from "./assets.mjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, session, shell } from "electron";
 import { constants, createReadStream, existsSync } from "node:fs";
 import { cp, readFile, rename, rm, stat } from "node:fs/promises";
@@ -11,45 +12,8 @@ const root = dirname(here);
 const isMac = process.platform === "darwin";
 const pageUrl = "komo://app/";
 const frameHeight = 32;
-const renderer = join(here, "renderer");
-const fonts = join(root, "node_modules", "@fontsource-variable");
 const appIcon = join(here, "komo.png");
 const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|od[tsp])$/i;
-const assets = new Map([
-  ["/", [join(renderer, "index.html"), "text/html; charset=utf-8"]],
-  ["/app.js", [join(renderer, "app.js"), "text/javascript; charset=utf-8"]],
-  ["/scrubber.js", [join(renderer, "scrubber.js"), "text/javascript; charset=utf-8"]],
-  ["/drawer.js", [join(renderer, "drawer.js"), "text/javascript; charset=utf-8"]],
-  ["/practice.js", [join(renderer, "practice.js"), "text/javascript; charset=utf-8"]],
-  ["/workspace.js", [join(renderer, "workspace.js"), "text/javascript"]],
-  ["/capture.js", [join(renderer, "capture.js"), "text/javascript"]],
-  ["/reader.js", [join(renderer, "reader.js"), "text/javascript"]],
-  ["/engrave.js", [join(renderer, "engrave.js"), "text/javascript"]],
-  ["/workspace.css", [join(renderer, "workspace.css"), "text/css"]],
-  ["/pdf.mjs", [join(root, "node_modules/pdfjs-dist/build/pdf.min.mjs"), "text/javascript"]],
-  ["/pdf.worker.mjs", [join(root, "node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), "text/javascript"]],
-  ["/Bravura.woff2", [join(root, "node_modules/@coderline/alphatab/dist/font/Bravura.woff2"), "font/woff2"]],
-  ["/alphaTab.mjs", [join(root, "node_modules/@coderline/alphatab/dist/alphaTab.core.min.mjs"), "text/javascript"]],
-  ["/songs.js", [join(renderer, "songs.js"), "text/javascript; charset=utf-8"]],
-  ["/live.js", [join(renderer, "live.js"), "text/javascript; charset=utf-8"]],
-  ["/tab.js", [join(renderer, "tab.js"), "text/javascript; charset=utf-8"]],
-  ["/songs.css", [join(renderer, "songs.css"), "text/css; charset=utf-8"]],
-  ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],
-  ["/render.js", [join(root, "web", "render.js"), "text/javascript; charset=utf-8"]],
-  ["/session-tools.js", [join(root, "web", "session-tools.js"), "text/javascript; charset=utf-8"]],
-  ["/brief.js", [join(here, "renderer", "brief.js"), "text/javascript; charset=utf-8"]],
-  ["/skills.js", [join(here, "renderer", "skills.js"), "text/javascript; charset=utf-8"]],
-  ["/settings.js", [join(renderer, "settings.js"), "text/javascript; charset=utf-8"]],
-  ["/ai-page.js", [join(renderer, "ai-page.js"), "text/javascript; charset=utf-8"]],
-  ["/app-marks.js", [join(renderer, "app-marks.js"), "text/javascript; charset=utf-8"]],
-  ["/mcp-paste.js", [join(renderer, "mcp-paste.js"), "text/javascript; charset=utf-8"]],
-  ["/komo.svg", [join(here, "komo.svg"), "image/svg+xml"]],
-  ["/style.css", [join(renderer, "style.css"), "text/css; charset=utf-8"]],
-  ["/render.css", [join(root, "web", "render.css"), "text/css; charset=utf-8"]],
-  ["/session-tools.css", [join(root, "web", "session-tools.css"), "text/css; charset=utf-8"]],
-  ["/fonts/geist.woff2", [join(fonts, "geist", "files", "geist-latin-wght-normal.woff2"), "font/woff2"]],
-  ["/fonts/geist-mono.woff2", [join(fonts, "geist-mono", "files", "geist-mono-latin-wght-normal.woff2"), "font/woff2"]],
-]);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } }]);
@@ -358,7 +322,8 @@ async function start() {
   await app.whenReady();
   protocol.handle("komo", serveAsset);
   if (isMac) {
-    app.dock.setIcon(appIcon);
+    // Installed builds use the bundle icon, including its small-size variants.
+    if (!app.isPackaged) app.dock.setIcon(appIcon);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: "appMenu" }, { role: "editMenu" },
       { label: "显示", submenu: [{ role: "togglefullscreen" },

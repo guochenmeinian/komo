@@ -6,7 +6,7 @@ import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 import { renderBrief } from "./brief.js";
 import { transition } from "./drawer.js";
-import { CONTEXT } from "./workspace.js";
+import { CONTEXT } from "./study-context.js";
 import { readable } from "./reader.js";
 import { createSongs, isVideoLink } from "./songs.js";
 
