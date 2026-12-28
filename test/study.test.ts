@@ -49,6 +49,11 @@ test("只传当前会话显式引用的谱面，不读取别的会话、普通�
   writeFileSync(clip,Buffer.from(data,"base64"));
   const message = (path: string) => '讲讲内容' + selectionMarker + '[{"source":"练习.pdf · 第 1 页","excerpt":"","image":1}]\n\n[attached files]\n- ' + path;
   assert.deepEqual(await studyImages(root,"1234abcd",message(clip)),[{path:clip,data}]);
+  const second = clip.replace("12345678-", "12345679-");
+  writeFileSync(second, Buffer.from(data, "base64"));
+  const refs = [1, 2].map(image => ({source:"练习.pdf", excerpt:"第 " + image + " 页", image}));
+  const both = "讲讲内容" + selectionMarker + JSON.stringify(refs) + "\n\n[attached files]\n- " + clip + "\n- " + second;
+  assert.deepEqual(await studyImages(root, "1234abcd", both), [{path:clip,data}, {path:second,data}]);
   assert.deepEqual(await studyImages(root,"1234abcd",clip),[]);
   assert.deepEqual(await studyImages(root,"aaaaaaaa",message(clip)),[]);
   const link = clip.replace("12345678-","87654321-");

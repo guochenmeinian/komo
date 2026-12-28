@@ -1,3 +1,4 @@
+import { bindCapture } from "./capture.js";
 import { createReader, readable } from "./reader.js";
 
 export const CONTEXT = "\n\n[komo selection]\n";
@@ -15,6 +16,14 @@ function stored(key) {
 export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash, makeRoom, restoreRoom, contextChanged }) {
   let session, tabs = [], active, docs = stored(documentsKey);
   const pins = new Map();
+  let screenshot;
+  const cancelCapture = bindCapture({ $, ask, toast, accept(image) {
+    screenshot = { label:"窗口截图", image, text:"" };
+    references();
+    contextChanged();
+    drawer.show(true);
+    $("input").focus();
+  } });
   const app = $("app");
   const reader = createReader({ $, el, ask, changed: references, focusChat: () => drawer.show(true) });
   const isDoc = () => !!active?.path;
@@ -65,11 +74,20 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     practiceLinks();
     const host = $("studyContext");
     host.replaceChildren();
-    if (isDoc()) {
-      const label = active.bar ? "第 " + active.bar + " 小节" : "第 " + (active.page || 1) + " 页" + (active.rect ? "选区" : "");
-      const pin = el("button", "reference", active.name + " · " + label + (pins.has(active.key) ? " ✓" : " ＋"));
+    if (screenshot) {
+      const remove = el("button", "reference shot");
+      remove.type = "button";
+      remove.title = "移除截图";
+      remove.append(screenshot.image, "截图", icon("x", 13));
+      remove.onclick = () => { screenshot = undefined; references(); contextChanged(); };
+      host.append(remove);
+    } else if (isDoc()) {
+      const label = active.rect || active.bar ? place(active) : "";
+      const pin = el("button", "reference current-source");
       pin.type = "button";
-      pin.title = pins.has(active.key) ? "取消跨标签引用" : "保留此处，切换标签后一起提问";
+      pin.setAttribute("aria-pressed", pins.has(active.key));
+      pin.title = pins.has(active.key) ? "取消固定引用" : "默认引用当前资料。点击固定当前页或选区以便跨标签比较";
+      pin.append(icon("file", 14), el("span", "", active.name), label, icon(pins.has(active.key) ? "check" : "pin", 13));
       pin.onclick = () => {
         if (pins.has(active.key)) pins.delete(active.key);
         else {
@@ -94,18 +112,26 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   }
   function capture() {
     const values = [...pins.entries()].filter(([key]) => key !== active?.key).map(([, value]) => value);
-    if (isDoc()) {
-      const here = reader.context();
+    if (screenshot) values.push(screenshot);
+    else if (isDoc()) {
+      const here = reader.context(true);
       if (!here) throw Error("请等当前页加载完成，或切回对话提问");
       values.push(here);
     }
     return values;
   }
-  async function prepare(values, id) {
+  function sent(values) {
+    if (screenshot && values.includes(screenshot)) { screenshot = undefined; references(); contextChanged(); }
+  }
+  async function prepare(values, id, question = "") {
     const files = [], excerpts = [];
-    for (const value of values) {
+    const document = values.find(value => value.pages);
+    const remaining = 4 - values.filter(value => !value.pages && value.image).length;
+    const parts = document ? [...values.filter(v => v !== document), ...await document.pages(remaining, question)] : values;
+    for (const value of parts) {
       if (value.image) {
         const blob = await new Promise(resolve => value.image.toBlob(resolve, "image/png"));
+        if (!blob) throw Error("图片生成失败，请重试");
         files.push(await ask("studyClip", id, new Uint8Array(await blob.arrayBuffer())));
       }
       excerpts.push({ source: value.label, excerpt: value.text, image: value.image ? files.length : undefined });
@@ -132,11 +158,13 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     references();
   }
   function leave() {
+    cancelCapture();
+    screenshot = undefined;
     if (!active) return;
     if (active.path) {
       reader.open(null);
       $("reader").hidden = true;
-      $("welcomeTitle").textContent = "今天练什么？";
+      $("welcomeTitle").textContent = "今天想练什么？";
       app.classList.remove("has-song", "has-doc", "score-focus");
       restoreRoom();
     } else stash(active);
@@ -226,8 +254,8 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   $("tabAdd").onclick = () => $("openStudy").click();
   window.addEventListener("pagehide", () => { if (active?.song) stash(active); save(); });
   library();
-  return { use, add, library, documentTab, capture, prepare, isDoc,
-    active: () => active, close: () => remove(active), home: () => activate(undefined),
+  return { use, add, library, documentTab, capture, prepare, sent, isDoc,
+    hasScreenshot: () => !!screenshot, active: () => active, close: () => remove(active), home: () => activate(undefined),
     rename(id, name) {
       const tab = tabs.find(t => t.song === id);
       if (tab && tab.name !== name) { tab.name = name; draw(); }

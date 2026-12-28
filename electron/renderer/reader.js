@@ -200,12 +200,41 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       changed();
     };
     image.onpointercancel = () => { start = null; item.rect = null; display(null); changed(); };
-    hint("拖框选取谱例，单击清除 · 提问时附上所选区域或当前页");
+    hint(pdf.numPages > 4 ? "每次最多附 4 页，可指定页码或框选局部" : "默认引用当前 PDF · 拖动框选局部，单击清除");
     const content = await page.getTextContent();
     if (generation === version) text = content.items.map(x => x.str).join(" ");
   }
-  function context() {
+  // Render at send time. Keep the on-screen canvas and scroll position intact.
+  async function documentPages(doc, name, current, limit, question) {
+    const numbers = new Set();
+    const add = n => { if (n > 0 && n <= doc.numPages && numbers.size < limit) numbers.add(n); };
+    for (const match of question.matchAll(/(?:第\s*(\d+)\s*页|\bpage\s*(\d+))/gi)) add(Number(match[1] || match[2]));
+    add(current);
+    add(1);
+    add(doc.numPages);
+    for (let n = 2; n <= doc.numPages && numbers.size < limit; n++) add(n);
+    const parts = [];
+    const all = numbers.size === doc.numPages;
+    for (const n of [...numbers].sort((a,b) => a-b)) {
+      const page = await doc.getPage(n);
+      const unit = page.getViewport({scale:1});
+      const viewport = page.getViewport({scale:1800 / Math.max(unit.width,unit.height)});
+      const image = el("canvas");
+      image.width = Math.ceil(viewport.width);
+      image.height = Math.ceil(viewport.height);
+      await page.render({canvas:image, viewport}).promise;
+      const content = await page.getTextContent();
+      parts.push({label:name, image, text:"第 " + n + " 页 / 共 " + doc.numPages + " 页" +
+        (n === current ? "（当前阅读页）" : "") + (all ? "" : "（仅附部分页面）") + "\n" + content.items.map(x => x.str).join(" ").slice(0,5000)});
+    }
+    return parts;
+  }
+  function context(whole = false) {
     if (!item || (!text && !canvas)) return null;
+    if (whole && pdf && !item.rect) {
+      const doc = pdf, name = item.name, number = item.page;
+      return { label:name, pages:(limit, question) => documentPages(doc, name, number, limit, question) };
+    }
     const label = item.bar ? "第 " + item.bar + " 小节" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
     const excerpt = item.bar ? blocks[item.bar-1].tab : item.rect ? "" : selectedText || text;
     const track = blocks && tracks.selectedOptions[0]?.text;

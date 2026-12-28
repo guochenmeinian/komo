@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld("komo", {
   chooseVault: () => ipcRenderer.invoke("komo:chooseVault"),
   chooseVideo: (sessionId) => ipcRenderer.invoke("komo:chooseVideo", sessionId),
   studyFile: path => ipcRenderer.invoke("komo:studyFile", path),
+  captureArea: () => ipcRenderer.invoke("komo:captureArea"),
   studyClip: (id, data) => ipcRenderer.invoke("komo:studyClip", id, data),
   chooseStudy: id => ipcRenderer.invoke("komo:chooseStudy", id),
   chooseFiles: (sessionId) => ipcRenderer.invoke("komo:chooseFiles", sessionId),

@@ -22,6 +22,7 @@ const assets = new Map([
   ["/drawer.js", [join(renderer, "drawer.js"), "text/javascript; charset=utf-8"]],
   ["/practice.js", [join(renderer, "practice.js"), "text/javascript; charset=utf-8"]],
   ["/workspace.js", [join(renderer, "workspace.js"), "text/javascript"]],
+  ["/capture.js", [join(renderer, "capture.js"), "text/javascript"]],
   ["/reader.js", [join(renderer, "reader.js"), "text/javascript"]],
   ["/engrave.js", [join(renderer, "engrave.js"), "text/javascript"]],
   ["/workspace.css", [join(renderer, "workspace.css"), "text/css"]],
@@ -120,6 +121,12 @@ function wireRuntime() {
   const { fileLocation, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
+    async captureArea() {
+      const page = win.webContents;
+      const image = await page.capturePage();
+      if (image.isEmpty()) throw Error("无法截取当前窗口");
+      return image.toPNG();
+    },
     async scanCodingAgents() {
       const result = await runtime.scanCodingAgents();
       publishState();

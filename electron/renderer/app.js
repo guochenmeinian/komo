@@ -28,6 +28,8 @@ const stamp = (t) => {
 
 // ── 图标：lucide 的路径（ISC 许可），线宽 1.9 ───────────────────
 const ICONS = {
+  capture: '<path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/><circle cx="12" cy="12" r="4"/>',
+  pin: '<path d="m15 3 6 6-3 1-5 5v4l-8-8h4l5-5zM9 15l-6 6"/>',
   "arrow-down": '<path d="M12 5v14m-7-7 7 7 7-7"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/>',
   "arrow-up": '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
@@ -202,7 +204,7 @@ function userBubble(text, queued, timestamp) {
   const bubble = el("div", "bubble", said);
   if (selection) {
     try {
-      const sources = JSON.parse(selection).map(x => x.source).join("、");
+      const sources = [...new Set(JSON.parse(selection).map(x => x.source))].join("、");
       bubble.append(el("small", "quoted-source", sources));
     } catch { bubble.textContent = body; }
   }
@@ -1223,13 +1225,13 @@ function renderSide() {
 
   const lf = $("langfuse");
   const lfSession = $("langfuseSession");
-  lf.hidden = !S.traceBase;
+  lf.hidden = !S.traceBase || !S.traceUp;
   lfSession.hidden = !S.traceBase || !S.traceUp || !S.session.messages;
   if (S.traceBase) {
     const sessions = S.traceBase.replace(/traces\/$/, "sessions");
     lf.href = sessions;
     lfSession.href = `${sessions}/${encodeURIComponent(S.traceSession)}`;
-    $("langfuseLabel").textContent = S.traceUp ? "Langfuse 全部会话" : "Langfuse 没在运行（npm run obs:up）";
+    $("langfuseLabel").textContent = "全部会话追踪";
   }
   $("workspaceName").textContent = /[\\/]workspaces[\\/][a-f0-9]{8}$/.test(S.root) ? "会话文件夹" : S.root.split(/[\\/]/).filter(Boolean).at(-1) || S.root;
   $("workspaceButton").title = S.root;
@@ -1323,7 +1325,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? app.classList.contains("has-doc") ? "问问这份资料…" : app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `问 ${engine.driver === "pi" ? "Komo" : engine.label}，或粘贴视频链接…` : "先把 AI 接上";
+  input.placeholder = available ? songs.workspace.hasScreenshot() ? "关于这张截图…" : app.classList.contains("has-doc") ? "关于这份资料…" : app.classList.contains("has-song") ? "关于这首曲子…" : "发消息或粘贴链接…" : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1506,7 +1508,7 @@ function onEvent(e, replay = false) {
 
 const input = $("input");
 function syncSend() {
-  $("send").disabled = input.disabled || (!input.value.trim() && !attachments.get(S?.session.id)?.length);
+  $("send").disabled = input.disabled || (!input.value.trim() && !attachments.get(S?.session.id)?.length && !songs.workspace.hasScreenshot());
 }
 const nativeGrow = CSS.supports("field-sizing", "content");
 const grow = () => {
@@ -1524,13 +1526,13 @@ $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const files = attachments.get(S?.session.id) ?? [];
   const typed = input.value.trim();
-  if ((!typed && !files.length) || !S || input.disabled) return;
+  if ((!typed && !files.length && !songs.workspace.hasScreenshot()) || !S || input.disabled) return;
   const sessionId = S.session.id;
   let refs;
   try { refs = typed.startsWith("/") || isVideoLink(typed) ? [] : songs.workspace.capture(); }
   catch (error) { toast(error.message); return; }
   const original = input.value;
-  const message = typed || "请看附件。";
+  const message = typed || (songs.workspace.hasScreenshot() ? "讲讲截图里的内容。" : "请看附件。");
   attachments.delete(S.session.id); renderAttachments();
   input.value = ""; grow();
   // 几个和命令行一样的斜杠命令
@@ -1540,10 +1542,11 @@ $("composer").addEventListener("submit", async (e) => {
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
   if (isVideoLink(typed)) songs.link(typed, sessionId).catch((error) => toast(error.message));
   try {
-    const context = await songs.workspace.prepare(refs, sessionId);
+    const context = await songs.workspace.prepare(refs, sessionId, typed);
     const paths = [...context.files, ...files.map(f => f.path)];
     const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
     await submitOnce(sessionId, text, (sendId) => command("send", text, sessionId, sendId));
+    songs.workspace.sent(refs);
     if (S.session.id === sessionId) scrollDown();
   } catch (error) {
     if (refs.length) toast(error.message);
@@ -1713,10 +1716,11 @@ $("scrub").oninput = (e) => { follow = Number(e.target.value) === steps.length -
 $("live").onclick = () => { follow = true; select(steps.length - 1); };
 
 document.addEventListener("keydown", (e) => {
-  if ($("renameDialog").open) return;
+  if ($("renameDialog").open || $("captureOverlay").open) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
+  if (mod && e.shiftKey && e.code === "KeyS") { e.preventDefault(); $("captureArea").click(); return; }
   if (!$("panel").hidden && (e.key === "Escape" || (mod && ["w","e"].includes(e.key.toLowerCase())))) {
     e.preventDefault();
     closePanel();

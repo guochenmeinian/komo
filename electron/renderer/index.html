@@ -16,10 +16,9 @@
   <div class="app panel-closed" id="app">
     <nav class="sidebar" id="sidebar" aria-label="会话">
       <div class="side-top">
-        <div class="brand"><span class="avatar brand-mark" aria-hidden="true"></span><span>Komo</span></div>
-        <button id="new" class="icon-btn" type="button" aria-label="新会话"><i data-icon="plus" data-size="20"></i></button>
       </div>
       <div class="side-search">
+        <button id="new" class="library-link" type="button"><i data-icon="square-pen" data-size="16"></i>新对话<kbd>⌘N</kbd></button>
         <label class="search">
           <i data-icon="search" data-size="16"></i>
           <input id="search" type="search" aria-label="搜索对话和资料" placeholder="搜索对话和资料" autocomplete="off" spellcheck="false">
@@ -27,9 +26,9 @@
         </label>
       </div>
       <div class="side-list">
-        <button id="openStudy" class="library-link" type="button"><i data-icon="folder" data-size="16"></i>打开文件<kbd>⌘O</kbd></button>
         <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i>资料库<i data-icon="chevron-right" data-size="14"></i></button>
         <div class="side-songs" id="library" hidden>
+          <button id="openStudy" class="library-link" type="button"><i data-icon="plus" data-size="15"></i>添加资料<kbd>⌘O</kbd></button>
           <div id="documents" class="sessions"></div>
           <div id="songs" class="sessions"></div>
           <button id="addSong" type="button" hidden>选择视频</button>
@@ -52,9 +51,7 @@
             <button type="button" role="menuitem" data-open="files"><i data-icon="folder" data-size="16"></i><span>工作区文件</span></button>
             <button type="button" role="menuitem" data-open="pc"><i data-icon="activity" data-size="16"></i><span>工具记录</span></button>
             <div class="menu-sep"></div>
-            <button id="workspaceButton" type="button" role="menuitem"><i data-icon="folder" data-size="16"></i><span>工作目录<span id="workspaceName" class="sub"></span></span></button>
-            <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>这段会话的追踪</span><i data-icon="external" data-size="13"></i></a>
-            <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">Langfuse 全部会话</span><i data-icon="external" data-size="13"></i></a>
+            <button id="workspaceButton" type="button" role="menuitem"><i data-icon="folder" data-size="16"></i><span>工作目录</span><span id="workspaceName" class="menu-n"></span></button>
             <button type="button" role="menuitem" data-settings="about"><i data-icon="help" data-size="16"></i><span>快捷键与关于</span></button>
           </div>
         </div>
@@ -156,12 +153,14 @@
           <div class="menu-wrap">
             <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><i data-icon="more" data-size="16"></i></button>
             <div id="moreMenu" class="menu" role="menu" hidden>
-              <button type="button" role="menuitem" id="newThread"><i data-icon="square-pen" data-size="16"></i>新会话</button>
+              <button type="button" role="menuitem" id="newThread"><i data-icon="square-pen" data-size="16"></i>新对话</button>
               <button type="button" role="menuitem" id="stopTurn" hidden><i data-icon="square" data-size="16"></i>停止本轮</button>
               <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
               <button type="button" role="menuitem" id="toggleSidebar"><i data-icon="rail" data-size="16"></i><span id="sidebarLabel">收起侧栏</span></button>
               <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i>设置</button>
               <button type="button" role="menuitem" id="copySession"><i data-icon="copy" data-size="16"></i><span></span></button>
+            <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>当前会话追踪</span><i data-icon="external" data-size="13"></i></a>
+            <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">全部会话追踪</span><i data-icon="external" data-size="13"></i></a>
               <div id="meta" class="meta"></div>
             </div>
           </div>
@@ -177,7 +176,7 @@
         <button id="jumpLatest" type="button" hidden title="回到最新消息" aria-label="回到最新消息"><i data-icon="arrow-down" data-size="17"></i></button>
         <div class="welcome-head">
           <span class="avatar xl"></span>
-          <h2 id="welcomeTitle">今天练什么？</h2>
+          <h2 id="welcomeTitle">今天想练什么？</h2>
         </div>
         <p id="practiceTip" class="column-dock"></p>
         <section id="todayCard" class="brief" aria-label="今天" hidden>
@@ -203,9 +202,10 @@
               <button id="remindSong" type="button" title="起草一次性提醒，确认后再发送">提醒草稿</button>
             </div>
             <button id="barsChip" class="mode-pill bars-chip" type="button" title="提问会带上这几小节；点一下取消" hidden></button>
-            <textarea id="input" rows="1" aria-label="消息" disabled placeholder="给 Komo 发消息，或贴 YouTube 链接扒谱"></textarea>
+            <textarea id="input" rows="1" aria-label="消息" disabled placeholder="发消息或粘贴链接…"></textarea>
             <div class="composer-row">
               <button id="attachBtn" class="composer-icon" type="button" title="附加文件，视频会直接开始扒谱（也可以拖进来）" aria-label="附加文件"><i data-icon="paperclip" data-size="17"></i></button>
+              <button id="captureArea" type="button" class="composer-icon" aria-label="截取窗口区域" title="截取窗口区域 (⌘⇧S)"><i data-icon="capture" data-size="17"></i></button>
               <div id="modeControl" class="menu-wrap up from-start">
                 <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu" title="权限模式"><i data-icon="shield" data-size="17"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
                 <div id="modeMenu" class="menu" role="menu" hidden></div>
@@ -303,6 +303,10 @@
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="./app.js"></script>
+  <dialog id="captureOverlay" aria-label="截取 Komo 窗口">
+    <img alt="" draggable="false"><div class="capture-box" hidden></div>
+    <div class="capture-hint">拖动选取区域 <button type="button">取消 · Esc</button></div>
+  </dialog>
   <div id="sessionMenu" class="menu" role="menu" hidden>
     <button id="renameSession" role="menuitem" type="button">重命名</button>
   </div>
