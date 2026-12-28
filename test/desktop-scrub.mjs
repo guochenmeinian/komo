@@ -40,7 +40,8 @@ async function exercise(wc) {
     button: "left", clickCount: 1, modifiers: type === "mouseMove" ? ["leftButtonDown"] : [],
   });
   await until('!!document.querySelector("#songs .row")');
-  await js('document.querySelector("#songs .row").click()');
+  assert.ok(await js('document.querySelector("#stage").hidden && document.querySelector("#library").hidden'));
+  await js('document.querySelector("#toggleLibrary").click(); document.querySelector("#songs .row").click()');
   await until('document.querySelector("#video").duration === 81 && !!document.querySelector(".measure .sounding")');
   await js('window.v = document.querySelector("#video"); v.muted = true; window.seeks = 0; v.onseeking = () => seeks++; void 0');
   await sleep(300);
@@ -106,6 +107,11 @@ async function exercise(wc) {
   assert.ok((await box("#chat")).width > chat.width + 90);
   await checkCursor();
   assert.ok(await js("v.paused && Math.abs(v.currentTime - 28) < 2"));
+  await js('document.querySelector("#homeTab").click()');
+  assert.ok(await js('document.querySelector("#stage").hidden && v.paused'));
+  await js('document.querySelector(".tab-label").click()');
+  await until("v.readyState >= 1 && !v.seeking && Math.abs(v.currentTime - 28) < 2");
+  assert.ok(await js('v.paused && !document.querySelector("#tab").hidden'));
 }
 
 register();

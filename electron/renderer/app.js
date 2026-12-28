@@ -6,6 +6,8 @@ import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 import { renderBrief } from "./brief.js";
 import { transition } from "./drawer.js";
+import { CONTEXT } from "./workspace.js";
+import { readable } from "./reader.js";
 import { createSongs, isVideoLink } from "./songs.js";
 
 "use strict";
@@ -13,7 +15,7 @@ import { createSongs, isVideoLink } from "./songs.js";
 const desktop = window.komo;
 document.documentElement.dataset.shell = desktop.platform;
 const modifier = desktop.platform === "darwin" ? "⌘" : "Ctrl+";
-document.querySelectorAll("#new, #newThread").forEach((button) => { button.title = `新会话 ${modifier}T`; });
+document.querySelectorAll("#new, #newThread").forEach((button) => { button.title = `新会话 ${modifier}N`; });
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -195,15 +197,24 @@ function userBubble(text, queued, timestamp) {
   const row = el("div", `msg me${queued ? " queued" : ""}`);
   const w = el("span", "when");
   if (queued) w.append(icon("clock", 12), "排队中"); else if (timestamp) w.textContent = hhmm(new Date(timestamp));
-  const [said, listed] = text.split(ATTACH_HEAD);
+  const [body, listed] = text.split(ATTACH_HEAD);
+  const [said, selection] = body.split(CONTEXT);
   const bubble = el("div", "bubble", said);
+  if (selection) {
+    try {
+      const sources = JSON.parse(selection).map(x => x.source).join("、");
+      bubble.append(el("small", "quoted-source", sources));
+    } catch { bubble.textContent = body; }
+  }
   row.append(w, bubble);
   if (listed) {
     const chips = el("div", "msg-files");
     for (const line of listed.split("\n")) {
       const path = line.replace(/^- /, "").trim();
       if (!path) continue;
-      const chip = el("span", "file-chip");
+      if (selection && /\/selection-[a-f0-9-]+\.png$/i.test(path)) continue;
+      const chip = el(readable(path) ? "button" : "span", "file-chip");
+      if (readable(path)) chip.onclick = () => songs.workspace.documentTab({path});
       chip.append(icon("file", 13), el("span", null, path.split(/[\\/]/).at(-1)));
       chip.title = path;
       chips.append(chip);
@@ -351,12 +362,17 @@ async function ask(action, ...args) {
   if (!result.ok) throw new Error(result.error);
   return result.value;
 }
+function readInWorkspace(path) {
+  const relative = inRoot(path, S.root);
+  songs.workspace.documentTab({ path: relative ? S.root + "/" + relative : path });
+}
 const fileHost = {
   icon,
   root: () => S.root,
   read: (path) => ask("previewFile", path),
   thumbnail: (path) => ask("fileThumbnail", path),
   open: (path) => {
+    if (readable(path)) return readInWorkspace(path);
     if (DOCUMENT.test(path)) return void command("openFile", path).catch(() => {});
     openPanel("files"); void preview(path);
   },
@@ -661,8 +677,9 @@ const compactScore = matchMedia("(max-width: 1199px)");
 compactScore.addEventListener("change", () => {
   if (app.classList.contains("has-song")) restoreSide();
 });
-$("stage").addEventListener("pointerdown", e => {
-  if (compactScore.matches && !app.classList.contains("side-closed") && !e.target.closest("#libraryToggle")) setSide(false, false);
+$("panes").addEventListener("pointerdown", e => {
+  if (!app.classList.contains("has-song")) return;
+  if (compactScore.matches && !app.classList.contains("side-closed") && !e.target.closest("#libraryToggle, #readerSide")) setSide(false, false);
 });
 restoreSide();
 $("chat").addEventListener("pointerdown", (event) => {
@@ -797,6 +814,10 @@ async function preview(path) {
   if (version !== previewVersion) return;
   body.textContent = "";
   if (!result.ok) {
+    if (readable(path)) {
+      readInWorkspace(path);
+      return;
+    }
     $("previewRaw").disabled = false;
     body.append(el("div", "sys", result.error));
     if (DOCUMENT.test(path)) {
@@ -1263,7 +1284,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `给 ${engine.driver === "pi" ? "Komo" : engine.label} 发消息，或贴 YouTube 链接扒谱` : "先把 AI 接上";
+  input.placeholder = available ? app.classList.contains("has-doc") ? "问问这份资料…" : app.classList.contains("has-song") ? "问这段谱，或继续聊其他事…" : `给 ${engine.driver === "pi" ? "Komo" : engine.label} 发消息，或贴 YouTube 链接扒谱` : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1464,24 +1485,36 @@ $("composer").addEventListener("submit", async (e) => {
   const files = attachments.get(S?.session.id) ?? [];
   const typed = input.value.trim();
   if ((!typed && !files.length) || !S || input.disabled) return;
-  const text = files.length ? `${typed || "请看附件。"}${ATTACH_HEAD}${files.map((f) => `- ${f.path}`).join("\n")}` : typed;
+  const sessionId = S.session.id;
+  let refs;
+  try { refs = typed.startsWith("/") || isVideoLink(typed) ? [] : songs.workspace.capture(); }
+  catch (error) { toast(error.message); return; }
+  const original = input.value;
+  const message = typed || "请看附件。";
   attachments.delete(S.session.id); renderAttachments();
   input.value = ""; grow();
   // 几个和命令行一样的斜杠命令
-  if (text === "/new") return command("newSession").catch(() => {});
-  if (text === "/compact") return command("compact", S.session.id).catch(() => {});
-  if (text.startsWith("/mode ")) return command("setMode", text.slice(6).trim(), S.session.id).catch(() => {});
-  const sessionId = S.session.id;
+  if (typed === "/new") return command("newSession").catch(() => {});
+  if (typed === "/compact") return command("compact", S.session.id).catch(() => {});
+  if (typed.startsWith("/mode ")) return command("setMode", typed.slice(6).trim(), S.session.id).catch(() => {});
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
-  if (isVideoLink(text)) songs.link(text, sessionId).catch((error) => toast(error.message));
+  if (isVideoLink(typed)) songs.link(typed, sessionId).catch((error) => toast(error.message));
   try {
+    const context = await songs.workspace.prepare(refs, sessionId);
+    const paths = [...context.files, ...files.map(f => f.path)];
+    const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
     await submitOnce(sessionId, text, (sendId) => command("send", text, sessionId, sendId));
     if (S.session.id === sessionId) scrollDown();
-  } catch {
+  } catch (error) {
+    if (refs.length) toast(error.message);
+    if (files.length) {
+      attachments.set(sessionId, [...files, ...(attachments.get(sessionId) || [])]);
+      if (S.session.id === sessionId) renderAttachments();
+    }
     if (S.session.id !== sessionId) {
-      if (!drafts.get(sessionId)) drafts.set(sessionId, text);
+      if (!drafts.get(sessionId)) drafts.set(sessionId, original);
     } else if (!input.value) {
-      input.value = text;
+      input.value = original;
       grow();
     }
   }
@@ -1647,7 +1680,9 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "e" && app.classList.contains("has-song")) {
     e.preventDefault(); songs.drawer.toggle(); return;
   }
-  if (mod && e.key.toLowerCase() === "t") { e.preventDefault(); newSession(); }
+  if (mod && ["o","t"].includes(e.key.toLowerCase())) { e.preventDefault(); $("openStudy").click(); }
+  else if (mod && e.key.toLowerCase() === "w" && songs.workspace.active()) { e.preventDefault(); songs.workspace.close(); }
+  else if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); newSession(); }
   else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setSide(true); $("search").focus(); }
   else if (mod && e.key === "\\") { e.preventDefault(); setSide(app.classList.contains("side-closed")); }
   else if (e.key === "Escape") {
@@ -1731,27 +1766,30 @@ function renderAttachments() {
 }
 function attach(action, ...args) {
   const id = S.session.id;
-  command(action, ...args, id).then((added) => addAttachments(added, id)).catch(() => {});
+  command(action, ...args, id).then((added) => addAttachments(added, id, action)).catch(() => {});
 }
-function addAttachments(added, id) {
-  if (added.songs.length) void songs.added(added.songs.at(-1), id);
-  added = added.files;
+function addAttachments(added, id, action) {
+  const docs = added.files.filter(f => readable(f.name) && (action !== "chooseFiles" || !/\.txt$/i.test(f.name)));
+  for (const [i, song] of added.songs.entries()) void songs.added(song, id, !docs.length && i === added.songs.length - 1);
+  docs.forEach((f, i) => songs.workspace.documentTab(f, id, i === docs.length - 1));
+  added = added.files.filter(f => !docs.includes(f));
   if (!added.length) return;
   attachments.set(id, [...(attachments.get(id) ?? []), ...added].slice(0, 10));
-  if (S.session.id === id) { renderAttachments(); input.focus(); }
+  if (S.session.id === id) { songs.drawer.show(true, false); renderAttachments(); input.focus(); }
 }
+$("openStudy").onclick = () => attach("chooseStudy");
 $("addSong").onclick = () => attach("chooseVideo");
 $("attachBtn").onclick = () => attach("chooseFiles");
+app.addEventListener("dragover", e => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+app.addEventListener("drop", e => {
+  if (e.defaultPrevented) return;
+  const paths = [...e.dataTransfer.files].map(f => desktop.pathForFile(f)).filter(Boolean);
+  if (paths.length) { e.preventDefault(); attach("attach", paths); }
+});
 const dock = $("dock");
 dock.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
 dock.addEventListener("dragleave", (e) => { if (!dock.contains(e.relatedTarget)) dock.classList.remove("dropping"); });
-dock.addEventListener("drop", (e) => {
-  dock.classList.remove("dropping");
-  const paths = [...(e.dataTransfer?.files ?? [])].map((f) => desktop.pathForFile(f)).filter(Boolean);
-  if (!paths.length) return;
-  e.preventDefault();
-  attach("attach", paths);
-});
+dock.addEventListener("drop", () => dock.classList.remove("dropping"));
 input.addEventListener("paste", (e) => {
   const paths = [...(e.clipboardData?.files ?? [])].map((f) => desktop.pathForFile(f)).filter(Boolean);
   if (!paths.length) return;
@@ -1867,6 +1905,7 @@ const songs = createSongs({
 });
 
 desktop.connect((update) => {
+  if (update.openFiles) return void songs.ready.then(() => attach("attach", update.openFiles));
   if (update.song) return void songs.onEvent(update.song);
   if (update.snapshot) onSnapshot(update.snapshot);
   else onEvent(update.event);

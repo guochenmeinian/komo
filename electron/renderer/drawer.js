@@ -22,7 +22,7 @@ export function bindDrawer({ $, app }) {
     toggle.setAttribute("aria-expanded", open);
     toggle.title = open ? "Hide chat (⌘E)" : "Ask about this score (⌘E)";
     if (focus) {
-      const score = !$("importIssue").hidden ? $("useFile") : $("lane").hidden ? $("tab") : $("lane");
+      const score = !$("reader").hidden ? $("paper") : $("lane").hidden ? $("tab") : $("lane");
       (open ? $("input") : score).focus({ preventScroll: true });
     }
   }

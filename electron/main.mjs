@@ -21,6 +21,12 @@ const assets = new Map([
   ["/scrubber.js", [join(renderer, "scrubber.js"), "text/javascript; charset=utf-8"]],
   ["/drawer.js", [join(renderer, "drawer.js"), "text/javascript; charset=utf-8"]],
   ["/practice.js", [join(renderer, "practice.js"), "text/javascript; charset=utf-8"]],
+  ["/workspace.js", [join(renderer, "workspace.js"), "text/javascript"]],
+  ["/reader.js", [join(renderer, "reader.js"), "text/javascript"]],
+  ["/workspace.css", [join(renderer, "workspace.css"), "text/css"]],
+  ["/pdf.mjs", [join(root, "node_modules/pdfjs-dist/build/pdf.min.mjs"), "text/javascript"]],
+  ["/pdf.worker.mjs", [join(root, "node_modules/pdfjs-dist/build/pdf.worker.min.mjs"), "text/javascript"]],
+  ["/alphaTab.mjs", [join(root, "node_modules/@coderline/alphatab/dist/alphaTab.core.min.mjs"), "text/javascript"]],
   ["/songs.js", [join(renderer, "songs.js"), "text/javascript; charset=utf-8"]],
   ["/live.js", [join(renderer, "live.js"), "text/javascript; charset=utf-8"]],
   ["/tab.js", [join(renderer, "tab.js"), "text/javascript; charset=utf-8"]],
@@ -150,6 +156,13 @@ function wireRuntime() {
       if (choice.canceled || !choice.filePaths[0]) return null;
       return asDefault ? runtime.actions.setDefaultWorkspace(choice.filePaths[0]) : runtime.actions.setWorkspace(choice.filePaths[0], sessionId);
     },
+    async chooseStudy(sessionId) {
+      const choice = await dialog.showOpenDialog(win, {
+        title: "打开曲谱、教材或视频", properties: ["openFile", "multiSelections"],
+        filters: [{ name: "音乐资料", extensions: [...runtime.videoExtensions, "pdf", "txt", "tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "mxl"] }],
+      });
+      return choice.canceled ? { files: [], songs: [] } : runtime.actions.attach(choice.filePaths, sessionId);
+    },
     async chooseFiles(sessionId) {
       const choice = await dialog.showOpenDialog(win, { title: "附加文件", properties: ["openFile", "multiSelections"] });
       if (choice.canceled || !choice.filePaths.length) return { files: [], songs: [] };
@@ -197,6 +210,7 @@ function wireRuntime() {
     subscribed = true;
     shownId = undefined;
     publishState();
+    if (queuedFiles.length) publish({ openFiles: queuedFiles.splice(0) });
     if (!running) {
       running = true;
       void runtime.run().catch(showError);
@@ -274,6 +288,13 @@ function showWindow() {
   win.show();
 }
 
+const queuedFiles = [];
+app.on("open-file", (event, path) => {
+  event.preventDefault();
+  if (subscribed) publish({ openFiles: [path] });
+  else queuedFiles.push(path);
+  showWindow();
+});
 app.on("activate", showWindow);
 app.on("second-instance", showWindow);
 app.on("window-all-closed", () => { if (!isMac) app.quit(); });

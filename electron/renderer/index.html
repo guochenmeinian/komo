@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./session-tools.css">
   <link rel="stylesheet" href="./render.css">
   <link rel="stylesheet" href="./songs.css">
+  <link rel="stylesheet" href="./workspace.css">
 </head>
 <body>
   <div class="frame" aria-hidden="true"></div>
@@ -21,16 +22,19 @@
       <div class="side-search">
         <label class="search">
           <i data-icon="search" data-size="16"></i>
-          <input id="search" type="search" aria-label="搜会话正文、曲谱" placeholder="搜会话正文、曲谱" autocomplete="off" spellcheck="false">
+          <input id="search" type="search" aria-label="搜索对话和资料" placeholder="搜索对话和资料" autocomplete="off" spellcheck="false">
           <kbd id="searchKey"></kbd>
         </label>
       </div>
       <div class="side-list">
-        <div class="side-songs">
-          <div class="sec-label with-add">曲谱<button id="addSong" class="icon-btn" type="button" title="选择视频文件扒谱" aria-label="选择视频文件扒谱"><i data-icon="plus" data-size="14"></i></button></div>
+        <button id="openStudy" class="library-link" type="button"><i data-icon="folder" data-size="16"></i>打开文件<kbd>⌘O</kbd></button>
+        <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i>资料库<i data-icon="chevron-right" data-size="14"></i></button>
+        <div class="side-songs" id="library" hidden>
+          <div id="documents" class="sessions"></div>
           <div id="songs" class="sessions"></div>
+          <button id="addSong" type="button" hidden>选择视频</button>
         </div>
-        <div class="sec-label">最近会话</div>
+        <div class="sec-label">最近对话</div>
         <div id="sessions" class="sessions"></div>
       </div>
       <div class="side-foot">
@@ -58,6 +62,24 @@
       </div>
     </nav>
 
+    <div id="desk">
+    <nav id="workspaceTabs" aria-label="打开的资料" hidden>
+      <button type="button" id="homeTab">对话</button>
+      <div id="openTabs"></div>
+      <button id="tabAdd" type="button" class="icon-btn" title="打开文件 (⌘O)" aria-label="打开文件"><i data-icon="plus" data-size="16"></i></button>
+    </nav>
+    <div id="panes">
+    <section id="reader" hidden aria-label="资料阅读器">
+      <header class="read-tools">
+        <button id="readerSide" class="icon-btn" title="资料库" aria-label="资料库"><i data-icon="rail" data-size="16"></i></button>
+        <button id="prevPage" aria-label="上一页">‹</button><span id="pageCount"></span><button id="nextPage" aria-label="下一页">›</button>
+        <select id="trackSelect" aria-label="音轨" hidden></select>
+        <button id="zoomOut" aria-label="缩小">−</button><button id="zoomLevel" title="适应宽度">100%</button><button id="zoomIn" aria-label="放大">+</button>
+        <button id="readerAsk" title="⌘E">问 Komo</button>
+      </header>
+      <div id="paper" tabindex="0"></div>
+      <div id="readHint"></div>
+    </section>
     <section id="stage" lang="en" class="stage" aria-label="Score" hidden>
       <header class="stage-head">
         <button id="libraryToggle" type="button" class="icon-btn" aria-label="Toggle library" title="Toggle library"><i data-icon="rail" data-size="16"></i></button>
@@ -78,24 +100,6 @@
           </div>
         </div>
       </div>
-      <section id="importIssue" aria-labelledby="issueTitle" hidden>
-        <div class="recovery">
-          <img src="./komo.svg" alt="">
-          <h2 id="issueTitle"></h2>
-          <p id="issueHint"></p>
-          <div class="recovery-actions">
-            <button type="button" id="useFile" class="btn primary"><i data-icon="folder" data-size="16"></i>Choose video</button>
-            <button type="button" id="useLink" class="btn secondary" aria-controls="linkForm" aria-expanded="false">Use another link</button>
-          </div>
-          <form id="linkForm" hidden>
-            <input id="newVideo" aria-label="YouTube link" placeholder="Paste a YouTube link" required autocomplete="off">
-            <button class="btn primary">Import</button>
-          </form>
-          <div id="linkError" role="alert"></div>
-          <button id="tryAgain" type="button" class="btn quiet"><i data-icon="refresh" data-size="14"></i>Retry</button>
-          <details id="issueDetails"><summary>Technical details</summary><pre id="issueMessage"></pre></details>
-        </div>
-      </section>
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>
@@ -168,7 +172,7 @@
         <button id="jumpLatest" type="button" hidden title="回到最新消息" aria-label="回到最新消息"><i data-icon="arrow-down" data-size="17"></i></button>
         <div class="welcome-head">
           <span class="avatar xl"></span>
-          <h2 id="welcomeTitle">今天想做点什么？</h2>
+          <h2 id="welcomeTitle">今天想聊点什么？</h2>
         </div>
         <p id="practiceTip" class="column-dock"></p>
         <section id="todayCard" class="brief" aria-label="今天" hidden>
@@ -177,9 +181,17 @@
         </section>
         <div id="setupSlot" class="pending column"></div>
         <div id="pending" class="pending column"></div>
+        <section id="importIssue" class="column-dock" aria-live="polite" hidden>
+          <span id="issueTitle"></span>
+          <button type="button" id="useFile">选本地视频</button>
+          <button type="button" id="useLink">换链接</button>
+          <button type="button" id="tryAgain">重试</button>
+          <button type="button" id="dismissIssue" aria-label="收起导入提示"><i data-icon="x" data-size="14"></i></button>
+        </section>
         <form id="composer" class="composer column-dock">
           <div class="composer-shell">
             <div id="attachList" class="attach-list" hidden></div>
+            <div id="studyContext" hidden></div>
             <div id="songContext" class="song-context" hidden>
               <button id="songChip" type="button" title="当前对话引用的曲谱，点此关闭"></button>
               <button id="practiceSong" type="button">怎么练</button>
@@ -208,6 +220,8 @@
         <div id="starterPreview" class="starter-preview column-dock"></div>
       </div>
     </main>
+    </div>
+    </div>
 
     <aside class="panel" id="panel" aria-labelledby="panelTitle">
       <header class="panel-head">

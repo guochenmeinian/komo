@@ -1,5 +1,7 @@
 import { searchSessions } from "../../runtime/views.js";
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { basename, extname, join } from "node:path";
 import { appFromEnv } from "../../runtime/from-env.js";
 import type { App } from "../../runtime/app.js";
@@ -100,6 +102,24 @@ export function desktopActions(app: App, conversations: Conversations) {
       return type.startsWith("image/")
         ? { type, base64: body.toString("base64") }
         : { type, text: body.toString("utf8") };
+    },
+    async studyFile(value: unknown) {
+      const path = string(value, "文件");
+      let full: string;
+      try { full = resolveInRoot(join(app.dataDir, "workspaces", "attachments"), path); }
+      catch { full = resolveInRoot(workspace(), path); }
+      if (!/\.(pdf|txt|tab|gp[3-8]?|gpx|musicxml|mxl)$/i.test(full) || statSync(full).size > ATTACH_MAX) throw Error("文件格式不支持或超过 50 MB");
+      return readFile(full);
+    },
+    async studyClip(sessionId: unknown, data: unknown) {
+      const id = app.getSession(string(sessionId, "会话编号")).id;
+      if (!/^[a-f0-9]{8}$/.test(id) || !(data instanceof Uint8Array) || data.length > 12 * 1024 * 1024 ||
+          !Buffer.from(data.subarray(0, 8)).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw Error("所选区域无效或过大");
+      const dir = join(app.dataDir, "workspaces", "attachments", id);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "selection-" + randomUUID() + ".png");
+      await writeFile(path, data, { flag: "wx" });
+      return path;
     },
     fileLocation: (path: unknown) => resolveInRoot(workspace(), string(path, "文件路径")),
     setWorkspace: (path: unknown, sessionId?: unknown) => {

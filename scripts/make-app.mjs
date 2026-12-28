@@ -24,6 +24,11 @@ try {
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   for (const [key, value] of Object.entries({ CFBundleName: "Komo", CFBundleDisplayName: "Komo", CFBundleIdentifier: ID, CFBundleIconFile: "komo.icns", CFBundleShortVersionString: version, CFBundleVersion: version })) run("plutil", "-replace", key, "-string", value, plist);
 
+  const documents = [
+    { CFBundleTypeName: "Komo score", CFBundleTypeExtensions: ["tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "mxl"] },
+    { CFBundleTypeName: "PDF or video", LSItemContentTypes: ["com.adobe.pdf", "public.movie"] },
+  ].map(item => ({ ...item, CFBundleTypeRole: "Viewer", LSHandlerRank: "Alternate" }));
+  run("plutil", "-replace", "CFBundleDocumentTypes", "-json", JSON.stringify(documents), plist);
   const icons = join(work, "komo.iconset");
   mkdirSync(icons);
   for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) run("sips", "-z", String(size * scale), String(size * scale), join(root, "electron/komo.png"), "--out", join(icons, `icon_${size}x${size}${scale === 2 ? "@2x" : ""}.png`));
