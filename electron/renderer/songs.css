@@ -35,7 +35,7 @@
 .controls { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--edge); }
 .controls #seek { flex: 1; min-width: 60px; accent-color: var(--brand); }
 .controls #clock { font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.controls select { height: 30px; border: 0; border-radius: 8px; padding: 0 6px; background: var(--ink-a6); color: var(--ink); font-size: 12px; }
+.controls #speed { min-width: 56px; font-variant-numeric: tabular-nums; height: 30px; border: 0; border-radius: 8px; padding: 0 6px; background: var(--ink-a6); color: var(--ink); font-size: 12px; }
 #play { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--identity); color: var(--app); flex: none; }
 #play svg { fill: currentColor; }
 #loopBars, .bars-chip { color: var(--brand); }
@@ -99,9 +99,6 @@
 .stage .tab { min-height: 135px; }
 .jobs { overflow-wrap: anywhere; }
 .practice-heading { font-size: 13px; font-weight: 550; margin: 6px 0 0; color: var(--ink-2); }
-#practiceHome .practice-tip { margin-top: 9px; color: var(--ink); }
-#practiceTip { display: none; }
-.app.has-song .chat.empty #practiceTip { display: block; font-size: 14px; line-height: 1.6; color: var(--ink-2); margin: 0 auto 18px; }
 .app.has-song .chat.empty :is(.starters, .starter-preview) { display: none; }
 
 .song-context { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -252,3 +249,17 @@
 @media(prefers-reduced-motion:no-preference) {
   #songActivity, #scoreNotice, .stage .tab, #lane { animation:enter-score .18s ease-out; }
 }
+
+#rateMenu {
+  position:fixed; inset:auto; margin:0; width:216px; padding:13px 15px;
+  color:var(--ink); background:var(--menu); border:1px solid var(--edge);
+  border-radius:13px; box-shadow:0 6px 24px #0002; font-size:12px;
+}
+#rateMenu > div { display:flex; align-items:center; justify-content:space-between; }
+#rateMenu > div + div { margin:10px 0; font-size:18px; font-variant-numeric:tabular-nums; }
+#rateMenu button { border-radius:7px; padding:3px 8px; }
+#rateMenu button:hover,.controls #speed:hover { background:var(--ink-a6); }
+#rateReset { color:var(--brand); }
+#rateSlider { width:100%; margin:0; accent-color:var(--brand); cursor:pointer; }
+#rateNumber { width:3.7ch; font:inherit; color:inherit; background:none; border:none; text-align:right; }
+#rateNumber::-webkit-inner-spin-button { appearance:none; }

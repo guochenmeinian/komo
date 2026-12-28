@@ -11,7 +11,7 @@ const js = "text/javascript; charset=utf-8";
 const css = "text/css; charset=utf-8";
 const scripts = [
   "app", "ai-page", "app-marks", "brief", "capture", "drawer", "engrave",
-  "live", "mcp-paste", "practice", "reader", "scrubber", "settings", "skills",
+  "live", "mcp-paste", "notes", "practice", "rate", "reader", "scrubber", "settings", "skills",
   "songs", "study-context", "tab", "workspace",
 ];
 

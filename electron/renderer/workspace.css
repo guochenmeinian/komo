@@ -46,7 +46,7 @@
   .music-actions button, .resource-tab { transition:color .15s, background .15s; }
 }
 .chat.empty .dock #todayCard { order:3; box-shadow:none; margin:12px auto; padding:0; background:none; }
-.chat.empty .dock :is(#starters,#starterPreview), #practiceHome :is(h3,progress,p,small),.has-doc #practiceTip { display:none !important; }
+.chat.empty .dock :is(#starters,#starterPreview), #practiceHome :is(h3,progress,p,small) { display:none !important; }
 #practiceHome .brief-item { padding:6px 2px; }
 #practiceHome .brief-text { font-size:13px; color:var(--ink-2); }
 #practiceHome .btn { font-size:13px; min-height:28px; padding:4px 10px }
@@ -115,3 +115,25 @@
 .capture-hint { position:absolute; top:44px; left:50%; transform:translateX(-50%); background:var(--menu); color:var(--ink); padding:8px 14px; border-radius:9px; box-shadow:0 2px 16px #0002; font-size:13px; }
 .capture-hint button { margin-left:12px; color:var(--brand); }
 #captureOverlay:has(.capture-box:not([hidden])) .capture-hint { visibility:hidden; }
+
+#tabNotes { margin-left:auto; flex:none; }
+#workspaceTabs:not([hidden]) + #panes #chatNotes { display:none; }
+:is(#tabNotes,#chatNotes)[aria-expanded=true] { background:var(--ink-a6); color:var(--brand); }
+.app.has-song.notes-open #chat { display:none; }
+#notesPane:not([hidden]) {
+  display:flex; flex-direction:column; width:min(360px,42vw); background:var(--app);
+  border-left:1px solid var(--edge); min-width:0; flex:none;
+}
+.app.has-song #notesPane:not([hidden]) { width:min(var(--score-chat-width,370px),calc(100vw - 390px)); border:0; }
+#notesPane header, #notesPane footer { display:flex; gap:9px; align-items:center; padding:10px 16px; color:var(--ink-2); font-size:13px; }
+#notesPane strong { font-weight:520; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#notesPane header svg { flex:none; }
+#noteClose, #noteQuote { margin-left:auto; flex:none; }
+#noteText { flex:1; width:100%; padding:12px 21px; resize:none; font:15px/1.8 var(--font-sans); color:var(--ink); background:transparent; border:none; outline:none; user-select:text; }
+#noteState { color:var(--ink-3); font-size:11px; }
+#noteQuote { font-size:12px; color:var(--brand); border-radius:7px; padding:6px 8px; }
+#noteQuote:hover { background:var(--ink-a6); }
+@media (prefers-reduced-motion:no-preference) {
+  #notesPane:not([hidden]), #rateMenu:popover-open { animation:show-note .15s ease-out; }
+  @keyframes show-note { from { opacity:0; transform:translateY(4px); } }
+}

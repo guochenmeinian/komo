@@ -26,7 +26,10 @@ export function bindDrawer({ $, app }) {
       (open ? $("input") : score).focus({ preventScroll: true });
     }
   }
-  toggle.onclick = () => transition(() => show(app.classList.contains("score-focus")));
+  toggle.onclick = () => {
+    if (!$("notesPane").hidden) { $("noteClose").click(); show(true); return; }
+    transition(() => show(app.classList.contains("score-focus")));
+  };
   grip.onpointerdown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -48,7 +51,7 @@ export function bindDrawer({ $, app }) {
   grip.onkeydown = (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    setWidth(chat.offsetWidth + (e.key === "ArrowLeft" ? 24 : -24));
+    setWidth(($("notesPane").hidden ? chat : $("notesPane")).offsetWidth + (e.key === "ArrowLeft" ? 24 : -24));
     localStorage.setItem("komo.scoreChatWidth", String(width));
   };
   return { show, toggle: () => toggle.click() };

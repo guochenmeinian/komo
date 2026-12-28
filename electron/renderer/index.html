@@ -63,6 +63,7 @@
       <button type="button" id="homeTab">对话</button>
       <div id="openTabs"></div>
       <button id="tabAdd" type="button" class="icon-btn" title="打开文件 (⌘O)" aria-label="打开文件"><i data-icon="plus" data-size="16"></i></button>
+      <button id="tabNotes" type="button" class="icon-btn" aria-label="笔记" title="笔记" aria-controls="notesPane" aria-expanded="false"><i data-icon="book" data-size="16"></i></button>
     </nav>
     <div id="panes">
     <section id="reader" hidden aria-label="资料阅读器">
@@ -103,7 +104,7 @@
         <button id="play" type="button"></button>
         <input id="seek" type="range" min="0" max="10000" value="0" aria-label="Playback position">
         <span id="clock"></span>
-        <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
+        <button id="speed" type="button" value="1" popovertarget="rateMenu" title="Playback speed">100%</button>
       </div>
       <div id="practice" class="practice" hidden>
         <div class="switcher" id="views" hidden>
@@ -147,6 +148,7 @@
             <button id="modelButton" class="model-pill" type="button" aria-label="AI 和模型" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu"><span class="model-mark" aria-hidden="true"><span class="attn" id="modelDot" hidden></span></span><span id="model">Pi</span><i data-icon="chevron-down" data-size="12"></i></button>
             <div id="modelMenu" class="menu model-menu" role="menu" hidden></div>
           </div>
+          <button id="chatNotes" type="button" class="icon-btn" aria-label="笔记" title="笔记" aria-controls="notesPane" aria-expanded="false"><i data-icon="book" data-size="16"></i></button>
           <button id="themeToggle" class="icon-btn" type="button" title="切换主题"><i data-icon="contrast" data-size="16"></i></button>
           <button id="screen" class="icon-btn" type="button" title="Komo 的电脑" aria-label="Komo 的电脑" aria-controls="panel"><i data-icon="monitor" data-size="19"></i><span class="live-dot" hidden></span></button>
           <div class="menu-wrap">
@@ -176,7 +178,6 @@
         <div class="welcome-head">
           <h2 id="welcomeTitle">今天想练什么？</h2>
         </div>
-        <p id="practiceTip" class="column-dock"></p>
         <section id="todayCard" class="brief" aria-label="今天" hidden>
           <div id="brief" aria-label="每日简报" hidden></div>
           <section id="practiceHome" aria-label="练琴进度" hidden></section>
@@ -228,6 +229,15 @@
         <div id="starterPreview" class="starter-preview column-dock"></div>
       </div>
     </main>
+    <aside id="notesPane" hidden aria-label="笔记">
+      <header><i data-icon="book" data-size="16"></i><strong id="noteSource"></strong>
+        <button id="noteClose" class="icon-btn" title="收起笔记" aria-label="收起笔记"><i data-icon="x" data-size="16"></i></button>
+      </header>
+      <textarea id="noteText" aria-label="笔记正文" placeholder="随手记点什么…" spellcheck="false"></textarea>
+      <footer><small id="noteState" role="status"></small>
+        <button id="noteQuote" title="把选中的文字或整篇笔记加入草稿，不会自动发送">引用到对话 ↗</button>
+      </footer>
+    </aside>
     </div>
     </div>
 
@@ -301,6 +311,13 @@
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="./app.js"></script>
+  <div id="rateMenu" popover lang="en">
+    <div><span>Playback speed</span><button id="rateReset">Reset</button></div>
+    <div><button id="rateDown" aria-label="Slow down by 1%">−</button>
+      <label><input id="rateNumber" type="number" min="25" max="200" step="1" aria-label="Speed in percent">%</label>
+      <button id="rateUp" aria-label="Speed up by 1%">+</button></div>
+    <input id="rateSlider" type="range" min="25" max="200" step="1" aria-label="Playback speed">
+  </div>
   <dialog id="captureOverlay" aria-label="截取 Komo 窗口">
     <img alt="" draggable="false"><div class="capture-box" hidden></div>
     <div class="capture-hint">拖动选取区域 <button type="button">取消 · Esc</button></div>

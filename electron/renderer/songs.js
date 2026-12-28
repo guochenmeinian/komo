@@ -1,3 +1,4 @@
+import { bindRate } from "./rate.js";
 // 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
 import { createWorkspace } from "./workspace.js";
 import { bindLive } from "./live.js";
@@ -14,10 +15,11 @@ const SHORT = 5;
 
 export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft }) {
   const app = $("app"), video = $("video");
+  const setRate = bindRate($, video, () => practice.selection(bars));
   const drawer = bindDrawer({ $, app });
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   const ranges = new Map();
-  const workspace = createWorkspace({ $, el, icon, ask, toast, drawer, makeRoom, restoreRoom, contextChanged,
+  const workspace = createWorkspace({ $, el, icon, ask, toast, draft, drawer, makeRoom, restoreRoom, contextChanged,
     mount: show,
     stash(item) {
       if (item.song !== current || !song) return;
@@ -143,7 +145,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (!song) return;
     const range = bars ? `第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节` : "";
     const target = `《${song.title}》${range}（曲谱 ${song.id}）`;
-    draft(remind ? `明晚 8 点提醒我练习${target}，留 20 分钟。` : `结合我的吉他水平，帮我安排今天练习${target}的步骤。`);
+    draft(remind ? `提醒我练习${target}，时间是` : `${target}怎么练？`);
   }
   $("practiceSong").onclick = () => draftPractice(false);
   $("remindSong").onclick = () => draftPractice(true);
@@ -156,7 +158,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     live.configure(null);
     firstView = true;
     follow = saved?.follow ?? true;
-    $("speed").value = saved?.speed || "1";
+    setRate(saved?.speed || 1);
     $("importIssue").hidden = $("songActivity").hidden = true;
     $("songActivity").replaceChildren();
     $("log").querySelectorAll(".before-import").forEach(node => node.classList.remove("before-import"));
@@ -239,7 +241,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
     jobs();
     if (bars && (!s || barStart(s, bars.to) >= s.beats.length)) setBars(null);
-    if (firstView && playable && s?.notes.length && !$("pending").querySelector(".ask-card") && !$("input").value) {
+    if ($("notesPane").hidden && firstView && playable && s?.notes.length && !$("pending").querySelector(".ask-card") && !$("input").value) {
       drawer.show(false, false);
     }
     const focusLane = firstView && app.classList.contains("score-focus");
@@ -426,7 +428,6 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   }
   const scrub = bindScrubber({ slider: $("seek"), video, render: tick, commit: seekTo, play });
 
-  $("speed").onchange = (e) => { practice.selection(bars); video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
   $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
 
   $("songClose").onclick = close;
@@ -508,9 +509,8 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       if (where !== session || song?.id !== id || !song.score) return;
       const score = song.score;
       if (barStart(score, point.to) >= score.beats.length) return toast("Score updated. Select the bars again.");
-      $("speed").value = String(point.speed);
+      setRate(point.speed);
       setBars({ from: point.from, to: point.to });
-      video.playbackRate = video.defaultPlaybackRate = point.speed;
       const start = Math.max(0, timeAt(score.beats, barStart(score, point.from)));
       video.currentTime = start;
       tick();

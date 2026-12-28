@@ -1,3 +1,4 @@
+import { bindNotes } from "./notes.js";
 import { prepareStudy } from "./study-context.js";
 import { bindCapture } from "./capture.js";
 import { createReader, readable } from "./reader.js";
@@ -14,11 +15,15 @@ function stored(key) {
 
 // The session owns the open tabs. The library owns reusable file references.
 // Switching tabs never creates a new conversation or sends a message.
-export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash, makeRoom, restoreRoom, contextChanged }) {
+export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount, stash, makeRoom, restoreRoom, contextChanged }) {
   let session, tabs = [], active, docs = stored(documentsKey);
+  const notes = bindNotes({ $, drawer, draft, toast, target: () => active
+    ? { key: "resource." + active.key, title: active.name }
+    : session && { key: "chat." + session, title: $("pillThread").textContent || "对话" } });
   const pins = new Map();
   let screenshot;
   const cancelCapture = bindCapture({ $, ask, toast, accept(image) {
+    notes.close();
     screenshot = { label:"窗口截图", image, text:"" };
     references();
     contextChanged();
@@ -26,7 +31,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     $("input").focus();
   } });
   const app = $("app");
-  const reader = createReader({ $, el, ask, changed: references, focusChat: () => drawer.show(true) });
+  const reader = createReader({ $, el, ask, changed: references, focusChat: () => { notes.close(); drawer.show(true); } });
   const isDoc = () => !!active?.path;
   function save() {
     if (session) localStorage.setItem(storageKey(session), JSON.stringify(tabs));
@@ -144,6 +149,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     references();
   }
   function leave() {
+    notes.close();
     cancelCapture();
     screenshot = undefined;
     if (!active) return;
@@ -240,7 +246,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   $("tabAdd").onclick = () => $("openStudy").click();
   window.addEventListener("pagehide", () => { if (active?.song) stash(active); save(); });
   library();
-  return { use, add, library, documentTab, capture, prepare: (values, id, question) => prepareStudy(values, id, question, ask), sent, isDoc,
+  return { notes, use, add, library, documentTab, capture, prepare: (values, id, question) => prepareStudy(values, id, question, ask), sent, isDoc,
     hasScreenshot: () => !!screenshot, active: () => active, close: () => remove(active), home: () => activate(undefined),
     rename(id, name) {
       const tab = tabs.find(t => t.song === id);

@@ -179,12 +179,12 @@ test("打卡跨会话恢复，重复打卡更新位置不加天，清除后不�
   const id = studio.add({ path: source }, "aaaaaaaa");
   await studio.settled(id);
   assert.throws(() => studio.practice(id, { from: 1, to: 999 }, 1, 3));
-  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2, 3));
+  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2.01, 3));
   studio.practice(id, { from: 1, to: 3 }, 0.5, 3);
-  studio.practice(id, { from: 5, to: 6 }, 0.75, 4);
+  studio.practice(id, { from: 5, to: 6 }, 0.83, 4);
   const restored = open();
   restored.show("bbbbbbbb", id);
-  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0.75x, this week 1\/4 days/);
+  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0\.83x, this week 1\/4 days/);
   assert.match(await caller(restored, "cccccccc")("song_list"), /today logged/);
   restored.practice(id, null);
   assert.equal(open().view(id)?.practice, undefined);

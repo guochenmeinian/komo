@@ -1,7 +1,8 @@
+import { percent } from "./rate.js";
 // 打卡和每日提醒分开保存。播放、选区和打开曲谱都不会自动打卡。
 const barLabel = (p) => p.from === p.to ? `Bar ${p.from}` : `Bars ${p.from}–${p.to}`;
 const label = (p) => `第 ${p.from === p.to ? p.from : p.from + "–" + p.to} 小节`;
-const summary = (p) => `${label(p)} · ${p.speed}× · 本周 ${p.count}/${p.goal} 天`;
+const summary = (p) => `${label(p)} · ${percent(p.speed)} · 本周 ${p.count}/${p.goal} 天`;
 
 export function createPractice({ $, el, ask, toast, sessionId, resume, reload }) {
   let song, bars, tasks = [], library = [], brief = false;
@@ -37,7 +38,7 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
       meter.value = Math.min(p.count, p.goal);
       meter.setAttribute("aria-label", "本周练习进度");
       const next = task?.next ? " · 下次提醒 " + new Date(task.next).toLocaleString("zh-CN", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" }) : "";
-      text.append(el("p", null, summary(p)), meter, el("p", "practice-tip", p.tip), el("small", null, (p.today ? "今天已打卡" : "上次 " + p.days.at(-1)) + next));
+      text.append(el("p", null, summary(p)), meter, el("small", null, (p.today ? "今天已打卡" : "上次 " + p.days.at(-1)) + next));
     }
   }
   function select(next) {
@@ -46,12 +47,9 @@ export function createPractice({ $, el, ask, toast, sessionId, resume, reload })
     $("savePractice").textContent = song?.practice?.today ? "Update" : "Log practice";
     const p = song?.practice;
     $("practiceStatus").textContent = bars
-      ? `${barLabel(bars)} · ${$("speed").value}×` + (p ? ` · ${p.count}/${p.goal} days` : "")
-      : p ? `Last: ${barLabel(p)} · ${p.speed}× · ${p.count}/${p.goal} days` : "Drag across bars to loop";
+      ? `${barLabel(bars)} · ${percent($("speed").value)}` + (p ? ` · ${p.count}/${p.goal} days` : "")
+      : p ? `Last: ${barLabel(p)} · ${percent(p.speed)} · ${p.count}/${p.goal} days` : "Drag across bars to loop";
     $("resumePractice").title = p ? "Resume at " + barLabel(p) : "";
-    $("practiceTip").textContent = bars
-      ? `已选${label(bars)}，可以问我这里的指法或节奏。`
-      : p?.tip ?? (song?.score ? "点小节号选择一段，按住 Shift 可以多选。" : "处理视频时，仍然可以继续聊天。");
   }
   function syncPlan() {
     const task = reminder(song?.id);

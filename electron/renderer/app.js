@@ -1720,6 +1720,11 @@ document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
+  if (!$("notesPane").hidden && (e.key === "Escape" || (mod && ["w","e"].includes(e.key.toLowerCase())))) {
+    e.preventDefault();
+    songs.workspace.notes.close();
+    return;
+  }
   if (mod && e.shiftKey && e.code === "KeyS") { e.preventDefault(); $("captureArea").click(); return; }
   if (!$("panel").hidden && (e.key === "Escape" || (mod && ["w","e"].includes(e.key.toLowerCase())))) {
     e.preventDefault();
