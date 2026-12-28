@@ -656,6 +656,13 @@ function restoreSide() {
   setSide(!covered && !narrow.matches && store.get("side", "1") === "1", false);
 }
 narrow.addEventListener("change", restoreSide);
+const compactScore = matchMedia("(max-width: 1199px)");
+compactScore.addEventListener("change", () => {
+  if (app.classList.contains("has-song")) restoreSide();
+});
+$("stage").addEventListener("pointerdown", e => {
+  if (compactScore.matches && !app.classList.contains("side-closed") && !e.target.closest("#libraryToggle")) setSide(false, false);
+});
 restoreSide();
 $("chat").addEventListener("pointerdown", (event) => {
   if (narrow.matches && !app.classList.contains("side-closed") && !event.target.closest("#sideToggle")) setSide(false);
@@ -1569,6 +1576,7 @@ $("panelBack").onclick = () => {
   switchTab("home");
   document.querySelector(".computer-action").focus();
 };
+$("libraryToggle").onclick = () => $("sideToggle").click();
 $("sideToggle").onclick = () => setSide(app.classList.contains("side-closed"));
 $("toggleSidebar").onclick = () => { closeMenus(); setSide(app.classList.contains("side-closed")); $("more").focus(); };
 const search = $("search");

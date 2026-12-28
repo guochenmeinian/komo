@@ -60,16 +60,29 @@
 
     <section id="stage" lang="en" class="stage" aria-label="Score" hidden>
       <header class="stage-head">
+        <button id="libraryToggle" type="button" class="icon-btn" aria-label="Toggle library" title="Toggle library"><i data-icon="rail" data-size="16"></i></button>
         <div class="score-info"><h2 id="songTitle"></h2><span id="songFacts" class="facts"></span></div>
         <span class="icon-btns">
           <button id="songRedo" class="icon-btn" type="button" title="Transcribe again" aria-label="Transcribe again"><i data-icon="refresh" data-size="15"></i></button>
           <button id="songUndo" class="icon-btn" type="button" title="Undo edits (⌘Z)" aria-label="Undo edits"><i data-icon="undo" data-size="16"></i></button>
           <button id="songCopy" class="icon-btn" type="button" title="Copy tab" aria-label="Copy tab"><i data-icon="copy" data-size="15"></i></button>
-          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><i data-icon="sparkle" data-size="14"></i> Ask Komo</button>
+          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><svg class="buddy" viewBox="0 0 50 44" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 30q-2 5-6 9l-5-1m20-9 4 9 6-1M11 22Q5 24 3 17m34 6q6-1 7-8"/>
+            <g class="nod"><path fill="var(--app)" d="M8 19C6 6 20 5 31 7q13 2 7 14c-5 12-14 15-20 11Q9 26 8 19Z"/>
+            <path d="M9 18C7 0 35-2 38 15"/><path fill="var(--brand)" d="M6 15q-4 1-2 8t7 2l-1-10Zm30-2q6-3 6 5t-6 5Z"/>
+            <path class="eyes" d="M18 17v3m10-4v3"/><path d="M21 23q3 3 5-1"/></g>
+          </svg> Ask Komo</button>
           <button id="songClose" class="icon-btn" type="button" title="Close score" aria-label="Close score"><i data-icon="x" data-size="17"></i></button>
         </span>
       </header>
-      <div class="watch"><video id="video" preload="auto" playsinline></video><div class="now"><small id="chordLabel">Now</small><span id="nowChord"></span><small id="nextChord"></small></div></div>
+      <div class="watch"><video id="video" preload="auto" playsinline></video><div class="partner">
+          <div class="now"><small id="chordLabel">Now</small><span id="nowChord"></span><small id="nextChord"></small></div>
+          <div id="board" hidden>
+            <div id="neck"></div>
+            <div class="key"><span>● Now</span><span>◌ Next</span><strong id="fingerName"></strong></div>
+          </div>
+        </div>
+      </div>
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>
@@ -78,6 +91,9 @@
         <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option></select>
       </div>
       <div id="practice" class="practice" hidden>
+        <div class="switcher" id="views" hidden>
+          <button id="follow" type="button">Follow</button><button id="sheet" type="button">Full tab</button>
+        </div>
         <button type="button" class="btn quiet" id="resumePractice">Resume</button>
         <button id="loopBars" class="mode-pill" type="button" title="Clear loop" hidden>Loop ×</button>
         <span id="practiceStatus" aria-live="polite"></span>
@@ -90,6 +106,10 @@
         <button type="button" id="dailyPractice" class="btn secondary">Set reminder</button>
         <button type="button" id="stopPractice" class="btn quiet" hidden>Cancel reminder</button>
         <button type="button" id="forgetPractice" class="btn quiet">Clear progress</button>
+      </div>
+      <div id="lane" tabindex="0" aria-label="Following tab. Click to seek or drag to loop bars." hidden>
+        <div id="liveBar"></div>
+        <div class="staff"><div id="belt"></div><div class="needle"></div></div>
       </div>
       <div id="tab" class="tab" tabindex="0" aria-label="Guitar tab"></div>
     </section>

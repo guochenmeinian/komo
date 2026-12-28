@@ -14,7 +14,7 @@ export function bindDrawer({ $, app }) {
     app.classList.toggle("score-focus", !open);
     toggle.setAttribute("aria-expanded", open);
     toggle.title = open ? "Hide chat (⌘E)" : "Ask about this score (⌘E)";
-    if (focus) (open ? $("input") : $("tab")).focus({ preventScroll: true });
+    if (focus) (open ? $("input") : $("lane").hidden ? $("tab") : $("lane")).focus({ preventScroll: true });
   }
   toggle.onclick = () => show(app.classList.contains("score-focus"));
   grip.onpointerdown = (e) => {

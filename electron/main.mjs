@@ -22,6 +22,7 @@ const assets = new Map([
   ["/drawer.js", [join(renderer, "drawer.js"), "text/javascript; charset=utf-8"]],
   ["/practice.js", [join(renderer, "practice.js"), "text/javascript; charset=utf-8"]],
   ["/songs.js", [join(renderer, "songs.js"), "text/javascript; charset=utf-8"]],
+  ["/live.js", [join(renderer, "live.js"), "text/javascript; charset=utf-8"]],
   ["/tab.js", [join(renderer, "tab.js"), "text/javascript; charset=utf-8"]],
   ["/songs.css", [join(renderer, "songs.css"), "text/css; charset=utf-8"]],
   ["/activity.js", [join(root, "web", "activity.js"), "text/javascript; charset=utf-8"]],

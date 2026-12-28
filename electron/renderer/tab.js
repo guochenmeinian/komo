@@ -42,7 +42,7 @@ export class TabView {
       this.followResize = entries.at(-1).isIntersecting;
     }, { root });
     new ResizeObserver(() => {
-      if (!this.score) return;
+      if (!this.score || root.hidden) return;
       if (this.layout() !== this.perLine) this.draw(this.score);
       if (this.followResize) this.reveal();
     }).observe(root);

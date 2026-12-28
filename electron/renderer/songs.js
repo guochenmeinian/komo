@@ -1,4 +1,5 @@
 // 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
+import { bindLive } from "./live.js";
 import { bindScrubber } from "./scrubber.js";
 import { bindDrawer } from "./drawer.js";
 import { createPractice } from "./practice.js";
@@ -13,6 +14,10 @@ const SHORT = 5;
 export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft }) {
   const app = $("app"), video = $("video");
   const drawer = bindDrawer({ $, app });
+  for (const slot of document.querySelectorAll(".brand-mark, .welcome-head .avatar")) {
+    slot.replaceChildren($("askKomo").querySelector(".buddy").cloneNode(true));
+    slot.classList.add("pick-avatar");
+  }
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   /** 每段对话现在开着哪首歌；null 是用户自己关掉的 */
   const chosen = new Map(), ranges = new Map();
@@ -24,11 +29,34 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     pick: (bar, extend) => setBars(extend && bars ? { from: Math.min(bars.from, bar), to: Math.max(bars.to, bar) } : bars?.from === bar && bars.to === bar ? null : { from: bar, to: bar }),
   });
 
+  const live = bindLive({ $, seek: seekTo, select: setBars, video, play: () => play() });
+  let follow = true, firstView = true;
+  function view() {
+    const available = !!(song?.hasVideo && !video.error && song.score?.notes.length);
+    const following = available && follow;
+    $("views").hidden = $("board").hidden = !available;
+    $("lane").hidden = !following;
+    $("tab").hidden = following;
+    $("stage").classList.toggle("following", following);
+    $("follow").setAttribute("aria-pressed", following);
+    $("sheet").setAttribute("aria-pressed", !following);
+    if (following) tab.select(null);
+    else if (song?.score) tab.draw(song.score);
+    tick();
+  }
+  $("follow").onclick = () => { follow = true; view(); $("lane").focus(); };
+  $("sheet").onclick = () => {
+    follow = false;
+    view();
+    $("tab").focus();
+    tab.reveal();
+  };
   const report = () => { if (session) void ask("songShown", session, current, bars).catch(() => {}); };
   function setBars(next) {
     bars = next;
     if (bars) ranges.set(session, { id: current, bars }); else ranges.delete(session);
     tab.range(bars);
+    live.range(bars);
     const label = bars && (bars.from === bars.to ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`);
     $("loopBars").hidden = $("barsChip").hidden = !bars;
     if (bars) $("barsChip").textContent = `${label} ×`;
@@ -93,6 +121,8 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     digits = "";
     $("speed").value = "1";
     video.pause(); video.removeAttribute("src"); video.load();
+    live.configure(null);
+    firstView = follow = true;
     tab.clear(); song = null; current = id;
     if (id) makeRoom(); else if (hadSong) restoreRoom();
     setBars(null);
@@ -145,7 +175,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     video.closest(".watch").hidden = !playable;
     $("play").disabled = $("seek").disabled = !playable;
     $("play").closest(".controls").hidden = !song?.hasVideo && !song?.score;
-    if (!song) { $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
+    if (!song) { view(); $("songTitle").textContent = ""; $("songFacts").textContent = ""; $("jobs").hidden = true; return; }
     const s = song.score;
     $("songTitle").textContent = $("songTitle").title = song.title;
     $("songFacts").textContent = $("songFacts").title = s?.key ? `${Math.round(s.bpm)} BPM · ${s.beatsPerBar} beats/bar · ${s.key} · ${s.capo ? `Capo ${s.capo}` : "No capo"}` : "";
@@ -154,8 +184,17 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
     jobs();
     if (bars && (!s || barStart(s, bars.to) >= s.beats.length)) setBars(null);
-    if (s) tab.draw(s); else tab.clear();
-    tick();
+    if (firstView && playable && s?.notes.length && !$("pending").querySelector(".ask-card") && !$("input").value) {
+      drawer.show(false, false);
+    }
+    const focusLane = firstView && app.classList.contains("score-focus");
+    firstView = false;
+    $("stage").style.setProperty("--tempo", 60 / (s?.bpm || 96) / Number($("speed").value) + "s");
+    live.configure(s);
+    live.range(bars);
+    if (!s) tab.clear();
+    view();
+    if (focusLane) $("lane").focus({ preventScroll: true });
   }
 
   /** 一直显示已经等了多久；平时一分钟左右，超过两分钟多半是网络慢 */
@@ -181,6 +220,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (!song?.hasVideo || !video.getAttribute("src")) return;
     $("play").disabled = $("seek").disabled = true;
     video.closest(".watch").hidden = true;
+    view();
     toast("Video unavailable. You can still read the score.");
   });
   let chordShown, lastClock, lastDuration;
@@ -223,7 +263,8 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       $("nowChord").textContent = now || next;
       $("nextChord").textContent = now && next ? `Next  ${next}` : "";
     }
-    tab.cursor(t, !video.paused, beat);
+    if (!$("board").hidden) live.tick(t, beat);
+    if (!$("tab").hidden) tab.cursor(t, !video.paused, beat);
   }
   let animation;
   let paintedTime;
@@ -234,7 +275,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     }
     if (!video.paused) animation = requestAnimationFrame(frame);
   };
-  function playIcon() { const p = video.paused; $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "Play" : "Pause"); }
+  function playIcon() { const p = video.paused; $("stage").classList.toggle("playing", !p); $("play").replaceChildren(icon(p ? "play" : "pause", 15)); $("play").setAttribute("aria-label", p ? "Play" : "Pause"); }
   video.addEventListener("play", () => { playIcon(); cancelAnimationFrame(animation); frame(); });
   video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
@@ -258,9 +299,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (bars && s && (t < timeAt(s.beats, barStart(s, bars.from)) || t >= timeAt(s.beats, barStart(s, bars.to + 1)))) setBars(null);
     video.currentTime = t;
     tick();
-    tab.reveal();
+    if (!$("tab").hidden) tab.reveal();
   }
   const scrub = bindScrubber({ slider: $("seek"), video, render: tick, commit: seekTo, play });
+  video.addEventListener("ratechange", () => {
+    $("stage").style.setProperty("--tempo", 60 / (song?.score?.bpm || 96) / video.playbackRate + "s");
+  });
   $("speed").onchange = (e) => { practice.selection(bars); video.playbackRate = video.defaultPlaybackRate = Number(e.target.value); };
   $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
 
@@ -275,6 +319,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (!song || e.target.closest("input, select")) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); run("songUndo", song.id); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target === $("lane") && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      const beats = song.score.beats;
+      seekTo(timeAt(beats, beatAt(beats, video.currentTime) + (e.key === "ArrowLeft" ? -1 : 1)));
+      return;
+    }
     if (e.key === " " && !e.target.closest("button")) { e.preventDefault(); toggle(); return; }
     if (e.key === "Escape") { e.stopPropagation(); tab.select(null); setBars(null); return; }
     const note = song.score?.notes.find((n) => n.id === tab.selected);
@@ -342,8 +392,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       video.playbackRate = video.defaultPlaybackRate = point.speed;
       const start = Math.max(0, timeAt(score.beats, barStart(score, point.from)));
       video.currentTime = start;
-      tab.cursor(start, true);
-      $("tab").focus({ preventScroll: true });
+      tick();
+      if (!$("tab").hidden) tab.reveal();
+      ($("lane").hidden ? $("tab") : $("lane")).focus({ preventScroll: true });
     },
   });
   const ready = load().catch((error) => toast(error.message));

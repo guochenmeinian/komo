@@ -17,7 +17,9 @@ writeFileSync(join(dir, "song.json"), JSON.stringify({
   id, title: "Scrub test", createdAt: Date.now(), source: { kind: "file" }, video: done, chords: done, tab: done, segmentsDone: [],
   score: {
     beats: Array.from({ length: 82 }, (_, i) => i), firstBeat: 0, beatsPerBar: 4, bpm: 60,
-    notes: [], key: "A minor", chords: [], tuning: [64, 59, 55, 50, 45, 40], capo: 0,
+    notes: Array.from({ length: 324 }, (_, i) => ({
+      id: i, beat: i / 4, string: i % 6 + 1, midi: [64,59,55,50,45,40][i % 6] + i % 9, sure: 1,
+    })), key: "A minor", chords: [], tuning: [64, 59, 55, 50, 45, 40], capo: 0,
   },
 }), { flag: "wx" });
 execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "color=size=1280x720:rate=30:duration=81",
@@ -39,9 +41,23 @@ async function exercise(wc) {
   });
   await until('!!document.querySelector("#songs .row")');
   await js('document.querySelector("#songs .row").click()');
-  await until('document.querySelector("#video").duration === 81 && !!document.querySelector("[data-bar]")');
+  await until('document.querySelector("#video").duration === 81 && !!document.querySelector(".measure .sounding")');
   await js('window.v = document.querySelector("#video"); v.muted = true; window.seeks = 0; v.onseeking = () => seeks++; void 0');
   await sleep(300);
+  assert.equal((await box("#chat")).width, 0);
+  const lane = await box("#lane");
+  mouse("mouseDown", lane, .38);
+  mouse("mouseMove", lane, .78);
+  mouse("mouseUp", lane, .78);
+  await until('document.querySelector("#practiceStatus").textContent.includes("Bars 1–2")');
+  await js('document.querySelector("#loopBars").click(); v.play()');
+  await until('v.currentTime > .3 && document.querySelector(".finger:not([hidden])").textContent !== "0"');
+  await js("v.pause()");
+  await sleep(100);
+  assert.ok(await js('document.querySelector(".finger:not([hidden])").textContent === document.querySelector(".sounding").textContent'));
+  await js('document.querySelector("#askKomo").click(); document.querySelector("#sheet").click()');
+  await until('!!document.querySelector("[data-bar]")');
+  await sleep(250);
   const first = await box('[data-bar="1"] .hit'), second = await box('[data-bar="2"] .hit');
   mouse("mouseDown", first);
   mouse("mouseMove", second);
