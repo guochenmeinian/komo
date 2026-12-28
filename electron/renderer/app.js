@@ -882,6 +882,34 @@ function switchTab(name) {
 
 // ── 侧栏和各处的状态 ──────────────────────────────────────────
 
+let renameTarget;
+function sessionMenu(event, session) {
+  event.preventDefault();
+  closeMenus();
+  renameTarget = session;
+  const menu = $("sessionMenu");
+  menu.hidden = false;
+  menu.style.left = Math.max(6, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6)) + "px";
+  menu.style.top = Math.max(6, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6)) + "px";
+  $("renameSession").focus();
+}
+$("renameSession").onclick = () => {
+  closeMenus();
+  $("renameInput").value = renameTarget.title || "";
+  $("renameDialog").showModal();
+  $("renameInput").select();
+};
+$("cancelRename").onclick = () => $("renameDialog").close();
+$("renameForm").onsubmit = async event => {
+  event.preventDefault();
+  const name = $("renameInput").value.trim();
+  if (!name) return $("renameInput").focus();
+  try {
+    await command("renameSession", renameTarget.id, name);
+    $("renameDialog").close();
+    if (search.value.trim()) filterSidebar();
+  } catch { /* command reports the error */ }
+};
 function renderSessions() {
   const q = $("search").value.trim().toLowerCase();
   const list = $("sessions");
@@ -896,6 +924,7 @@ function renderSessions() {
   for (const s of shown) {
     const on = s.id === S.session.id;
     const row = el("div", `session-entry${on ? " on" : ""}`);
+    row.oncontextmenu = event => sessionMenu(event, s);
     const b = el("button", `row${on ? " on" : ""}`);
     b.type = "button";
     if (on) b.setAttribute("aria-current", "true");
@@ -1684,6 +1713,7 @@ $("scrub").oninput = (e) => { follow = Number(e.target.value) === steps.length -
 $("live").onclick = () => { follow = true; select(steps.length - 1); };
 
 document.addEventListener("keydown", (e) => {
+  if ($("renameDialog").open) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
@@ -1921,6 +1951,7 @@ const songs = createSongs({
 });
 
 desktop.connect((update) => {
+  if (update.readerZoom) return $(update.readerZoom).click();
   if (update.openFiles) return void songs.ready.then(() => attach("attach", update.openFiles));
   if (update.song) return void songs.onEvent(update.song);
   if (update.snapshot) onSnapshot(update.snapshot);

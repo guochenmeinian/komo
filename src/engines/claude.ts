@@ -109,8 +109,8 @@ async function claudeTurn({ command, env }: ClaudeConfig, turn: LiveTurn, input:
     }
   }, turn.signal, { ...env, MCP_TOOL_TIMEOUT: String(AGENTS_TOOL_TIMEOUT_SECONDS * 1000) });
 
-  const user = (text: string, uuid: string) =>
-    wire.send({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }] }, parent_tool_use_id: null, session_id: "" });
+  const user = (text: string, uuid: string, images: typeof input.images = []) =>
+    wire.send({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }, ...images.map(({ data }) => ({ type: "image", source: { type: "base64", media_type: "image/png", data } }))] }, parent_tool_use_id: null, session_id: "" });
 
   turn.steer = async (text) => {
     if (turn.signal.aborted) return "refused";
@@ -127,7 +127,7 @@ async function claudeTurn({ command, env }: ClaudeConfig, turn: LiveTurn, input:
   };
 
   try {
-    user(nativePrompt(input, !!input.resumeCursor), randomUUID());
+    user(nativePrompt(input, !!input.resumeCursor), randomUUID(), input.images);
     const result = await Promise.race([terminal.promise, wire.closed.then((error) => { throw error; })]);
     if (result.is_error || result.subtype !== "success") {
       const error = result.errors?.filter?.((e: unknown) => typeof e === "string").join("\n") || result.result || "Claude Code 未完成本轮";

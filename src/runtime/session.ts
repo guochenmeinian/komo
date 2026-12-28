@@ -25,7 +25,8 @@ export interface ChoiceEntry { type: "choice"; id: string; engine: EngineId; cho
 export interface FolderEntry { type: "folder"; id: string; path: string; ts: number }
 /** null 跟随全局连接，[] 禁用全部应用，其他值为明确选中的 MCP 工具。 */
 export interface McpEntry { type: "mcp"; id: string; tools: string[] | null; ts: number }
-export type Entry = MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry | McpEntry;
+export interface TitleEntry { type: "title"; id: string; title: string; ts: number }
+export type Entry = TitleEntry | MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry | McpEntry;
 
 export class Session {
   readonly entries: Entry[];
@@ -65,6 +66,12 @@ export class Session {
     if (!this.draft) return;
     appendFileSync(this.file, this.entries.map((record) => JSON.stringify(record)).join("\n") + "\n", { flag: "wx", mode: 0o600 });
     this.draft = false;
+  }
+
+  rename(value: string) {
+    const title = value.trim().replace(/\s+/g, " ");
+    if (!title || title.length > 80) throw Error("会话名应为 1 到 80 个字符");
+    this.write({ type: "title", id: this.nextId("t"), title, ts: Date.now() });
   }
 
   appendMessages(messages: Message[], turnId?: string) {

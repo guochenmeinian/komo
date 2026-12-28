@@ -295,7 +295,7 @@ async function codexTurn(proc: CodexProcess, model: string | undefined, turn: Li
       ...(rebuilt && { "langfuse.trace.tags": [...input.tags ?? [], "codex-rebuilt"], "langfuse.trace.metadata.codex_previous_thread": input.resumeCursor }),
     });
     const { turn: started } = await proc.request("turn/start", {
-      threadId: cursor, cwd: input.cwd, input: [{ type: "text", text: prompt, text_elements: [] }],
+      threadId: cursor, cwd: input.cwd, input: [{ type: "text", text: prompt, text_elements: [] }, ...(input.images ?? []).map(({ path }) => ({ type: "localImage", path }))],
       approvalPolicy: input.textOnly ? "never" : "on-request", approvalsReviewer: "user", ...(model && { model }),
       summary: "concise", ...(input.effort && { effort: input.effort }),
       ...(input.fast !== undefined && { serviceTierForTurn: input.fast ? "priority" : "default" }),

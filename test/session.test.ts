@@ -183,3 +183,15 @@ test("侧栏能搜旧会话正文，追加和删除后索引不会过期", async
   store.trash(s.id);
   assert.deepEqual(await searchSessions(store, "指弹"), []);
 });
+
+test("重命名保留会话内容，重开和检索都采用新标题", async () => {
+  const store = newStore(), s = store.create();
+  s.appendMessages([u("讲讲内容"), a("示例")]);
+  const before = store.open(s.id).view().messages;
+  assert.throws(() => s.rename("   "));
+  s.rename("曲谱笔记");
+  s.rename("周末 · 和弦练习");
+  assert.deepEqual(store.open(s.id).view().messages, before);
+  assert.equal((await searchSessions(store, "和弦练习"))[0].title, "周末 · 和弦练习");
+  assert.equal((await searchSessions(store, "曲谱笔记")).length, 0);
+});

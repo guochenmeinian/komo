@@ -26,6 +26,7 @@ import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
 import { memoryTools } from "../memory/tools.js";
 import { driverOf, engineId, type EngineId } from "../shared/engine-id.js";
 import { errText } from "../shared/errors.js";
+import { selectionMarker, studyGuidance, studyImages } from "./study.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
@@ -443,7 +444,7 @@ export class App {
     const mode = this.permissionsFor(session).effectiveMode(o.mode ?? due?.task.target?.mode);
     const receipt = this.turns.accept({ sessionId: session.id, sendId, text, engine, mode, due, origin: o.origin });
     if (receipt.duplicate) return receipt;
-    const admission = this.admitSend(session.id, sendId, engine, mode, !!due || !!o.origin, o.followUp);
+    const admission = this.admitSend(session.id, sendId, engine, mode, !!due || !!o.origin, text.includes(selectionMarker) ? "queue" : o.followUp);
     if (admission.action === "steer") this.steerInto(this.live!, sendId, text);
     else this.inbox.poke();
     return { ...receipt, admission: admission.action };
@@ -796,8 +797,11 @@ export class App {
           case "turn.completed": completed.resolve(e); break;
         }
       });
+      const study = this.channel === "desktop" && kind === "user" && user.includes(selectionMarker);
+      const images = study ? await studyImages(this.dataDir, session.id, user) : [];
       const started = await adapter.sendTurn({
-        threadId: session.id, text: user, system: this.systemFor(session, engineId), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
+        ...(images.length && { images }),
+        threadId: session.id, text: user, system: this.systemFor(session, engineId) + (study ? "\n" + studyGuidance : ""), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
         context: turnContext({ now: new Date(), memory: this.injector.next(), skills: this.skillInjector.next(), open: this.music?.open(session.id), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
         traceSession: this.sessionKey,

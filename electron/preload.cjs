@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("komo", {
     ipcRenderer.send("komo:subscribe");
   },
   platform: process.platform,
+  reading: active => ipcRenderer.send("komo:reading", active),
   send: (text, sessionId, sendId) => ipcRenderer.invoke("komo:send", text, sessionId, sendId),
   cancelSend: (sendId, sessionId) => ipcRenderer.invoke("komo:cancelSend", sendId, sessionId),
   review: (turnId, sessionId) => ipcRenderer.invoke("komo:review", turnId, sessionId),
@@ -18,6 +19,7 @@ contextBridge.exposeInMainWorld("komo", {
   stop: (sessionId, turnId) => ipcRenderer.invoke("komo:stop", sessionId, turnId),
   newSession: () => ipcRenderer.invoke("komo:newSession"),
   openSession: (id) => ipcRenderer.invoke("komo:openSession", id),
+  renameSession: (id, title) => ipcRenderer.invoke("komo:renameSession", id, title),
   trashSession: (id) => ipcRenderer.invoke("komo:trashSession", id),
   restoreSession: (id) => ipcRenderer.invoke("komo:restoreSession", id),
   compact: (sessionId) => ipcRenderer.invoke("komo:compact", sessionId),

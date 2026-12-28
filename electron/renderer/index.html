@@ -74,7 +74,8 @@
         <button id="readerSide" class="icon-btn" title="资料库" aria-label="资料库"><i data-icon="rail" data-size="16"></i></button>
         <button id="prevPage" aria-label="上一页">‹</button><span id="pageCount"></span><button id="nextPage" aria-label="下一页">›</button>
         <select id="trackSelect" aria-label="音轨" hidden></select>
-        <button id="zoomOut" aria-label="缩小">−</button><button id="zoomLevel" title="适应宽度">100%</button><button id="zoomIn" aria-label="放大">+</button>
+        <button id="zoomOut" aria-label="缩小谱面" title="缩小谱面 (⌘−)" aria-label="缩小">−</button><button id="zoomLevel" title="适应宽度 (⌘0)">100%</button><button id="zoomIn" aria-label="放大谱面" title="放大谱面 (⌘+)" aria-label="放大">+</button>
+        <button id="logStudy" type="button" disabled>打卡</button>
         <button id="readerAsk" title="⌘E">问 Komo</button>
       </header>
       <div id="paper" tabindex="0"></div>
@@ -220,6 +221,7 @@
             </div>
           </div>
         </form>
+        <button id="resumeStudy" type="button" hidden></button>
         <div class="music-actions">
           <button id="homeScore" type="button"><i data-icon="music" data-size="15"></i>打开曲谱或 PDF</button>
           <button id="homeVideo" type="button"><i data-icon="play" data-size="15"></i>从视频扒谱</button>
@@ -301,5 +303,15 @@
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="./app.js"></script>
+  <div id="sessionMenu" class="menu" role="menu" hidden>
+    <button id="renameSession" role="menuitem" type="button">重命名</button>
+  </div>
+  <dialog id="renameDialog" aria-labelledby="renameTitle">
+    <form id="renameForm">
+      <label id="renameTitle" for="renameInput">重命名会话</label>
+      <input id="renameInput" maxlength="80" required autocomplete="off">
+      <div><button id="cancelRename" type="button">取消</button><button class="save-name" type="submit">保存</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -66,7 +66,7 @@ export class Studio extends EventEmitter {
   get(id: string) { return this.songs.get(id); }
   list() {
     return [...this.songs.values()].sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice }) => ({ id, title, createdAt, duration, sessionId, playbackOnly: tab.state === "skipped", practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
+      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice, source }) => ({ id, title, createdAt, duration, sessionId, sourceKind: source.kind, playbackOnly: tab.state === "skipped", practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
   }
   view(id: string) {
     const song = this.songs.get(id);

@@ -31,6 +31,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   function release() {
     ++generation;
     clearTimeout(timer);
+    $("logStudy").disabled = true;
     selectedText = "";
     painting?.cancel();
     task?.destroy().catch(() => {});
@@ -43,11 +44,14 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   }
   function fail(error, version) {
     if (version !== generation) return;
+    $("logStudy").disabled = true;
+    text = "";
     paper.replaceChildren(el("p", "read-error", error.message || "无法打开文件"));
     hint("可切换标签或重新选择文件");
   }
   async function open(next) {
     release();
+    window.komo.reading(!!next);
     if (!next) return;
     item = next;
     const version = generation;
@@ -98,6 +102,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   function paint() {
     if (!item || !(pdf || lines || blocks)) return;
     const version = ++generation;
+    $("logStudy").disabled = true;
     selectedText = "";
     painting?.cancel();
     text = "";
@@ -141,19 +146,21 @@ export function createReader({ $, el, ask, changed, focusChat }) {
         hint("点选小节，向 Komo 提问 · alphaTab.net");
       } catch (error) { fail(error, version); }
     }
+    $("logStudy").disabled = !text.trim();
     paper.scrollTop = item.scroll || 0;
   }
   async function drawPDF(number, version) {
     const page = await pdf.getPage(number);
     if (version !== generation) return;
     const unit = page.getViewport({ scale: 1 });
-    const scale = Math.min((paper.clientWidth - 42) * item.zoom / unit.width, 3500 / Math.max(unit.width, unit.height));
+    const scale = Math.max(1, paper.clientWidth - 28) * item.zoom / unit.width;
     const ratio = Math.min(devicePixelRatio, 2, 4096 / (Math.max(unit.width, unit.height) * scale));
     const viewport = page.getViewport({ scale: scale * ratio });
     const surface = el("div", "pdf-surface"), image = el("canvas"), box = el("div", "pdf-box");
     image.width = viewport.width;
     image.height = viewport.height;
     image.style.width = viewport.width / ratio + "px";
+    image.style.height = viewport.height / ratio + "px";
     box.hidden = true;
     surface.append(image, box);
     paper.replaceChildren(surface);
@@ -162,6 +169,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     await render.promise;
     if (generation !== version) return;
     canvas = image;
+    $("logStudy").disabled = false;
     const point = e => {
       const r = image.getBoundingClientRect(), clamp = n => Math.min(1, Math.max(0, n));
       return [clamp((e.clientX-r.x)/r.width), clamp((e.clientY-r.y)/r.height)];
@@ -216,7 +224,11 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   $("prevPage").onclick = () => turn(item.page-1);
   $("nextPage").onclick = () => turn(item.page+1);
   for (const [id, delta] of [["zoomOut",-.2],["zoomIn",.2],["zoomLevel",0]]) $(id).onclick = () => {
-    item.zoom = delta ? Math.min(3, Math.max(.5, (item.zoom || 1)+delta)) : 1;
+    if (!item || !(pdf || lines || blocks)) return;
+    const previous = item.zoom || 1;
+    item.zoom = delta ? Math.min(3, Math.max(.5, Math.round((previous+delta)*10)/10)) : 1;
+    if (item.zoom === previous) return;
+    if (pdf) item.scroll = paper.scrollTop * item.zoom / previous;
     paint();
   };
   $("readerAsk").onclick = focusChat;

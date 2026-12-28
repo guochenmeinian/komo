@@ -45,7 +45,7 @@ export const piDriver: ProviderDriver<PiConfig> = {
             let prompted = false;
             const names = new Map<string, string>();
             const r = await runTurn({
-              brain: brainFor(input.model), system: input.system, history: piHistory(input.history), user: input.text, context: input.context,
+              brain: brainFor(input.model), system: input.system, history: piHistory(input.history), user: input.text, images: input.images, context: input.context,
               tools: [...native, ...agents], maxSteps, effort: input.effort, sessionId: input.traceSession, metadata: input.metadata, tags: input.tags,
               signal: turn.signal,
               permit: async (tool, args, itemId) => {

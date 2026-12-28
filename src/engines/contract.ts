@@ -82,6 +82,7 @@ export interface SendTurnInput {
   fast?: boolean;
   /** komo 会话里已有的消息：Pi 接着跑；外部引擎没有续接编号时取最近几条当背景 */
   history: Message[];
+  images?: { path: string; data: string }[];
   resumeCursor?: string;
   cwd: string;
   /** 这一轮的权限上限；request.opened 由 App 按它放行 */

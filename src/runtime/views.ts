@@ -28,6 +28,7 @@ function project(store: SessionStore, file: FileInfo, current?: Session): Projec
   const messages: Conversation["messages"] = [];
   let title = "";
   for (const e of s.entries) {
+    if (e.type === "title") { title = e.title; continue; }
     if (e.type !== "message" || !["user", "assistant"].includes(e.message.role)) continue;
     const c = e.message.content;
     const text = stripContext(typeof c === "string" ? c : c.map((x) => x.type === "text" ? x.text : "").join("\n")).trim();

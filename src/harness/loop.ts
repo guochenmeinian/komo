@@ -36,6 +36,7 @@ export interface TurnInput {
   system: string;
   history: Message[];
   user: string;
+  images?: { data: string }[];
   context?: string;
   tools: ToolDef[];
   maxSteps?: number;
@@ -144,11 +145,24 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
     "langfuse.observation.input": json([{ role: "system", content: input.system }, ...messages], 60_000),
   }, async (span) => {
     let m: AssistantMessage | undefined;
+    // Attach only to this turn and only on the wire, after trace serialization.
+    let request = messages;
+    if (input.images?.length) {
+      if (!brain.model.input.includes("image")) throw Error("当前模型不支持读图，请切换到支持图片的模型");
+      const index = input.history.length;
+      const user = messages[index];
+      if (user.role !== "user" || typeof user.content !== "string") throw Error("未找到谱面对应的问题");
+      request = messages.slice();
+      request[index] = { ...user, content: [
+        { type: "text", text: user.content },
+        ...input.images.map(({ data }) => ({ type: "image" as const, mimeType: "image/png", data })),
+      ] };
+    }
     for (let attempt = 1; !m; attempt++) {
       const stalled = new AbortController();
       const timer = setTimeout(() => stalled.abort(), FIRST_EVENT_MS);
       const signal = input.signal ? AbortSignal.any([input.signal, stalled.signal]) : stalled.signal;
-      const s = streamBrain(brain, { systemPrompt: input.system, messages, tools: piTools }, { effort: input.effort, signal });
+      const s = streamBrain(brain, { systemPrompt: input.system, messages: request, tools: piTools }, { effort: input.effort, signal });
       let first = true, commentary = false;
       for await (const e of s) {
         if (e.type !== "start") clearTimeout(timer);

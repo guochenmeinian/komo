@@ -71,6 +71,10 @@ export function desktopActions(app: App, conversations: Conversations) {
       turnId === undefined ? undefined : string(turnId, "执行编号")),
     newSession: () => conversations.newSession(),
     openSession: (id: unknown) => conversations.openSession(string(id, "会话编号")),
+    renameSession(id: unknown, title: unknown) {
+      app.getSession(string(id, "会话编号")).rename(string(title, "会话名"));
+      app.refresh();
+    },
     trashSession: (id: unknown) => conversations.trashSession(string(id, "会话编号")),
     restoreSession: (id: unknown) => conversations.restoreSession(string(id, "会话编号")),
     promptView: (sessionId: unknown) => app.promptView(app.getSession(string(sessionId, "会话编号"))),

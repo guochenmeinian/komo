@@ -93,7 +93,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     all = list;
     // Segment completions update the score, not the library rows. Keep the
     // current DOM (including a pointer-down row) until its contents change.
-    const key = JSON.stringify(list.map(s => [s.id, s.title, s.duration, s.busy, s.failed, s.practice, s.playbackOnly]));
+    const key = JSON.stringify(list.map(s => [s.id, s.title, s.duration, s.busy, s.failed, s.practice, s.sourceKind, s.playbackOnly]));
     if (key === libraryKey) return;
     libraryKey = key;
     workspace.prune(new Set(all.map(s => s.id)));
@@ -114,7 +114,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       const entry = el("div", "session-entry"), row = el("button", s.id === current ? "row on" : "row"), name = el("div", "row-text");
       row.type = "button"; row.title = s.title; row.onclick = () => open(s.id);
       name.append(el("div", "row-name", s.title));
-      row.append(name, s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)));
+      const source = icon(s.sourceKind === "youtube" ? "globe" : "music", 14);
+      source.setAttribute("aria-label", s.sourceKind === "youtube" ? "YouTube" : "本地视频");
+      row.append(source, name, s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)));
       const trash = el("button", "session-trash");
       trash.type = "button"; trash.title = "删除"; trash.setAttribute("aria-label", `删除 ${s.title}`); trash.append(icon("trash", 15));
       trash.onclick = () => run("songRemove", s.id);

@@ -21,7 +21,48 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   function save() {
     if (session) localStorage.setItem(storageKey(session), JSON.stringify(tabs));
   }
+  const today = () => new Date().toLocaleDateString("sv-SE");
+  const place = t => t.bar ? "第 " + t.bar + " 小节" : "第 " + (t.page || 1) + " 页" + (t.rect ? "选区" : "");
+  function practiceLinks() {
+    const latest = docs.filter(d => d.practice).sort((a,b) => b.practice.at - a.practice.at)[0];
+    const resume = $("resumeStudy");
+    resume.hidden = !latest;
+    if (latest) {
+      resume.textContent = "接着练　" + latest.name + " · " + place(latest.practice.position);
+      resume.onclick = () => {
+        const tab = tabs.find(t => t.key === latest.key);
+        const position = structuredClone(latest.practice.position);
+        if (!tab) add({ key:latest.key, path:latest.path, name:latest.name, ...position });
+        else {
+          Object.assign(tab, position);
+          if (active !== tab) activate(tab);
+          else reader.open(tab);
+        }
+      };
+    }
+    const log = $("logStudy");
+    const record = docs.find(d => d.key === active?.key)?.practice;
+    log.textContent = record?.days.includes(today()) ? "已打卡 ✓" : "打卡";
+    log.title = "记录当前练习位置，每天计一次" + (record ? " · 已练 " + record.days.length + " 天" : "");
+  }
+  $("logStudy").onclick = () => {
+    if (!isDoc()) return;
+    const {key, path, name, page, rect, bar, track, zoom, scroll} = active;
+    const previous = docs.find(d => d.key === key)?.practice;
+    const days = [...new Set([...(previous?.days || []), today()])];
+    const practice = { at:Date.now(), days, position:{page, rect:rect || null, bar:bar || null, track:track || 0, zoom, scroll:scroll || 0} };
+    const remember = value => {
+      docs = [{key, path, name, practice:value}, ...docs.filter(d => d.key !== key)].slice(0,100);
+      localStorage.setItem(documentsKey, JSON.stringify(docs));
+      library();
+    };
+    remember(practice);
+    toast("已记录 " + place(active) + " · 累计 " + days.length + " 天", {
+      label:"撤销", run:() => { if (docs.find(d => d.key === key)?.practice === practice) remember(previous); }
+    });
+  };
   function references() {
+    practiceLinks();
     const host = $("studyContext");
     host.replaceChildren();
     if (isDoc()) {
@@ -148,18 +189,20 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   }
   function documentTab(file, where = session, focus = true) {
     const tab = { key:file.path, path:file.path, name:file.name || file.path.split(/[\\/]/).at(-1) };
-    docs = [tab, ...docs.filter(d => d.key !== tab.key)].slice(0, 100);
+    const existing = docs.find(d => d.key === tab.key);
+    docs = [{...tab, practice:existing?.practice}, ...docs.filter(d => d.key !== tab.key)].slice(0, 100);
     localStorage.setItem(documentsKey, JSON.stringify(docs));
     library();
     add({...tab}, where, focus);
   }
   function library() {
+    practiceLinks();
     const q = $("search").value.trim().toLowerCase();
     $("library").hidden = !q && $("toggleLibrary").getAttribute("aria-expanded") !== "true";
     $("documents").replaceChildren(...docs.filter(d => d.name.toLowerCase().includes(q)).map(d => {
       const row = el("button", "row");
       row.append(icon("file", 14), el("span", "row-name", d.name));
-      row.title = d.name;
+      row.title = d.name + (d.practice ? " · 上次练到" + place(d.practice.position) : "");
       row.onclick = () => documentTab(d);
       const entry = el("div", "session-entry"), forget = el("button", "session-trash");
       forget.title = "从资料库移除，保留文件和对话";

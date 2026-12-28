@@ -105,7 +105,7 @@ export function brainFrom({ baseUrl, apiKey, model: id }: LlmConfig): Brain {
     id: "llm", name: "llm", baseUrl,
     auth: { apiKey: { name: "LLM API key", resolve: async () => ({ auth: { apiKey }, source: "komo settings" }) } },
     models: [{
-      id, name: id, api: "openai-completions", provider: "llm", baseUrl, reasoning: false, input: ["text"],
+      id, name: id, api: "openai-completions", provider: "llm", baseUrl, reasoning: false, input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: contextWindowFor(id), maxTokens: 16_384,
       compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStore: false },
     }],

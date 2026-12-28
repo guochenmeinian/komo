@@ -47,3 +47,21 @@ test("只有过程说明时不丢；网关没有 Responses 接口就退回普通
   });
   await withGateway(null, async (sent) => { await askBrain(brain("qwen3"), "s", "q"); assert.match(sent[0].path, /completions$/); });
 });
+
+test("谱面图片送入实际请求，历史和本轮记录只存文本", async () => {
+  for (const responses of [() => [["final_answer","ok"]] as [string,string][], null]) {
+    await withGateway(responses, async sent => {
+      const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+lm6kAAAAASUVORK5CYII=";
+      const result = await runTurn({ brain: brain(), system:"读谱", user:"讲讲内容", images:[{data}],
+        history:[{role:"user", content:"过去的问题", timestamp: 1}], tools:[] });
+      for (const {body} of sent) {
+        const last = (body.input ?? body.messages).at(-1);
+        assert.equal(last.role, "user");
+        assert.match(JSON.stringify(last.content), /讲讲内容/);
+        assert.ok(JSON.stringify(last.content).includes("data:image/png;base64," + data));
+      }
+      assert.ok(sent.length);
+      assert.ok(!JSON.stringify(result.messages).includes(data));
+    });
+  }
+});

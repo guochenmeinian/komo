@@ -58,6 +58,7 @@ if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", join(ap
 let win;
 let runtime;
 let subscribed = false;
+let reading = false;
 let running = false;
 let quitting = false;
 let notifications = false;
@@ -207,6 +208,9 @@ function wireRuntime() {
     });
   }
 
+  ipcMain.on("komo:reading", (event, active) => {
+    if (fromDesktop(event)) reading = active === true;
+  });
   ipcMain.on("komo:subscribe", (event) => {
     if (!fromDesktop(event)) return;
     subscribed = true;
@@ -263,6 +267,11 @@ function createWindow() {
   window.on("closed", () => { win = undefined; subscribed = false; });
 
   const page = window.webContents;
+  page.on("before-input-event", (event, input) => {
+    if (!reading || input.type !== "keyDown" || input.alt || !(isMac ? input.meta : input.control)) return;
+    const action = zoomKeys.get(input.key) ?? zoomKeys.get(input.code);
+    if (action) { event.preventDefault(); zoom(action); }
+  });
   // Explicit renderer reload only. Saving a file must never steal focus or stop a turn.
   if (process.argv.includes("--komo-dev")) {
     page.on("before-input-event", (event, input) => {
@@ -274,7 +283,7 @@ function createWindow() {
     });
   }
   page.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) subscribed = false;
+    if (details.isMainFrame && !details.isSameDocument) { subscribed = false; reading = false; }
   });
   page.on("will-navigate", (event) => event.preventDefault());
   page.setWindowOpenHandler(({ url }) => {
@@ -330,6 +339,14 @@ async function bringSongs() {
   await rename(`${to}.part`, to);
 }
 
+const zoomKeys = new Map([["+", "zoomIn"], ["=", "zoomIn"], ["Equal", "zoomIn"], ["-", "zoomOut"], ["Minus", "zoomOut"], ["0", "zoomLevel"]]);
+function zoom(action) {
+  if (!win || win.isDestroyed()) return;
+  const page = win.webContents;
+  if (reading) page.send("komo:update", { readerZoom: action });
+  else page.zoomLevel = action === "zoomLevel" ? 0 : page.zoomLevel + (action === "zoomIn" ? 1 : -1);
+}
+
 async function start() {
   await app.whenReady();
   protocol.handle("komo", serveAsset);
@@ -337,7 +354,10 @@ async function start() {
     app.dock.setIcon(appIcon);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: "appMenu" }, { role: "editMenu" },
-      { label: "显示", submenu: [{ role: "togglefullscreen" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
+      { label: "显示", submenu: [{ role: "togglefullscreen" },
+        { label: "实际大小", accelerator: "Cmd+0", click: () => zoom("zoomLevel") },
+        { label: "放大", accelerator: "Cmd+Plus", click: () => zoom("zoomIn") },
+        { label: "缩小", accelerator: "Cmd+-", click: () => zoom("zoomOut") }] },
       { role: "windowMenu" },
     ]));
   } else {
