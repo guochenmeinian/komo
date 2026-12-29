@@ -37,7 +37,6 @@ export interface ScheduleRule {
 }
 
 export interface Task {
-  practiceSongId?: string;
   id: string;
   name: string;
   /** 每次运行的完整指令 */
@@ -251,14 +250,13 @@ export class Scheduler {
 
   find(id: string): Task { this.reload(); return this.get(id); }
 
-  create(input: { practiceSongId?: string; name: string; prompt: string; when: Task["when"]; schedule?: ScheduleRule; checkBack?: boolean; target?: TaskTarget }, now = new Date()): Task {
+  create(input: { name: string; prompt: string; when: Task["when"]; schedule?: ScheduleRule; checkBack?: boolean; target?: TaskTarget }, now = new Date()): Task {
     this.reload();
     if (!input.prompt.trim()) throw new Error("instructions are required");
     if (input.when === "schedule" && !input.schedule) throw new Error("when=schedule needs schedule. For a one-time delay use check_back with delay_seconds and note.");
     const next = input.when === "schedule" ? nextRun(input.schedule!, now, this.timeZone) : null;
     if (input.when === "schedule" && !next) throw new Error("that time has already passed");
     const task: Task = {
-      ...(input.practiceSongId && { practiceSongId: input.practiceSongId }),
       id: this.nextId("t"), name: input.name.trim().slice(0, 80) || input.prompt.slice(0, 40), prompt: input.prompt.trim(), when: input.when,
       ...(input.schedule && { schedule: input.schedule }), enabled: true, next: next?.toISOString() ?? null, created: now.toISOString(), runs: 0, fires: [],
       ...(input.when === "webhook" && { secret: randomBytes(16).toString("hex") }), ...(input.checkBack && { checkBack: true }), ...(input.target && { target: input.target }),

@@ -9,6 +9,7 @@ test("桌面资源清单包含阅读器及全部界面模块，不暴露预加�
   for (const name of readdirSync(new URL("../electron/renderer/", import.meta.url))) {
     if (/\.(js|css)$/.test(name)) assert.ok(assets.has("/" + name), name);
   }
+  for (const name of ["decode/jbig2_nowasm_fallback.js", "decode/openjpeg_nowasm_fallback.js", "cmaps/UniGB-UTF16-H.bcmap", "fonts/LiberationSans-Regular.ttf"]) assert.ok(assets.has("/pdf/" + name), name);
   assert.equal(assets.has("/preload.cjs"), false);
   assert.equal(assets.has("/main.mjs"), false);
 });

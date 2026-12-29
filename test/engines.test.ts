@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { App } from "../src/runtime/app.js";
@@ -8,6 +8,7 @@ import type { AppEvent } from "../src/runtime/events.js";
 import { Conversations } from "../src/surfaces/conversations.js";
 import { desktopActions } from "../src/surfaces/desktop/runtime.js";
 import { createEngines } from "../src/engines/index.js";
+import { prepareCodexHome } from "../src/engines/codex-home.js";
 import { SessionStore } from "../src/runtime/session.js";
 import { fakeEngine } from "./fake-engine.js";
 
@@ -28,6 +29,9 @@ const send = (row) => console.log(JSON.stringify(row));
 const notify = (method, params = {}) => send({ method, params: { threadId: session, turnId: turn, ...params } });
 const requestApproval = () => {
   if (codex) {
+    const own = { id: "own", type: "mcpToolCall", server: "komo", tool: "song_read", arguments: { from_bar: 1 } };
+    notify("item/started", { item: { ...own, status: "inProgress" } });
+    notify("item/completed", { item: { ...own, status: "completed", result: { content: [{ type: "text", text: "1 | C | 1:1/3" }] } } });
     notify("item/started", { item: { id: "change", type: "fileChange", status: "inProgress", changes: [{ path: "handoff.md", kind: { type: "add" }, diff: "+检查回滚工单" }] } });
     send({ id: "approval-1", method: "item/fileChange/requestApproval", params: { threadId: session, turnId: turn, itemId: "change" } });
   } else {
@@ -125,7 +129,12 @@ test("Codex 和 Claude Code 共享 Komo 的审批和历史，重开后分别续�
       assert.deepEqual(records[0].sendIds, [receipt.sendId]);
       assert.equal(records.find((row) => row.type === "approval_done")?.answer, "y");
       assert.equal(records.at(-1)?.type, "completed");
-      assert.deepEqual(app.history().map((item) => item.role === "tool" ? item.ok : item.text), ["写入发布交接单", true, "交接已完成。"]);
+      assert.deepEqual(app.history().map((item) => item.role === "tool" ? item.ok : item.text), ["写入发布交接单", ...(engine === "codex" ? [true] : []), true, "交接已完成。"]);
+      if (engine === "codex") {
+        const own = events.find((e) => e.type === "tool_start" && /song_read$/.test(e.name)) as { id: string };
+        assert.ok(events.some((e) => e.type === "tool_running" && e.id === own.id), "Komo 的工具开始就报在跑");
+        assert.equal((events.find((e) => e.type === "tool_end" && e.id === own.id) as { output: string }).output, "1 | C | 1:1/3");
+      }
       assert.equal(events.some((event) => event.type === "text" && event.delta.includes("WRONG THREAD")), false);
       assert.equal(app.pendingApprovals.length, 0);
       assert.equal(app.session.execution?.engine, engine);
@@ -135,7 +144,7 @@ test("Codex 和 Claude Code 共享 Komo 的审批和历史，重开后分别续�
       const restarted = new App({ ...options, session: stored });
       restarted.on((event) => { if (event.type === "approval") restarted.answer(event.id, "n"); });
       await restarted.turn("再确认一下发布交接单", "user", 1);
-      assert.deepEqual(restarted.history().slice(-3).map((item) => item.role === "tool" ? item.ok : item.text), ["再确认一下发布交接单", false, "写入被拒绝。"]);
+      assert.deepEqual(restarted.history().slice(engine === "codex" ? -4 : -3).map((item) => item.role === "tool" ? item.ok : item.text), ["再确认一下发布交接单", ...(engine === "codex" ? [true] : []), false, "写入被拒绝。"]);
       const wire = readFileSync(join(root, "wire.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
       assert.ok(wire.every((row) => !row.leaked));
       const token = /^[0-9a-f]{64}$/;
@@ -145,10 +154,12 @@ test("Codex 和 Claude Code 共享 Komo 的审批和历史，重开后分别续�
         assert.deepEqual(config.map((arg: string) => arg.split("=")[0]), ["mcp_servers.komo.command", "mcp_servers.komo.args", "mcp_servers.komo.env_vars",
           "mcp_servers.komo.default_tools_approval_mode", "mcp_servers.komo.tool_timeout_sec"]);
         assert.match(config[2], /KOMO_AGENTS_TOKEN/);
+        assert.ok(wire.every((row) => row.args.includes("features.memories=false")), "Codex 自带的记忆要关掉");
         assert.match(wire[0].agentsToken, token);
         assert.match(wire[0].args.find((arg: string) => arg.startsWith("shell_environment_policy.exclude=")), /KOMO_AGENTS_TOKEN/);
       } else {
         assert.equal(wire[0].agentsToken, undefined);
+        assert.equal(JSON.parse(wire[0].args[wire[0].args.indexOf("--settings") + 1]).autoMemoryEnabled, false);
         assert.match(wire[0].mcp.mcpServers.komo.env.KOMO_AGENTS_TOKEN, token);
         assert.ok(wire[0].mcp.mcpServers.komo.args[0].endsWith("mcp-proxy.mjs"));
       }
@@ -181,6 +192,9 @@ test("排队中的会话锁定执行引擎，空闲会话可切换且重启时�
   conversations.openSession(first);
   assert.equal(conversations.snapshot().engine, "pi");
   assert.equal(conversations.snapshot().engines.find((e) => e.id === "claude")?.available, false);
+  app.getSession(another).appendMessages([{ role: "user", content: "开始了", timestamp: Date.now() }]);
+  assert.throws(() => conversations.setEngine("pi", another), /新开一个对话/);
+  conversations.setEngine("codex", another);
   conversations.dispose();
 });
 
@@ -288,4 +302,15 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   const end = events.find((e) => e.type === "turn_end");
   assert.ok(end?.type === "turn_end" && end.stop === "error");
   assert.match(end.error!, /检查代理或网络.*workspace routing discovery failed/);
+});
+
+test("komo 的 CODEX_HOME 不带用户个人的 Codex 记忆，以前链过的也断开，原目录不动", () => {
+  const shared = mkdtempSync(join(scratch, "shared-")), own = mkdtempSync(join(scratch, "own-"));
+  for (const name of ["memories", "memories_v2", "plugins"]) mkdirSync(join(shared, name));
+  writeFileSync(join(shared, "memories_v2", "note.md"), "个人记忆");
+  writeFileSync(join(shared, "config.toml"), "");
+  symlinkSync(join(shared, "memories_v2"), join(own, "memories_v2"));
+  prepareCodexHome(own, shared);
+  assert.deepEqual(readdirSync(own).sort(), ["config.toml", "plugins"]);
+  assert.equal(readFileSync(join(shared, "memories_v2", "note.md"), "utf8"), "个人记忆");
 });

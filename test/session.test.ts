@@ -1,4 +1,5 @@
-import { searchSessions } from "../src/runtime/views.js";
+import { opening } from "../src/runtime/title.js";
+import { history, searchSessions } from "../src/runtime/views.js";
 /** v2：会话存盘、可变段、折叠。模型用 faux，会话文件写在 test/.tmp-*（跑完删掉）。 */
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -194,4 +195,22 @@ test("重命名保留会话内容，重开和检索都采用新标题", async ()
   assert.deepEqual(store.open(s.id).view().messages, before);
   assert.equal((await searchSessions(store, "和弦练习"))[0].title, "周末 · 和弦练习");
   assert.equal((await searchSessions(store, "曲谱笔记")).length, 0);
+});
+
+test("重试过的中断轮次不再显示，跑过工具的仍留给模型", () => {
+  const store = newStore(), s = store.create();
+  s.appendMessages([u("讲讲内容")], "t1");
+  s.appendMessages([u("改一下文件"), { role: "toolResult", toolCallId: "x", toolName: "edit", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 1 }], "t2");
+  s.retried("t1"); s.retried("t2");
+  s.appendMessages([u("讲讲内容"), a("好")], "t3");
+  const again = store.open(s.id);
+  assert.deepEqual(history(again).map((h) => h.role), ["user", "assistant"]);
+  assert.equal(again.view().messages.length, 4);
+  assert.equal(again.messageCount, 5);
+});
+
+test("没起名的会话用第一句话当标题，不留半截句子", () => {
+  assert.equal(opening("写一段 solo，写进吉他谱。风格：摇滚。难度：有挑战。"), "写一段 solo，写进吉他谱");
+  assert.equal(opening("F 和弦老是按不响，帮我看看怎么练才能按响它"), "F 和弦老是按不响，帮我看看怎…");
+  assert.equal(opening("怎么练？"), "怎么练");
 });

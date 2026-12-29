@@ -30,11 +30,15 @@ export interface McpServerConfig {
 export type LlmSettings = EndpointConfig & { model: string };
 
 export interface DesktopSettingsData {
+  memoryProvider?: "api" | "codex";
   llm?: LlmSettings;
+  profile?: {name:string; about:string; style:string};
   instances?: InstanceMap;
   hidden?: string[];
   mcpServers?: Record<string, McpServerConfig>;
   workspace?: string;
+  /** 侧栏打开的工作区文件夹 */
+  folder?: string;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -60,10 +64,13 @@ export class DesktopSettings {
       if (record(raw)) {
         this.data = {
           llm: readLlm(raw.llm),
+          memoryProvider: raw.memoryProvider === "api" || raw.memoryProvider === "codex" ? raw.memoryProvider : undefined,
+          profile: record(raw.profile) ? { name:String(raw.profile.name ?? "").slice(0,60), about:String(raw.profile.about ?? "").slice(0,600), style:String(raw.profile.style ?? "").slice(0,400) } : undefined,
           instances: readInstances(raw.instances),
           hidden: Array.isArray(raw.hidden) ? raw.hidden.filter((id): id is string => typeof id === "string") : [],
           mcpServers: record(raw.mcpServers) ? raw.mcpServers as Record<string, McpServerConfig> : {},
           ...(typeof raw.workspace === "string" && { workspace: raw.workspace }),
+          ...(typeof raw.folder === "string" && { folder: raw.folder }),
         };
       }
     } catch (error) {
@@ -71,6 +78,7 @@ export class DesktopSettings {
     }
   }
 
+  get profile() { return this.data.profile; }
   get llm() { return this.data.llm; }
   get instances(): InstanceMap { return this.data.instances ?? {}; }
   get hidden() { return this.data.hidden ?? []; }

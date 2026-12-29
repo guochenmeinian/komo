@@ -1,8 +1,9 @@
 /** 从会话文件算出来的、只读的几种样子：左侧会话列表、可搜索的对话、一段对话的显示条目 */
+import { opening } from "./title.js";
 import type { Message } from "@earendil-works/pi-ai";
 import { stripContext } from "../harness/context.js";
 import { SUMMARY_HEADER } from "../harness/history.js";
-import type { Conversation } from "../memory/recall.js";
+export interface Conversation { id: string; messages: { id: string; ts: number; role: string; text: string }[] }
 import type { HistoryItem } from "./events.js";
 import type { Session, SessionStore } from "./session.js";
 
@@ -38,7 +39,7 @@ function project(store: SessionStore, file: FileInfo, current?: Session): Projec
     const t = text.replace(/^\[now: [^\]\n]*\]\s*/, "").trim();
     const brief = /^\[assignment (\S+) from conversation [^\]]*\]\n(.*)/.exec(t);
     if (brief) title = `委派 ${brief[1]} · ${brief[2]}`.slice(0, 40);
-    else if (!isAutomatedText(t) && !t.startsWith(SUMMARY_HEADER)) title = t.split("\n")[0].slice(0, 40);
+    else if (!isAutomatedText(t) && !t.startsWith(SUMMARY_HEADER)) title = opening(t);
   }
   const summary = { id, mtime: mtime.getTime(), title, messages: s.messageCount };
   const result = { revision, summary, conversation: { id, messages } };
@@ -107,7 +108,9 @@ export async function searchSessions(store: SessionStore, query: string, signal?
 export function history(session: Session): HistoryItem[] {
   const out: HistoryItem[] = [];
   const results = new Map<string, { ok: boolean; output: string }>();
-  const msgs: Message[] = session.view().messages;
+  const view = session.view(), replaced = session.replacedTurns();
+  const msgs: Message[] = [...view.messages.slice(0, view.messages.length - view.kept.length),
+    ...view.kept.filter((e) => !e.turnId || !replaced.has(e.turnId)).map((e) => e.message)];
   for (const m of msgs) {
     if (m.role === "toolResult") results.set(m.toolCallId, { ok: !m.isError, output: m.content.map((c) => (c.type === "text" ? c.text : "")).join("") });
   }

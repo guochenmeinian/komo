@@ -57,7 +57,7 @@ test("一轮：事件顺序、会话落盘、history 把工具调用和结果配
   app.inbox.close();
   await running;
 
-  const types = events.map((e) => e.type).filter((t) => t !== "text" && t !== "status" && t !== "compact");
+  const types = events.map((e) => e.type).filter((t) => t !== "text" && t !== "status");
   assert.deepEqual(types, ["input", "turn_start", "tool_start", "tool_running", "tool_end", "turn_end", "state"]);
   const end = events.find((e) => e.type === "tool_end");
   assert.deepEqual(end && end.type === "tool_end" && [end.args, end.output], [{ text: "买牛奶" }, "saved: 买牛奶"]);
@@ -96,11 +96,10 @@ test("权限确认：ask 模式下发 approval 事件，界面 answer 后才执�
   assert.deepEqual(app.history().filter((h) => h.role === "tool").map((h) => h.role === "tool" && h.ok), [true, false]);
 });
 
-test("正在回复时不能换会话或折叠", async () => {
+test("正在回复时不能换会话", async () => {
   const { app } = makeApp();
   app.busy = true;
   assert.throws(() => app.newSession(), /等这一轮结束/);
-  await assert.rejects(app.compactNow(), /等这一轮结束/);
   app.busy = false;
   const before = app.session.id;
   app.newSession();

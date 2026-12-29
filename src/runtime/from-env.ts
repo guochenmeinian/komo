@@ -35,7 +35,7 @@ export async function appFromEnv(channel: Channel, o: {
   const store = new SessionStore();
   const mode = (MODES as string[]).includes(o.mode ?? "") ? (o.mode as Mode) : "auto";
   const app = new App({
-    hindsight: channel === "desktop" ? Hindsight.desktop() : undefined,
+    hindsight: Hindsight.desktop(),
     brain, engines, defaultEngine, root, channel, mode, extraTools: mcp.tools, shell: sandboxAvailable(),
     workspace: process.env.KOMO_FS_ROOT ? validateWorkspace(process.env.KOMO_FS_ROOT, dataDir()) : null,
     extract: process.env.KOMO_MEMORY_EXTRACT !== "0", session: o.session?.(store), draftSessions: o.draftSessions, music: o.music,

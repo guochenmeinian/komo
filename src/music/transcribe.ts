@@ -6,7 +6,7 @@ import { retrack, steady, type Analysis } from "./audio.js";
 import type { Ask, Input } from "./codex.js";
 import { finger } from "./fingering.js";
 import { evidence } from "./harmony.js";
-import { beatAt, nextId, noteName, placeOn, snap, STANDARD, type Note, type Score } from "./score.js";
+import { beatAt, nextId, noteName, placeOn, played, snap, STANDARD, TECHNIQUES, type Note, type Score } from "./score.js";
 
 const num = { type: "number" }, int = { type: "integer" }, str = { type: "string" };
 const obj = (properties: Record<string, object>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -73,13 +73,13 @@ export function alignBar(changes: number[], beatsPerBar: number, firstBeat: numb
 }
 
 export interface Segment { index: number; start: number; end: number; first: number; last: number }
-/** 按起音切段：每段不超过 14 秒、60 个起音，切在音最疏的地方 */
-export function segments(a: Analysis): Segment[] {
+/** 按起音切段：每段不超过 14 秒、60 个起音，切在音最疏的地方。只重扒几小节时用 from、to 圈出起音 */
+export function segments(a: Analysis, from = 0, to = a.onsets.length): Segment[] {
   const out: Segment[] = [];
-  for (let first = 0; first < a.onsets.length;) {
+  for (let first = from; first < to;) {
     let last = first;
-    while (last + 1 < a.onsets.length && a.onsets[last + 1].time - a.onsets[first].time < 14 && last + 1 - first < 60) last++;
-    if (last + 1 < a.onsets.length) {
+    while (last + 1 < to && a.onsets[last + 1].time - a.onsets[first].time < 14 && last + 1 - first < 60) last++;
+    if (last + 1 < to) {
       let cut = last, gap = 0;
       for (let i = first + Math.floor((last - first) * 0.7); i <= last; i++) {
         const g = a.onsets[i + 1].time - a.onsets[i].time;
@@ -104,22 +104,26 @@ export function frameTimes(a: Analysis, seg: Segment, count: number): number[] {
 }
 
 /** beats 用函数取：等模型回答的这段时间里，和弦任务可能已经把拍子改对了 */
-export async function readSegment(ask: Ask, a: Analysis, beats: () => number[], seg: Segment, audio: string, frames: Frame[], signal?: AbortSignal): Promise<Note[]> {
+export async function readSegment(ask: Ask, a: Analysis, beats: () => number[], seg: Segment, audio: string, frames: Frame[], signal?: AbortSignal, note = ""): Promise<Note[]> {
   const schema = obj({ notes: list(obj({
     onset: { ...int, description: "onset number from the table" }, midi: int,
-    string: { ...int, description: "1 = high E, 6 = low E" }, sure: { ...num, description: "0 to 1: how sure you are of pitch and string" },
+    string: { ...int, description: "1 = high E, 6 = low E" },
+    bend: { ...int, description: "semitones the string is bent up from midi: 1 half, 2 full, 3, 4; 0 if not bent" },
+    tech: { ...list({ type: "string", enum: [...TECHNIQUES] }), description: "how the note is played; empty for a plainly picked note" }, sure: { ...num, description: "0 to 1: how sure you are of pitch and string" },
   })),
     readNotation: { type: "boolean", description: "true if the strings were read from tablature shown on screen" },
     hands: list(obj({ frame: { ...int, description: "frame number" }, fret: { ...int, description: "fret under the index finger, capo not subtracted" } })),
   });
-  const table = a.onsets.slice(seg.first, seg.last + 1).map((o, i) => `${seg.first + i} | ${(o.time - seg.start).toFixed(2)} | ${o.strength} | ${o.pitches.map((p) => `${noteName(p.midi)}(${p.midi}):${p.weight}`).join(" ")}`).join("\n");
+  const table = a.onsets.slice(seg.first, seg.last + 1).map((o, i) => `${seg.first + i} | ${(o.time - seg.start).toFixed(2)} | ${o.strength} | ${o.pitches.map((p) => `${noteName(p.midi)}(${p.midi}):${p.weight}`).join(" ")}${o.glides ? ` | ${o.glides.map((g) => `${noteName(g.midi)}${g.by > 0 ? "+" : ""}${g.by}/${g.over}s`).join(" ")}` : ""}`).join("\n");
   const input: Input[] = [
     { type: "text", text: `Write the guitar part of this clip as tablature.
 
-Signal analysis found these onsets. Columns: onset number | seconds in clip | strength | candidate pitches with weight.
+Signal analysis found these onsets. Columns: onset number | seconds in clip | strength | candidate pitches with weight | pitch movement after the onset, only where some was measured.
 ${table}
 
 The onset times are accurate. The candidates are not: they include overtones (often one or two octaves above the real note), strings still ringing from earlier onsets, and other instruments. A real note may be missing. Listen to the clip to decide what the guitar newly plays at each onset. A picked arpeggio usually has one new note per onset; a strum has several. Leave out onsets the guitar does not play, and do not repeat a note that is only ringing on.
+
+Say how each note is played, because the tab must show it. "midi" is always the fretted pitch before any bend. bend: pushed up to a higher pitch on the same string; give the semitones and do not list the reached pitch as another note. release: the bend comes back down. vibrato: the held pitch wavers. slide: the finger slides into the next note on the same string. slide_in, slide_out: a short slide from or to nowhere. legato: a hammer-on or pull-off into the next note on the same string, so that next onset has no pick attack. dead: muted, no pitch. palm: palm mute. harmonic: natural or pinch harmonic. The movement column is measured, in semitones over seconds: a smooth rise of 1 to 2 is usually a bend, a move that lands on the next note a slide. It can also come from another instrument, so confirm by ear, and leave tech empty when you do not hear one.
 
 Only report notes supported by the supplied clip. Do not complete a pattern from memory. If there is no identifiable guitar, return an empty notes array. A cover photo or chord label is not evidence of exact fingering. Set readNotation only for legible tablature aligned with this clip.
 
@@ -127,11 +131,11 @@ Choose strings the way a guitarist would: follow the visible left hand in the fr
 
 In "hands", give the fret of the index finger for every frame where the fretting hand and neck are clear. Count from the nut using the inlays (usually frets 1 or 3, 5, 7, 9, 12, 15, 17); the index finger is the finger nearest the nut. Skip frames you cannot read.
 
-Use a low "sure" when you are guessing.` },
+Use a low "sure" when you are guessing.${note}` },
     { type: "localAudio", path: audio },
     ...frames.flatMap((f, i): Input[] => [{ type: "text", text: `Frame ${i} at ${(f.time - seg.start).toFixed(2)}s in clip:` }, { type: "localImage", path: f.path }]),
   ];
-  const { notes, hands, readNotation } = await ask<{ notes: { onset: number; midi: number; string: number; sure: number }[]; hands?: { frame: number; fret: number }[]; readNotation?: boolean }>({ system: "You are an expert guitar transcriber. Answer from the attached audio, frames and onset table.", input, schema, signal });
+  const { notes, hands, readNotation } = await ask<{ notes: { onset: number; midi: number; string: number; sure: number; bend?: number; tech?: string[] }[]; hands?: { frame: number; fret: number }[]; readNotation?: boolean }>({ system: "You are an expert guitar transcriber. Answer from the attached audio, frames and onset table.", input, schema, signal });
   const positions = (hands ?? []).flatMap((h) => frames[h.frame] && h.fret >= 0 && h.fret <= 20 ? [{ time: frames[h.frame].time, fret: h.fret }] : []);
   const visibleTab = readNotation && frames.length > 0;
   const heard = notes.flatMap((n): Note[] => {
@@ -140,7 +144,7 @@ Use a low "sure" when you are guessing.` },
     if (n.midi < 36 || n.midi > 88) return [];
     const string = n.string >= 1 && n.string <= 6 ? n.string : placeOn({ tuning: STANDARD, capo: 0 }, n.midi, 0) ?? 6;
     const { time } = a.onsets[n.onset];
-    return [{ id: nextId(), time, beat: snap(beatAt(beats(), time)), string, midi: n.midi, sure: Math.max(0, Math.min(visibleTab || positions.some(p => Math.abs(p.time - time) <= 2) ? 1 : .59, n.sure)) }];
+    return [{ id: nextId(), time, beat: snap(beatAt(beats(), time)), string, midi: n.midi, sure: Math.max(0, Math.min(visibleTab || positions.some(p => Math.abs(p.time - time) <= 2) ? 1 : .59, n.sure)), ...played(n) }];
   });
   if (visibleTab) return heard;
   return finger(heard, positions, STANDARD);

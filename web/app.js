@@ -1,6 +1,6 @@
 import { renderSessionTools } from "./session-tools.js";
 import { chartNode, esc, fileCard, hydrate, inRoot, md, parseCsv, shown, tableOf } from "./render.js";
-import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
+import { renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 
 // komo 界面：SSE 收事件，fetch 发操作。布局照 OpenMausBot：左边会话侧栏，中间对话（气泡、收起的工具步骤胶囊、
 // 输入框上方的权限确认），右边"komo 的电脑"（屏幕 / 定时 / 记忆 / 文件 / 工具）。在 Electron 窗口里和浏览器里是同一份。
@@ -326,10 +326,6 @@ function approvalDone(id, answer) {
 }
 
 const SKILL_NOTE = { created: "学会了", updated: "更新了技能", deleted: "删掉了技能" };
-function memoryNote(m) {
-  if (m.type === "added") sys("mem-add", "plusc", `${m.fact.topic ? `记到「${m.fact.topic}」` : "记住了"} ${m.fact.text}`);
-  else if (m.type === "forgot") sys("mem-forget", "minusc", `${m.reason === "superseded" ? "更新了旧记忆" : "忘掉了"} ${m.fact.text}`);
-}
 
 /** 正在做事时的那一行：小头像 + 发光的一句话 */
 function setActivity(text) {
@@ -542,7 +538,7 @@ function renderEngines() {
     button.type = "button";
     button.setAttribute("role", "menuitemradio");
     button.setAttribute("aria-checked", String(engine.id === S.engine));
-    button.disabled = !engine.available || (engine.id !== S.engine && (S.busy || S.queued.length > 0));
+    button.disabled = !engine.available || (engine.id !== S.engine && (S.busy || S.queued.length > 0 || S.session.messages > 0));
     const label = el("span", null, engine.label);
     if (!engine.available) label.append(el("span", "sub", "未安装或未配置"));
     button.append(label);
@@ -583,8 +579,6 @@ function renderSide() {
   $("send").classList.toggle("queue", S.workerBusy);
   $("send").replaceChildren(icon(S.workerBusy ? "clock" : "arrow-up", S.workerBusy ? 14 : 16));
   $("send").setAttribute("aria-label", S.workerBusy ? "排队发送" : "发送");
-  $("compact").disabled = S.workerBusy;
-  $("compact").hidden = S.driver !== "pi";
   $("stopTurn").hidden = !S.busy;
   $("modeBtn").hidden = S.driver !== "pi";
 
@@ -605,11 +599,11 @@ function renderSide() {
   $("memCount").textContent = S.memory.length || "";
   const mem = $("memory");
   mem.textContent = "";
-  if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
+  if (!S.memory.length) emptyPane(mem, "暂无记忆", S.hindsight || "记忆已关闭");
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
-    g.append(el("div", null, f.text), el("div", "sub", [f.topic, f.date, f.until && `${f.until} 后失效`].filter(Boolean).join(" · ")));
+    g.append(el("div", null, f.text), el("div", "sub", [f.topic, f.date].filter(Boolean).join(" · ")));
     row.append(el("span", "tag", f.id), g);
     mem.appendChild(row);
   }
@@ -646,6 +640,7 @@ function renderQueue() {
     state: S, log, rows: queuedBubbles, el, append, userBubble,
     open: (id) => api("/api/session", { id }),
     cancel: (sendId, sessionId) => api("/api/send/cancel", { sendId, sessionId }),
+    retry: (turnId, sessionId) => api("/api/turn/retry", { turnId, sessionId }),
     review: (turnId, sessionId) => api("/api/turn/review", { turnId, sessionId }),
     draft: (text) => { input.value = [input.value, text].filter(Boolean).join("\n"); grow(); input.focus(); },
   });
@@ -754,12 +749,8 @@ function onEvent(e, replay = false) {
       turn = null;
       return;
     case "compact":
-      if (e.force || e.result.status === "done" || e.result.reason !== "under threshold") {
-        const r = e.result;
-        sys("", "fold", r.status === "done" ? `折叠了 ${r.summarized} 条消息，保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}` : `没折叠：${r.reason}`);
-      }
+      if (e.result.status === "done") sys("", "fold", "已自动压缩较早的对话");
       return;
-    case "memory": memoryNote(e.event); return;
     case "skill": if (!e.sessionId || e.sessionId === S.session.id) sys("mem-add", "plusc", `${SKILL_NOTE[e.event.action]} ${e.event.title}`); return;
     case "error": sys("err", "alert", e.message); return;
   }
@@ -803,7 +794,6 @@ $("composer").addEventListener("submit", async (e) => {
   input.value = ""; grow();
   // 几个和命令行一样的斜杠命令
   if (text === "/new") return api("/api/new").catch(() => {});
-  if (text === "/compact") return api("/api/compact", { sessionId: S.session.id }).catch(() => {});
   if (text.startsWith("/mode ")) return api("/api/mode", { mode: text.slice(6).trim(), sessionId: S.session.id }).catch(() => {});
   const sessionId = S.session.id;
   try {
@@ -847,7 +837,6 @@ const newSession = () => {
 $("new").onclick = newSession;
 $("newThread").onclick = newSession;
 $("stopTurn").onclick = () => { closeMenus(); if (S) api("/api/stop", { sessionId: S.session.id, turnId: S.activeTurnId }).catch(() => {}); };
-$("compact").onclick = () => { closeMenus(); api("/api/compact", { sessionId: S.session.id }).catch(() => {}); };
 $("notify").onclick = async () => {
   closeMenus();
   if (!("Notification" in window)) return sys("err", "alert", "这个浏览器不支持通知");

@@ -1,11 +1,10 @@
 /** 助手用的扒谱工具：交一个视频、看谱、改谱、循环、听原声。每个引擎都能用；谱面由界面画在对话旁边。 */
-import { practiceNote } from "./practice.js";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDef } from "../tools/tool.js";
 import { MAX_SECONDS, youtubeUrl } from "./media.js";
-import { barOf, describe, lastBar, type Score } from "./score.js";
+import { barOf, describe, lastBar, TECHNIQUES, type Score } from "./score.js";
 import type { Song, Studio } from "./studio.js";
 
 const STATE = { skipped: "skipped (static image, no verified performance)", waiting: "waiting", running: "in progress", done: "done", error: "failed" };
@@ -25,7 +24,7 @@ export function openSong(studio: Studio, sessionId: string): string | undefined 
   const at = studio.showing(sessionId), song = at && studio.get(at.id);
   if (!song) return;
   const position = at.playback ? `; playhead ${at.playback.seconds.toFixed(2)}s, playback ${Math.round(at.playback.rate * 100)}%` : "";
-  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${practiceNote(song.practice)}${position}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
+  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${position}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
 }
 
 /** 谁在等扒谱的结果。用户这时又说了话，就别再等：先让助手听见，扒谱在后台照跑 */
@@ -120,11 +119,11 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
       name: "song_list", risk: "read",
       description: "List the songs in the user's tab library, newest first.",
       parameters: Type.Object({}),
-      run: () => studio.list().map((s) => `${s.id} ${JSON.stringify(s.title)} ${new Date(s.createdAt).toLocaleDateString("sv-SE")}${s.busy ? " in progress" : s.failed ? " unfinished" : ""}${practiceNote(s.practice)}`).join("\n") || "(no songs yet)",
+      run: () => studio.list().map((s) => `${s.id} ${JSON.stringify(s.title)} ${new Date(s.createdAt).toLocaleDateString("sv-SE")}${s.busy ? " in progress" : s.failed ? " unfinished" : ""}`).join("\n") || "(no songs yet)",
     }),
     defineTool({
       name: "song_read", risk: "read",
-      description: 'Read a song\'s chords and tab, one bar per line as "bar | beat:chord | beat:string/fret". Beats count from 1 and may be fractional, string 1 is the thinnest, frets count from the capo, ? marks an uncertain note. Read before you say anything about what is played.',
+      description: 'Read a song\'s chords and tab, one bar per line as "bar | beat:chord | beat:string/fret(techniques)". Beats count from 1 and may be fractional, string 1 is the thinnest, frets count from the capo, bend2 is a full-step bend from that fret, ? marks an uncertain note. Read before you say anything about what is played.',
       parameters: Type.Object({ song: id, from_bar: Type.Optional(bar("First bar, default the beginning")), to_bar: Type.Optional(bar("Last bar, default the end")) }),
       run: ({ song, from_bar, to_bar }) => {
         const s = pick(song);
@@ -134,12 +133,12 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
     }),
     defineTool({
       name: "song_edit", risk: "write",
-      description: "Change bars of a tab when the user asks for a change, such as an easier fingering or a corrected chord. Each edit replaces all notes, or all chords, of one bar, so include the ones that stay and leave out the part you do not touch. All edits of one call are undone together by undo true, which takes back the last change.",
+      description: "Change bars of a tab when the user asks for a change, such as an easier fingering or a corrected chord. Each edit replaces all notes, or all chords, of one bar, so include the ones that stay, with their techniques, and leave out the part you do not touch. All edits of one call are undone together by undo true, which takes back the last change.",
       parameters: Type.Object({
         song: id,
         edits: Type.Optional(Type.Array(Type.Object({
           bar: bar("Bar number"),
-          notes: Type.Optional(Type.Array(Type.Object({ beat: Type.Number(), string: Type.Integer({ minimum: 1, maximum: 6 }), fret: Type.Integer({ minimum: 0, maximum: 22 }) }))),
+          notes: Type.Optional(Type.Array(Type.Object({ beat: Type.Number(), string: Type.Integer({ minimum: 1, maximum: 6 }), fret: Type.Integer({ minimum: 0, maximum: 22 }), bend: Type.Optional(Type.Integer({ minimum: 1, maximum: 4, description: "Semitones bent up from this fret" })), tech: Type.Optional(Type.Array(Type.Union(TECHNIQUES.map((x) => Type.Literal(x))))) }))),
           chords: Type.Optional(Type.Array(Type.Object({ beat: Type.Number(), name: Type.String() }))),
         }))),
         undo: Type.Optional(Type.Boolean()),
@@ -155,6 +154,16 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
         studio.edit(s.id, edits.map((e) => ({ bar: e.bar, notes: e.notes ?? null, chords: e.chords ?? null })));
         const now = studio.get(s.id)!.score!;
         return `changed; these bars are now:\n${edits.map((e) => describe(now, { from: e.bar, to: e.bar }) || `${e.bar} | |`).join("\n")}`;
+      },
+    }),
+    defineTool({
+      name: "song_rehear", risk: "write",
+      description: "Listen to the recording again, a few bars or the whole song in one call, and replace their notes, rhythm and techniques (bends, slides, vibrato) with what is heard. Use it when the user selects bars and asks for them to be analysed again, or says the tab is wrong without giving the right notes; with no bars named, do the whole song. Everything outside these bars stays, and song_edit undo true takes it back. Takes about a minute.",
+      parameters: Type.Object({ song: id, from_bar: Type.Optional(bar("First bar; leave out both for the whole song")), to_bar: Type.Optional(bar("Last bar")), hint: Type.Optional(Type.String({ description: "What the user says is wrong or heard there, in their words" })) }),
+      run: async ({ song, from_bar, to_bar, hint }, ctx) => {
+        const s = pick(song), old = s.score!, range = await studio.rehear(s.id, { from: from_bar ?? 0, to: to_bar ?? (from_bar ?? Infinity) }, hint, ctx.signal), before = describe(old, range);
+        const long = range.to - range.from >= 16;
+        return `bars ${range.from}-${range.to}${long ? "" : ` before:\n${before || "(no notes)"}\n\n`} now:\n${describe(studio.get(s.id)!.score!, range) || "(no notes)"}\nTell the user briefly what changed.`;
       },
     }),
     defineTool({

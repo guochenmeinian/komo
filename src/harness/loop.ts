@@ -15,13 +15,18 @@
  * 工具结果超过 MAX_TOOL_CHARS 截断，避免一次大输出把上下文撑满。
  */
 import { validateToolCall, type AssistantMessage, type Message, type ToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { isCommentary, streamBrain, type Brain } from "./model.js";
+import { hideClipPaths } from "./context.js";
+import { isClaude, isCommentary, streamBrain, type Brain } from "./model.js";
 import { riskOf, type PermitResult } from "../tools/permission.js";
 import { MAX_TOOL_CHARS, toTool, type ToolContext, type ToolDef } from "../tools/tool.js";
 import { inSpan, json, traceIdOf } from "../shared/trace.js";
 
 /** 网关偶尔一个字都不回、一直挂着（实测一句 "halo" 等了 30 秒）；这么久没动静就取消重发一次 */
 const FIRST_EVENT_MS = Number(process.env.KOMO_FIRST_EVENT_MS) || 20_000;
+/** 网关把 Claude 的工具参数攒齐了才发，写一份 78 小节的谱中间会安静几十秒；已经开始响应就多等一会 */
+const CLAUDE_QUIET_MS = 100_000;
+/** 单次生成的总时限。Claude 要容得下一次静默加一次重发，再加写完整首谱的时间 */
+const totalMs = (id: string) => Number(process.env.KOMO_GENERATION_TIMEOUT_MS) || (isClaude(id) ? 300_000 : 120_000);
 
 export type TurnEvent =
   /** replace：前面流出去的是过程说明，正式回答从这里重新开始 */
@@ -40,6 +45,8 @@ export interface TurnInput {
   context?: string;
   tools: ToolDef[];
   maxSteps?: number;
+  /** Wall clock for one generation, including its first-event retry. Tools run outside this budget. */
+  generationTimeoutMs?: number;
   effort?: string;
   sessionId?: string;
   /** 记到 trace 上，方便在 Langfuse 里筛：metadata 例如 {mode: "auto"}，tags 例如 ["schedule"] */
@@ -103,7 +110,26 @@ async function loop(input: TurnInput, traceId: string): Promise<TurnResult> {
 
   for (let step = 1; step <= maxSteps; step++) {
     if (step > 1) steer();
-    const reply = await generate(input, messages, piTools, step);
+    const ms = input.generationTimeoutMs ?? totalMs(input.brain.model.id);
+    const deadline = AbortSignal.timeout(Number.isSafeInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? ms : 120_000);
+    const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+    if (signal.aborted) return done("aborted", step);
+    let cancel!: () => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once:true });
+    });
+    let reply: AssistantMessage;
+    try {
+      reply = await Promise.race([generate({ ...input, signal }, messages, piTools, step), interrupted]);
+      signal.throwIfAborted();
+    } catch (error) {
+      if (input.signal?.aborted) return done("aborted", step);
+      if (deadline.aborted) return done("error", step, "", "模型单次生成超时，已停止。请缩小范围或降低推理强度后重试。");
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
     add(reply);
     usage.input += reply.usage.input;
     usage.cacheRead += reply.usage.cacheRead;
@@ -146,13 +172,12 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
   }, async (span) => {
     let m: AssistantMessage | undefined;
     // Attach only to this turn and only on the wire, after trace serialization.
-    let request = messages;
+    let request = messages.map((m) => m.role === "user" && typeof m.content === "string" ? { ...m, content: hideClipPaths(m.content) } : m);
     if (input.images?.length) {
       if (!brain.model.input.includes("image")) throw Error("当前模型不支持读图，请切换到支持图片的模型");
       const index = input.history.length;
-      const user = messages[index];
+      const user = request[index];
       if (user.role !== "user" || typeof user.content !== "string") throw Error("未找到谱面对应的问题");
-      request = messages.slice();
       request[index] = { ...user, content: [
         { type: "text", text: user.content },
         ...input.images.map(({ data }) => ({ type: "image" as const, mimeType: "image/png", data })),
@@ -160,24 +185,27 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
     }
     for (let attempt = 1; !m; attempt++) {
       const stalled = new AbortController();
-      const timer = setTimeout(() => stalled.abort(), FIRST_EVENT_MS);
+      let waited = FIRST_EVENT_MS, timer = setTimeout(() => stalled.abort(), waited);
       const signal = input.signal ? AbortSignal.any([input.signal, stalled.signal]) : stalled.signal;
-      const s = streamBrain(brain, { systemPrompt: input.system, messages: request, tools: piTools }, { effort: input.effort, signal });
-      let first = true, commentary = false;
-      for await (const e of s) {
-        if (e.type !== "start") clearTimeout(timer);
-        if (e.type === "text_delta") {
-          if (first) { span.setAttribute("langfuse.observation.completion_start_time", new Date().toISOString()); first = false; }
-          input.onEvent?.({ type: "text", delta: e.delta, ...(commentary && { replace: true as const }) });
-          commentary = false;
-        } else if (e.type === "text_end") commentary = isCommentary(e.partial.content[e.contentIndex]);
-        else if (e.type === "thinking_delta") input.onEvent?.({ type: "thinking", delta: e.delta });
-      }
-      clearTimeout(timer);
-      const r = await s.result();
-      if (stalled.signal.aborted && !input.signal?.aborted && attempt < 2) span.setAttribute("komo.stalled_retry", true);
-      else m = stalled.signal.aborted && !input.signal?.aborted
-        ? { ...r, stopReason: "error", errorMessage: `模型 ${FIRST_EVENT_MS / 1000} 秒没有回应，重发一次也一样` } : r;
+      try {
+        const s = streamBrain(brain, { systemPrompt: input.system, messages: request, tools: piTools }, { effort: input.effort, signal });
+        let first = true, commentary = false;
+        for await (const e of s) {
+          input.signal?.throwIfAborted();
+          if (e.type !== "start") clearTimeout(timer);
+          else if (isClaude(brain.model.id)) { clearTimeout(timer); waited = Math.max(waited, CLAUDE_QUIET_MS); timer = setTimeout(() => stalled.abort(), waited); }
+          if (e.type === "text_delta") {
+            if (first) { span.setAttribute("langfuse.observation.completion_start_time", new Date().toISOString()); first = false; }
+            input.onEvent?.({ type: "text", delta: e.delta, ...(commentary && { replace: true as const }) });
+            commentary = false;
+          } else if (e.type === "text_end") commentary = isCommentary(e.partial.content[e.contentIndex]);
+          else if (e.type === "thinking_delta") input.onEvent?.({ type: "thinking", delta: e.delta });
+        }
+        const r = await s.result();
+        if (stalled.signal.aborted && !input.signal?.aborted && attempt < 2) span.setAttribute("komo.stalled_retry", true);
+        else m = stalled.signal.aborted && !input.signal?.aborted
+          ? { ...r, stopReason: "error", errorMessage: `模型 ${waited / 1000} 秒没有回应，重发一次也一样` } : r;
+      } finally { clearTimeout(timer); }
     }
     span.setAttributes({
       "langfuse.observation.output": json(m.content),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { steady, type Analysis } from "../src/music/audio.js";
+import { glide, RATE, steady, type Analysis } from "../src/music/audio.js";
 import { finger } from "../src/music/fingering.js";
 import { evidence, type Chroma } from "../src/music/harmony.js";
 import { STANDARD, type Note } from "../src/music/score.js";
@@ -46,4 +46,12 @@ test("截图在一段里均匀分布", () => {
   const a = song(), t = frameTimes(a, { index: 0, start: 0, end: 15, first: 0, last: 47 }, 10);
   assert.equal(t.length, 10);
   assert.ok(t.slice(1).every((x, i) => x > t[i] && x - t[i] < 3));
+});
+
+test("推弦量得出升了几个半音，平着的音不算", () => {
+  const tone = (pitch: (t: number) => number) => { const x = new Float32Array(RATE); let p = 0; for (let i = 0; i < x.length; i++) { p += 2 * Math.PI * 440 * 2 ** ((pitch(i / RATE) - 69) / 12) / RATE; for (let h = 1; h <= 5; h++) x[i] += Math.sin(p * h) / h / 4; } return x; };
+  const up = glide(tone((t) => 67 + 2 * Math.min(1, Math.max(0, (t - 0.08) / 0.15))), 0, 0.7, 67)!;
+  assert.ok(Math.abs(up.by - 2) <= 0.3, JSON.stringify(up));
+  assert.equal(glide(tone(() => 67), 0, 0.7, 67), undefined);
+  assert.equal(glide(tone((t) => 67 + 0.3 * Math.sin(35 * t)), 0, 0.7, 67), undefined);
 });

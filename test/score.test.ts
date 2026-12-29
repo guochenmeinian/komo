@@ -63,3 +63,14 @@ test("速度改对之后，音按实际时间重新落拍；更早的音让小�
   assert.equal(next.firstBeat, 4); // 第 0 小节装得下弱起
   assert.equal(settle({ ...next, firstBeat: 8 }).firstBeat, 4);
 });
+
+test("一拍只用一种格子，挨得近的音不挤到一起，先后不变", () => {
+  const beats = Array.from({ length: 12 }, (_, i) => i / 2);
+  const at = (...raw: number[]) => settle({ bpm: 120, beats, beatsPerBar: 4, firstBeat: 0, key: "", capo: 0, tuning: STANDARD, chords: [], notes: raw.map((b, i) => ({ id: i, time: b / 2, beat: b, string: 1, midi: 70 + i, sure: 1 })) }).notes.map((n) => n.beat);
+  // 实录：第 3 拍四个音，原来吸附成 0、.5、.67、.75
+  assert.deepEqual(at(2, 2.39, 2.59, 2.79), [2, 2.25, 2.5, 2.75]);
+  assert.deepEqual(at(0.02, 0.36, 0.64), [0, 0.333, 0.667]);
+  assert.deepEqual(at(0.01, 0.62), [0, 0.667]);
+  assert.deepEqual(at(0, 0.52, 0.95, 1.5), [0, 0.5, 1, 1.5]);
+  assert.equal(new Set(at(3, 3.15, 3.3, 3.42, 3.6, 3.8)).size, 6);
+});

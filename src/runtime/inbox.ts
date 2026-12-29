@@ -13,14 +13,12 @@ import type { Session } from "./session.js";
 
 export type InEvent =
   | { kind: "user"; text: string; at: number; session?: Session }
-  | { kind: "task"; due: Due; at: number; session?: Session }
-  | { kind: "compact"; session: Session; finish: () => void };
+  | { kind: "task"; due: Due; at: number; session?: Session };
 
 export type Turn =
   | { kind: "claim"; claim: Claim }
   | { kind: "user"; text: string; merged: number; session?: Session }
-  | { kind: "task"; due: Due; session?: Session }
-  | Extract<InEvent, { kind: "compact" }>;
+  | { kind: "task"; due: Due; session?: Session };
 
 export const MAX_MERGE = 30;
 
@@ -54,7 +52,6 @@ export class Inbox {
       const first = this.q[0];
       if (first) {
         this.q.shift();
-        if (first.kind === "compact") return first;
         if (first.kind === "task") return { kind: "task", due: first.due, ...(first.session && { session: first.session }) };
         const texts = [first.text];
         for (const next of this.q) {

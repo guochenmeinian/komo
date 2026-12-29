@@ -1,6 +1,8 @@
 // Video time is authoritative. Keep only the nearby bars mounted and move
 // their shared parent. The neck changes only when a new onset is reached.
-import { barOf, barStart, beatAt, fretOf, lastBar, timeAt } from "./tab.js";
+import { barOf, barStart, beatAt, beatWidth, drawNote, drawRhythm, fretOf, lastBar, svg, timeAt } from "./tab.js";
+// 小节线画在第一拍左边一点，不压着第一个音
+const INSET = 13, CHAR = 8.6;
 
 function put(parent, tag, cls, text, x, y) {
   const node = document.createElement(tag);
@@ -14,7 +16,7 @@ function put(parent, tag, cls, text, x, y) {
 
 export function bindLive({ $, seek, select, video, play }) {
   const lane = $("lane"), belt = $("belt"), neck = $("neck");
-  let score, groups, indexed, harmonies, current, lastGroup, offset, width, barWidth, selection, drag;
+  let score, groups, indexed, harmonies, current, lastGroup, offset, width, barWidth, gap, selection, drag;
   const tiles = new Map();
   const active = new Set();
   const dots = [];
@@ -47,7 +49,7 @@ export function bindLive({ $, seek, select, video, play }) {
     labels.forEach((node, i) => node.textContent = pitch(s.tuning[i] + s.capo));
     const events = s.notes.map(n => {
       const time = n.time ?? timeAt(s.beats, n.beat);
-      return { time, beat: beatAt(s.beats, time), string: n.string, fret: fretOf(s, n), name: pitch(n.midi) };
+      return { note:n, time, beat:n.beat, string: n.string, fret: fretOf(s, n), name: pitch(n.midi) };
     }).sort((a, b) => a.time - b.time);
     for (const n of events) {
       let g = groups.at(-1);
@@ -60,6 +62,7 @@ export function bindLive({ $, seek, select, video, play }) {
       if (!indexed.has(bar)) indexed.set(bar, []);
       indexed.get(bar).push(n);
     }
+    measure();
   }
 
   function fingers(t) {
@@ -130,16 +133,19 @@ export function bindLive({ $, seek, select, video, play }) {
         if (start + size <= 0) continue;
         const tile = put(belt, "div", "measure");
         tiles.set(i, tile);
-        tile.style.left = (i - 1) * barWidth + "px";
+        tile.style.left = (i - 1) * barWidth - INSET + "px";
         tile.style.width = barWidth + "px";
         put(tile, "small", "number", i);
         for (const chord of harmonies.get(i) ?? []) {
-          put(tile, "span", "harmony", chord.name, (chord.beat - start) * 100 / size);
+          put(tile, "span", "harmony", chord.name).style.left = INSET - 5 + (chord.beat - start) * barWidth / size + "px";
         }
-        for (let j = 1; j < size; j++) put(tile, "span", "subbeat", "", j * 100 / size);
+        const at = beat => INSET + (beat - start) * barWidth / size, paper = svg("svg", { class:"line" }), marks = score.rhythm?.get(i);
+        if (marks) drawRhythm(paper, marks, beat => at(start + beat), 0, gap);
         for (const n of indexed.get(i) ?? []) {
-          n.node = put(tile, "b", active.has(n) ? "sounding" : "", n.fret, (n.beat - start) * 100 / size, (n.string - 1) * 20);
+          n.node = drawNote(paper, score, n.note, at, 0, barWidth, gap, CHAR);
+          n.node.classList.toggle("sounding", active.has(n));
         }
+        tile.append(paper);
       }
       range(selection);
       $("liveBar").textContent = "Bar " + Math.max(0, bar) + " / " + lastBar(score);
@@ -149,17 +155,20 @@ export function bindLive({ $, seek, select, video, play }) {
   }
   let position;
   function tick(t, beat) { position = [t, beat]; render(t, beat); }
-  new ResizeObserver(([entry]) => {
-    width = entry.contentRect.width;
+  /** 小节宽和弦距跟着面板和谱的疏密走，变了就重画 */
+  function measure() {
     if (!width || !score) return;
     barWidth = Math.max(215, Math.min(320, width / 4));
+    barWidth = Math.round(Math.max(barWidth, Math.min(480, beatWidth(score, CHAR) * score.beatsPerBar)));
+    gap = Math.round(Math.max(13, Math.min(18, (lane.clientHeight - 110) / 5)));
+    lane.style.setProperty("--gap", gap + "px");
     current = undefined;
-    for (const [i, tile] of tiles) {
-      tile.style.left = (i - 1) * barWidth + "px";
-      tile.style.width = barWidth + "px";
-    }
+    tiles.clear();
+    belt.replaceChildren();
+    for (const n of groups.flatMap(g => g.notes)) n.node = null;
     if (position) render(...position);
-  }).observe(lane);
+  }
+  new ResizeObserver(([entry]) => { width = entry.contentRect.width; measure(); }).observe(lane);
 
   const at = (x) => drag.beat + (x - drag.left - width * .32) * score.beatsPerBar / barWidth;
   const barAt = x => Math.max(score.firstBeat ? 0 : 1, Math.min(lastBar(score), barOf(score, at(x))));

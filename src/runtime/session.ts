@@ -26,7 +26,9 @@ export interface FolderEntry { type: "folder"; id: string; path: string; ts: num
 /** null 跟随全局连接，[] 禁用全部应用，其他值为明确选中的 MCP 工具。 */
 export interface McpEntry { type: "mcp"; id: string; tools: string[] | null; ts: number }
 export interface TitleEntry { type: "title"; id: string; title: string; ts: number }
-export type Entry = TitleEntry | MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry | McpEntry;
+/** 这一轮被中断后整条重试了：原始记录留着，但不再显示 */
+export interface RetryEntry { type: "retry"; id: string; turnId: string; ts: number }
+export type Entry = RetryEntry | TitleEntry | MetaEntry | MessageEntry | CompactionEntry | EngineEntry | ChoiceEntry | FolderEntry | McpEntry;
 
 export class Session {
   readonly entries: Entry[];
@@ -76,6 +78,15 @@ export class Session {
 
   appendMessages(messages: Message[], turnId?: string) {
     for (const message of messages) this.write({ type: "message", id: this.nextId("m"), ts: Date.now(), ...(turnId && { turnId }), message });
+  }
+
+  retried(turnId: string) { this.write({ type: "retry", id: this.nextId("r"), turnId, ts: Date.now() }); }
+
+  /** 重试过的旧轮次。跑过工具的那些仍要给模型看，免得它不知道哪些操作已经做过 */
+  replacedTurns({ forModel = false } = {}) {
+    const turns = new Set(this.entries.flatMap((e) => e.type === "retry" ? [e.turnId] : []));
+    if (forModel && turns.size) for (const e of this.entries) if (e.type === "message" && e.turnId && e.message.role === "toolResult") turns.delete(e.turnId);
+    return turns;
   }
 
   get execution(): EngineEntry | undefined {
@@ -148,13 +159,16 @@ export class Session {
   view(): SessionView {
     let cIdx = -1;
     for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i].type === "compaction") { cIdx = i; break; }
+    const replaced = this.replacedTurns({ forModel: true });
     const all = this.entries.map((e, i) => ({ e, i })).filter((x): x is { e: MessageEntry; i: number } => x.e.type === "message");
+    const live = (x: { e: MessageEntry }) => !x.e.turnId || !replaced.has(x.e.turnId);
     if (cIdx < 0) {
-      return { messages: all.map((x) => x.e.message), kept: all.map((x) => x.e), answeredSinceCompaction: true };
+      const kept = all.filter(live).map((x) => x.e);
+      return { messages: kept.map((e) => e.message), kept, answeredSinceCompaction: true };
     }
     const c = this.entries[cIdx] as CompactionEntry;
     const start = all.findIndex((x) => x.e.id === c.firstKeptId);
-    const keptX = start < 0 ? all.filter((x) => x.i > cIdx) : all.slice(start);
+    const keptX = (start < 0 ? all.filter((x) => x.i > cIdx) : all.slice(start)).filter(live);
     const kept = keptX.map((x) => x.e);
     return {
       messages: [summaryMessage(c.summary, c.ts), ...kept.map((e) => e.message)],

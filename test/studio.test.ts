@@ -175,38 +175,31 @@ test("共享曲谱时会话选区独立，关闭后不再隐式操作上次的�
   assert.match(await caller(studio, "bbbbbbbb")("song_read"), /tab done/);
 });
 
-test("打卡跨会话恢复，重复打卡更新位置不加天，清除后不再召回", async (t) => {
-  const { studio, source, open } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
+test("只重扒选中的小节：别处不动，技巧记下来，能撤销", async (t) => {
+  let again = false, asked = "";
+  const { studio, source } = setup(t, (o) => {
+    if (kind(o) === "chords") return harmony;
+    if (!again) return note(o);
+    asked = (o.input[0] as any).text;
+    return { notes: [{ onset: firstOnset(o), midi: 62, string: 2, sure: 0.9, bend: 2, tech: ["vibrato", "没有这种"] }] };
+  });
   const id = studio.add({ path: source }, "aaaaaaaa");
   await studio.settled(id);
-  assert.throws(() => studio.practice(id, { from: 1, to: 999 }, 1, 3));
-  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2.01, 3));
-  studio.practice(id, { from: 1, to: 3 }, 0.5, 3);
-  studio.practice(id, { from: 5, to: 6 }, 0.83, 4);
-  const restored = open();
-  restored.show("bbbbbbbb", id);
-  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0\.83x, this week 1\/4 days/);
-  assert.match(await caller(restored, "cccccccc")("song_list"), /today logged/);
-  restored.practice(id, null);
-  assert.equal(open().view(id)?.practice, undefined);
+  studio.edit(id, [{ bar: 1, notes: [{ beat: 1, string: 1, fret: 3, tech: ["slide"] }], chords: null }, { bar: 3, notes: [{ beat: 2, string: 1, fret: 5 }], chords: null }]);
+  const before = studio.get(id)!.score!.notes;
+  again = true;
+  const said = await caller(studio)("song_rehear", { from_bar: 3, to_bar: 4, hint: "第 3 小节是推弦" });
+  assert.match(said, /3 \| .*2\/3\(bend2,vibrato\)/);
+  assert.match(asked, /第 3 小节是推弦/); assert.match(asked, /bars 3-4/);
+  const after = studio.get(id)!.score!;
+  assert.deepEqual(after.notes[0].tech, ["slide"]);
+  assert.ok(!after.notes.some((n) => n.beat >= 8 && n.beat < 16 && n.midi !== 62));
+  studio.undoEdit(id);
+  assert.deepEqual(studio.get(id)!.score!.notes, before);
+  await assert.rejects(studio.rehear(id, { from: 99, to: 99 }), /小节/);
+  await caller(studio)("song_rehear", {});
+  assert.ok(studio.get(id)!.score!.notes.every((n) => n.midi === 62), "不给小节就重听整首");
 });
-
-test("设置目标独立保存，修改目标不新增打卡日期", async (t) => {
-  const { studio, source, open } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
-  const id = studio.add({ path: source });
-  await studio.settled(id);
-  studio.setGoal(id, 5);
-  assert.equal(open().get(id)?.weeklyGoal, 5);
-  assert.equal(open().get(id)?.practice, undefined);
-  studio.practice(id, { from: 1, to: 3 }, 0.5, 5);
-  studio.setGoal(id, 4);
-  const restored = open().view(id)!;
-  assert.equal(restored.practice?.count, 1);
-  assert.equal(restored.practice?.goal, 4);
-  assert.throws(() => studio.setGoal(id, 0));
-  assert.equal(studio.get(id)?.weeklyGoal, 4);
-});
-
 
 test("静态封面只播放，不请求模型；重开后保持跳过状态", async t => {
   let calls = 0;

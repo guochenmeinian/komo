@@ -8,7 +8,7 @@
  *   POST /api/mode         {mode}
  *   POST /api/new          开新会话
  *   POST /api/session      {id}            换到旧会话
- *   POST /api/compact      马上折叠
+ *   POST /api/turn/retry   重试中断或失败的消息
  *   POST /api/task/cancel  {id}
  *   GET  /api/files        文件目录里的文件列表；GET /api/file?path=相对路径 预览一个（见 files.ts）
  *
@@ -163,6 +163,7 @@ export function komoServer(app: App, o: ServerOptions = {}, shared = new Convers
           return send(res, 200, { ok: true, ...receipt, queued: app.turns?.pending().length ?? 0 });
         }
         case "/api/send/cancel": conversations.cancelSend(str(body.sendId, "sendId"), sessionId); return send(res, 200, { ok: true });
+        case "/api/turn/retry": conversations.retry(str(body.turnId, "turnId"), sessionId); return send(res, 200, { ok: true });
         case "/api/turn/review": conversations.review(str(body.turnId, "turnId"), sessionId); return send(res, 200, { ok: true });
         case "/api/approve": {
           const answer = str(body.answer, "answer") as Answer;
@@ -176,7 +177,6 @@ export function komoServer(app: App, o: ServerOptions = {}, shared = new Convers
         case "/api/stop": return send(res, 200, { ok: true, stopped: conversations.stop(sessionId, body.turnId === undefined ? undefined : str(body.turnId, "turnId")) });
         case "/api/new": return send(res, 200, { ok: true, id: conversations.newSession() });
         case "/api/session": conversations.openSession(str(body.id, "id")); return send(res, 200, { ok: true });
-        case "/api/compact": await conversations.compact(sessionId); return send(res, 200, { ok: true });
         case "/api/task/cancel": app.cancelTask(str(body.id, "id")); return send(res, 200, { ok: true });
         default: return send(res, 404, { error: "not found" });
       }

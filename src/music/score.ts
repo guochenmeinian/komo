@@ -3,7 +3,15 @@
  *   3 弦空弦 G3 = 55，听到 E4 = 64，品位 = 64 − 55 = 9
  * 和弦任务后来才发现夹了变调夹时，已经扒好的音不用重扒。
  */
-export interface Note { id: number; beat: number; string: number; midi: number; sure: number; /** 实际弹响的时间（秒）；手动加的音没有 */ time?: number }
+export interface Note { id: number; beat: number; string: number; midi: number; sure: number; /** 实际弹响的时间（秒）；手动加的音没有 */ time?: number; /** 推弦推高几个半音，midi 是没推时的音 */ bend?: number; tech?: Technique[] }
+export const TECHNIQUES = ["release", "vibrato", "legato", "slide", "slide_in", "slide_out", "dead", "palm", "harmonic"] as const;
+export type Technique = typeof TECHNIQUES[number];
+/** 只留认识的技巧；没推弦就没有放回 */
+export function played(n: { bend?: number | null; tech?: readonly string[] | null }): Pick<Note, "bend" | "tech"> {
+  const bend = n.bend && n.bend >= 1 && n.bend <= 4 ? Math.round(n.bend) : undefined;
+  const tech = TECHNIQUES.filter((t) => n.tech?.includes(t) && (t !== "release" || bend));
+  return { ...(bend && { bend }), ...(tech.length && { tech }) };
+}
 export interface Chord { beat: number; name: string }
 export interface Score {
   bpm: number;
@@ -58,6 +66,38 @@ export function snap(beat: number): number {
   return Math.round((base + grid.reduce((a, b) => cost(b) < cost(a) ? b : a)) * 1000) / 1000;
 }
 
+/** 每拍可选的格子：十六分、三连音；一拍超过四个音才用三十二分 */
+const GRIDS = [{ slots: [0, 1 / 4, 1 / 2, 3 / 4], cost: 0 }, { slots: [0, 1 / 3, 2 / 3], cost: 0.004 }, { slots: Array.from({ length: 8 }, (_, i) => i / 8), cost: 1 }];
+/** 一拍里的几个起音各占一格，先后不变 */
+function fill(at: number[], slots: number[]): { slots: number[]; cost: number } | undefined {
+  let best: { slots: number[]; cost: number } | undefined;
+  const walk = (i: number, from: number, picked: number[], cost: number) => {
+    if (best && cost >= best.cost) return;
+    if (i === at.length) { best = { slots: picked, cost }; return; }
+    for (let k = from; k <= slots.length - (at.length - i); k++) walk(i + 1, k + 1, [...picked, slots[k]], cost + (at[i] - slots[k]) ** 2);
+  };
+  walk(0, 0, [], 0);
+  return best;
+}
+/**
+ * 一拍用同一种格子。逐个音吸附会在一拍里混进十六分和三连音，两个音只差 0.08 拍，谱上叠在一起，也写不出节奏。
+ * 只动有实际时间的音，手写的音不动。
+ */
+function regrid(beats: number[], notes: Note[]): Note[] {
+  const groups = new Map<number, number[]>();
+  for (const time of [...new Set(notes.flatMap((n) => n.time === undefined ? [] : [n.time]))].sort((a, b) => a - b)) {
+    const beat = beatAt(beats, time), home = Math.floor(beat + 0.12);
+    groups.set(home, [...groups.get(home) ?? [], time]);
+  }
+  const place = new Map<number, number>();
+  for (const [home, times] of groups) {
+    const at = times.map((t) => beatAt(beats, t) - home);
+    const best = GRIDS.flatMap((g) => { const f = fill(at, g.slots); return f ? [{ ...f, cost: f.cost + g.cost }] : []; }).sort((a, b) => a.cost - b.cost)[0];
+    times.forEach((t, i) => place.set(t, Math.round((home + (best?.slots[i] ?? at[i])) * 1000) / 1000));
+  }
+  return notes.map((n) => n.time === undefined ? n : { ...n, beat: place.get(n.time)! });
+}
+
 export const barOf = (s: Score, beat: number) => Math.floor((beat - s.firstBeat) / s.beatsPerBar + 1e-6) + 1;
 export const barStart = (s: Score, bar: number) => s.firstBeat + (bar - 1) * s.beatsPerBar;
 export const lastBar = (s: Score) => Math.max(1, barOf(s, s.beats.length - 1));
@@ -68,7 +108,7 @@ export const nextId = () => ++counter;
 /** 同一时刻一根弦只能有一个音；撞了就换弦，换不了就丢掉 */
 export function settle(s: Score): Score {
   const groups = new Map<number, Note[]>();
-  for (const n of s.notes) groups.set(n.beat, [...groups.get(n.beat) ?? [], n]);
+  for (const n of regrid(s.beats, s.notes)) groups.set(n.beat, [...groups.get(n.beat) ?? [], n]);
   const notes: Note[] = [];
   for (const beat of [...groups.keys()].sort((a, b) => a - b)) {
     const taken = new Set<number>(), heard = new Set<number>();
@@ -93,7 +133,7 @@ export const rebeat = (s: Score, beats: number[]): Score =>
 export interface BarEdit {
   bar: number;
   /** null：这一小节的音不动；数组：整小节换成这些。beat 从 1 开始数 */
-  notes: { beat: number; string: number; fret: number }[] | null;
+  notes: { beat: number; string: number; fret: number; bend?: number; tech?: string[] }[] | null;
   chords: { beat: number; name: string }[] | null;
 }
 export function applyEdits(s: Score, edits: BarEdit[]): Score {
@@ -106,7 +146,7 @@ export function applyEdits(s: Score, edits: BarEdit[]): Score {
     if (e.notes) {
       notes = [...notes.filter(outside), ...e.notes.map((n) => {
         if (!Number.isInteger(n.string) || n.string < 1 || n.string > 6 || !Number.isInteger(n.fret) || n.fret < 0 || n.fret > MAX_FRET) throw new Error(`按不出 ${n.string} 弦 ${n.fret} 品`);
-        return { id: nextId(), beat: check(n.beat), string: n.string, midi: s.tuning[n.string - 1] + s.capo + n.fret, sure: 1 };
+        return { id: nextId(), beat: check(n.beat), string: n.string, midi: s.tuning[n.string - 1] + s.capo + n.fret, sure: 1, ...played(n) };
       })];
     }
     if (e.chords) chords = [...chords.filter(outside), ...e.chords.map((c) => ({ beat: check(c.beat), name: c.name }))];
@@ -114,13 +154,14 @@ export function applyEdits(s: Score, edits: BarEdit[]): Score {
   return settle({ ...s, notes, chords });
 }
 
-/** 给模型看的文字版，一小节一行：`12 | Am | 1:5/0 1.5:4/2` 是 拍:弦/品 */
+const marks = (n: Note) => { const all = [...(n.bend ? [`bend${n.bend}`] : []), ...n.tech ?? []]; return all.length ? `(${all.join(",")})` : ""; };
+/** 给模型看的文字版，一小节一行：`12 | Am | 1:5/0 1.5:4/2(bend2,vibrato)` 是 拍:弦/品(技巧) */
 export function describe(s: Score, only?: { from: number; to: number }): string {
   const bars = new Map<number, { chords: string[]; notes: string[] }>();
   const at = (beat: number) => { const b = barOf(s, beat); if (!bars.has(b)) bars.set(b, { chords: [], notes: [] }); return bars.get(b)!; };
   const pos = (beat: number) => Math.round((beat - barStart(s, barOf(s, beat)) + 1) * 100) / 100;
   for (const c of s.chords) at(c.beat).chords.push(`${pos(c.beat)}:${c.name}`);
-  for (const n of s.notes) at(n.beat).notes.push(`${pos(n.beat)}:${n.string}/${fretOf(s, n)}${n.sure < 0.6 ? "?" : ""}`);
+  for (const n of s.notes) at(n.beat).notes.push(`${pos(n.beat)}:${n.string}/${fretOf(s, n)}${marks(n)}${n.sure < 0.6 ? "?" : ""}`);
   return [...bars].filter(([b]) => !only || (b >= only.from && b <= only.to)).sort((a, b) => a[0] - b[0]).map(([b, v]) => `${b} | ${v.chords.join(" ")} | ${v.notes.join(" ")}`).join("\n");
 }
 

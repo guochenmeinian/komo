@@ -1,56 +1,23 @@
-/** 随应用带的两篇音乐技能。第一次启动时放进技能库，之后和别的技能一样能改能删，删了不会再放回来。 */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/** 随应用提供的音乐技能，正文在 skills/<名字>/SKILL.md。第一次启动时放进技能库，之后和别的技能一样能改能删，删了不会再放回来。 */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Skills } from "../memory/skills.js";
+import { Skills } from "../memory/skills.js";
+import { REPO } from "../shared/paths.js";
 
-const STARTERS = [
-  {
-    name: "practise-song", title: "练一首歌", description: "用户想学、想练一首扒好的歌，问哪里难、怎么练，或者要练习计划时用",
-    body: `## 什么时候用
-用户想练一首已经扒好的歌，或者问哪几小节难、怎么安排练习。
-
-## 步骤
-1. song_read 读整首，先看清调、变调夹、速度和段落重复。
-2. 挑出难的小节，说明具体难在哪：一拍内换把位、跨度超过 4 品、半拍以内换和弦、连续十六分音符。优先看用户选中的位置。谱面难点不代表用户弹得不稳。
-3. 只有用户想跟练时才用 song_loop 循环对应小节，保留用户自己选择的速度。
-4. 按法太难时给一个更简单的替代，用户同意后才用 song_edit 改。
-5. 用户要长期练：用 trigger 建练习提醒，提醒里写清歌名和小节。
-6. 用户说了自己的水平、习惯或练到哪了，用 memory_update 记下来，下次接着练。
-
-## 容易出错的地方
-- 谱是自动扒的，带 ? 的音先核对再当难点讲。
-- 用户没有要求计划时就直接回答问题，不要擅自安排时间、速度或次数。
-
-## 怎么算做好
-回答能对应到具体的谱面信息，用户可以自行选择要不要跟练。`,
-  },
-  {
-    name: "check-tab", title: "核对扒出来的谱", description: "用户说谱不对、和弦不对、某几小节听着不像，或者要检查一首扒好的谱时用",
-    body: `## 什么时候用
-用户觉得谱或和弦有错，或者想核对一遍。
-
-## 步骤
-1. 弄清是哪几小节。用户在谱上选中了小节（<context> 里的 selected bars）就用它；没说就先读整首，挑带 ? 的小节和跟调不合的和弦。
-2. song_read 读这几小节，song_listen 听同一段原声，问具体的问题，例如「第 12 小节第 3 拍的低音是 E 还是 G」。
-3. 听到的和谱不一样时，告诉用户哪一拍、原来是什么、应该是什么。用户要改就用 song_edit，整小节一起换，没错的音照抄。
-4. 改完用 song_loop 循环这几小节，让用户自己听一遍。
-
-## 容易出错的地方
-- song_listen 也会听错。它和谱、和调都对不上时，说不确定，不要硬改。
-- 整首的拍子或调都错了，改小节没有用，建议重新扒，先说明手改过的内容会丢。
-
-## 怎么算做好
-每处改动都说得出是哪一拍、依据是什么，用户听过确认。`,
-  },
-];
+/** 以前随应用提供、现在不要的。用户没改过才收走，收走的在 .trash 里 */
+const RETIRED = ["chart-practice", "practise-song", "check-tab", "read-score", "video-context", "practice-view"];
+/** 以前各版的指纹：对得上说明用户没改过，可以换成新版或收走。改 skills/ 里的正文时，把旧版的指纹加进来 */
+const original = new Set(["5965d6eaed55cf22","183daa048ebd0376","e46e380dc7e73ce6","1dd7b462b73b08ff","8d17e2aed00259c8","bdc9bec0a9ea9d4d","e556bf41407bf94b","0fbe0c2316e5a1cc","b5cf5933a174020b","77021e664807f689","86b6ac43abd98ad7","b6f88ffd4c4376ea","0036530cb208e65c","49fb7c7aa204bffb","711ea5646dabe050","ae904eb08154f70a","3f448c93387d48a0","e5bd26c86b5743e1","dca096fbe474c1b2","7070f13e7f03b16c","ca79241a5ef7bb67","bde515a407f16dc8"]);
 
 export function addMusicSkills(skills: Skills) {
-  const file = join(skills.dir, ".music.json");
+  const file = join(skills.dir, ".music.json"), shipped = new Skills(join(REPO, "skills")).list();
   let given: string[] = [];
   try { given = JSON.parse(readFileSync(file, "utf8")); } catch { /* 第一次 */ }
-  const fresh = STARTERS.filter((s) => !given.includes(s.name));
-  if (!fresh.length) return;
-  for (const s of fresh) if (!existsSync(join(skills.dir, s.name))) skills.create(s);
+  for (const name of RETIRED) if (given.includes(name) && original.has(skills.rev(name))) skills.remove(name);
+  for (const { name, title, description, body } of shipped) {
+    if (given.includes(name)) { if (original.has(skills.rev(name))) skills.patch(name, skills.get(name).body, body, { title, description }); }
+    else if (!skills.rev(name)) skills.create({ name, title, description, body });
+  }
   mkdirSync(skills.dir, { recursive: true });
-  writeFileSync(file, JSON.stringify([...given, ...fresh.map((s) => s.name)]));
+  writeFileSync(file, JSON.stringify([...new Set([...given, ...shipped.map((s) => s.name)])]));
 }

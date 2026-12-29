@@ -37,11 +37,11 @@ export interface BrainStream extends AsyncIterable<AssistantMessageEvent> { resu
 /**
  * 发一次请求。gpt-* 走 Responses 接口：Chat Completions 没有地方标过程说明和最终回答，两份会拼成一条，用户看到答了两遍
  * （2026-12-27 实测同一请求 16 次有 9 次）；它也不返回思考摘要。网关没有这个接口就退回 Chat Completions。
- * 其他模型走 Chat Completions，开推理时用 enable_thinking 让它回 reasoning_content。
+ * 其他模型走 Chat Completions，开推理的字段按模型给，见 thinkingOn。
  * maxRetries：turing 网关的 /responses 流偶尔在约 10 秒时断开（pi-ai 0.x 报 "Request timed out."），重试一次就好。
  */
 export function streamBrain(brain: Brain, context: Context, { effort, signal }: { effort?: string; signal?: AbortSignal } = {}): BrainStream {
-  const chat = () => brain.models.stream(brain.model, context, { ...brain.options, ...(effort && { onPayload: (p: Record<string, unknown>) => ({ ...p, enable_thinking: true }) }), signal } as never);
+  const chat = () => brain.models.stream(brain.model, context, { ...brain.options, ...(effort && thinkingOn(brain.model.id, effort)), signal } as never);
   const responses = () => {
     const { onPayload: _, temperature, ...rest } = brain.options ?? {};
     return brain.models.stream(brain.thinkingModel!, context, {
@@ -76,8 +76,14 @@ export function streamBrain(brain: Brain, context: Context, { effort, signal }: 
   };
 }
 
-/** gpt-* 走 reasoning_effort，其他兼容网关走 enable_thinking；发错字段会 400 */
-export const thinkingOff = (id: string) => (/(^|\/)gpt-/.test(id) ? { reasoning_effort: "none" } : { enable_thinking: false });
+/** gpt-* 和 claude-* 走 reasoning_effort，其他兼容网关走 enable_thinking；发错字段会 400（Claude 不认 enable_thinking，2026-12-29 实测） */
+export const isClaude = (id: string) => /(^|\/)claude-/.test(id);
+export const thinkingOff = (id: string) => (/(^|\/)gpt-/.test(id) ? { reasoning_effort: "none" } : isClaude(id) ? {} : { enable_thinking: false });
+/** Claude 开推理时不能再带 temperature */
+const thinkingOn = (id: string, effort: string) => ({
+  ...(isClaude(id) && { temperature: undefined }),
+  onPayload: (p: Record<string, unknown>) => ({ ...p, ...(isClaude(id) ? { reasoning_effort: effort } : { enable_thinking: true }) }),
+});
 export const PI_EFFORTS = ["low", "medium", "high"];
 
 export interface LlmConfig { baseUrl: string; apiKey: string; model: string }
@@ -107,7 +113,9 @@ export function brainFrom({ baseUrl, apiKey, model: id }: LlmConfig): Brain {
     models: [{
       id, name: id, api: "openai-completions", provider: "llm", baseUrl, reasoning: false, input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: contextWindowFor(id), maxTokens: 16_384,
-      compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStore: false },
+      compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStore: false,
+        // Claude 不会自动缓存，要标出来：系统提示词、工具和上一轮命中后，输入只按一折算
+        ...(isClaude(id) && { cacheControlFormat: "anthropic" as const }) },
     }],
     api: openAICompletionsApi(),
   }));

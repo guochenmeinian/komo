@@ -9,6 +9,7 @@ import { readMcpPaste } from "./mcp-paste.js";
 // AI 页管账号、登录和 API 服务；MCP 页增删改 MCP 服务；外观、通知、关于。
 
 const PAGES = [
+  { id:"personal",label:"个人资料与记忆",icon:"brain",keywords:"用户 偏好 个性化 用户信息 记忆 管理 memory hindsight" },
   { id: "ai", label: "AI", icon: "sparkle", keywords: "模型 接口 key pi codex claude chatgpt openai 登录 账号 api coding agent" },
   { id: "mcp", label: "MCP 与应用", icon: "puzzle", keywords: "mcp 服务 工具 连接 应用 server" },
   { id: "brief", label: "每日简报", icon: "calendar-clock", keywords: "简报 早报 每天 来源 日程 邮件 brief" },
@@ -651,6 +652,91 @@ export function createSettings(ctx) {
   }
 
   // ── 画 ──────────────────────────────────────────────────────
+  let draft, filter = "";
+  const expandedMemories = new Set();
+  function personalPage(S) {
+    draft ??= {...S.profile};
+    const profile = group("关于你","仅保存在本机，随对话提供给当前模型。留空即可清除。");
+    const form = el("div","s-card profile-form");
+    for (const [key,label,hint,max] of [["name","怎么称呼你","昵称",60],["about","关于你","例如，主要练指弹，正在学习即兴伴奏",600],["style","希望 Komo 怎么回答","例如，先示范，再解释每一步",400]]) {
+      const input = key === "name" ? textInput(draft[key],hint) : el("textarea","s-input");
+      input.value = draft[key] || ""; input.placeholder = hint; input.maxLength = max;
+      input.oninput = () => { draft[key] = input.value; };
+      form.append(field(label,input));
+    }
+    form.append(button("保存资料","primary",async () => {
+      try { await call("saveProfile",draft.name||"",draft.about||"",draft.style||""); toast("已保存，下轮对话生效"); }
+      catch(e) { toast(e.message); }
+    }));
+    profile.append(form);
+    const controls = group("长期记忆","自动整理你主动分享的偏好、经历和目标。仅将筛选后的用户陈述写入记忆库。切换对话引擎不改变记忆模型。使用云模型时，相关问答会发给服务商。关闭后保留已有记忆。");
+    const toggle = switchEl(!!S.hindsight,async enabled=>{
+      try { await call("enableHindsight",enabled); } catch(e){toast(e.message);}
+    },"使用长期记忆");
+    controls.append(card(row({title:"在对话中使用记忆",sub:S.hindsight || "已关闭",control:S.managedMemory ? toggle : null})));
+    if (S.managedMemory) {
+      const source = el("select", "m-input");
+      source.setAttribute("aria-label","记忆推理来源");
+      for (const [value,label] of [["codex","Codex 登录账号"],["api","默认 API"]]) {
+        const option = el("option",null,label);
+        option.value = value;
+        source.append(option);
+      }
+      source.value = S.memoryProvider;
+      source.onchange = async () => {
+        source.disabled = true;
+        try { await call("setMemoryProvider",source.value); }
+        catch(e) { source.value = S.memoryProvider; toast(e.message); }
+        finally { source.disabled = false; }
+      };
+      controls.append(card(row({title:"记忆推理来源",sub:"Hindsight 在本机存储。所选服务处理查询改写、事实抽取和回顾，使用相应额度。",control:source})));
+    }
+    const list = el("div","s-card personal-list");
+    const search = textInput(filter,"搜索已保存的记忆","search");
+    const paint = () => {
+      const query = filter.trim().toLowerCase();
+      const matches = f => f.text.toLowerCase().includes(query);
+      const items = S.memory.filter(f => matches(f) || f.evidence?.some(matches));
+      list.replaceChildren(...items.map(f => {
+        const forget = button("忘掉","quiet",async () => {
+          forget.disabled = true;
+          try { await call("forgetMemory",f.id); toast("已忘掉，不会再用于对话"); }
+          catch(e) { forget.disabled = false; toast(e.message); }
+        });
+        const sources = f.sources?.length ? f.evidence ?? [] : f.sessionId ? [f] : [];
+        let details;
+        if (sources.length || f.sources?.length) {
+          details = el("details","memory-sources");
+          details.open = expandedMemories.has(f.id) || !matches(f);
+          details.ontoggle = () => {
+            if (details.isConnected && matches(f)) {
+              if (details.open) expandedMemories.add(f.id);
+              else expandedMemories.delete(f.id);
+            }
+          };
+          details.append(el("summary",null,f.sources?.length ? "查看来源 · " + f.sources.length : "来源对话"));
+          for (const source of sources) {
+            const session = S.sessions.find(s => s.id === source.sessionId);
+            if (source !== f) details.append(el("p",null,source.text));
+            if (session) details.append(button(session.title || session.id,"quiet",() => { close(); ctx.openSource(session.id); }));
+            else if (source.sessionId) details.append(el("p",null,"原对话不可用"));
+          }
+          if (sources.length < f.sources.length) details.append(el("p",null,"部分来源不在最近的记录中。"));
+        }
+        return row({title:f.text,sub:[f.topic,f.date].filter(Boolean).join(" · "),control:forget,message:details});
+      }));
+      if (!items.length) list.append(row({title:filter ? "没有匹配的记忆" : "暂无记忆", sub:filter ? "" : "试着说「我喜欢指弹吉他」，等整理完成后再来看看。"}));
+    };
+    search.oninput = () => { filter = search.value; paint(); };
+    paint();
+    const refresh = button("刷新","secondary",async()=>{
+      try { await call("refreshHindsight");toast("记忆已刷新"); } catch(e){toast(e.message);}
+    });
+    const saved = group("已保存的记忆","显示最近 100 条有效记录，归纳下可查看来源。忘掉归纳会一并停用其来源事实。",refresh);
+    saved.append(search,list);
+    return [pageHead("个人资料与记忆"),profile,controls,...(S.hindsight?[saved]:[])];
+  }
+
   function render() {
     if (frame.hidden) return;
     const S = snapshot();
@@ -661,7 +747,7 @@ export function createSettings(ctx) {
     const focused = document.activeElement?.matches?.("input, textarea, select") && body.contains(document.activeElement) ? document.activeElement : null;
     const focusPath = focused ? indexPath(focused) : null;
     const column = el("div", "s-column");
-    const parts = page === "ai" ? aiPage(S) : page === "mcp" ? mcpPage(S) : page === "brief" ? briefPage(S.brief, { el, row, card, group, switchEl, button, textInput, pageHead, call, toast, stamp: ctx.stamp, setUp: () => { close(); ctx.draft("每天早上给我一份简报。先看我的 "); } }) : page === "skills" ? skillsPage(S.skills, { el, row, card, group, switchEl, button, pageHead, call, toast, teach: () => { close(); ctx.draft("学一下这件事怎么做，以后都照这样来："); } }) : page === "appearance" ? appearancePage() : page === "notifications" ? notificationsPage() : aboutPage(S);
+    const parts = page === "personal" ? personalPage(S) : page === "ai" ? aiPage(S) : page === "mcp" ? mcpPage(S) : page === "brief" ? briefPage(S.brief, { el, row, card, group, switchEl, button, textInput, pageHead, call, toast, stamp: ctx.stamp, setUp: () => { close(); ctx.draft("每天早上给我一份简报。先看我的 "); } }) : page === "skills" ? skillsPage(S.skills, { el, row, card, group, switchEl, button, pageHead, call, toast, teach: () => { close(); ctx.draft("学一下这件事怎么做，以后都照这样来："); } }) : page === "appearance" ? appearancePage() : page === "notifications" ? notificationsPage() : aboutPage(S);
     column.append(...parts);
     body.replaceChildren(column);
     ctx.hydrate?.(body);
@@ -692,6 +778,7 @@ export function createSettings(ctx) {
   }
   function close() {
     if (frame.hidden) return;
+    draft = undefined; filter = "";
     frame.hidden = true;
     document.documentElement.classList.remove("settings-open");
     if (opener?.isConnected) opener.focus();

@@ -232,7 +232,7 @@ svg.ic { display: block; flex: none; fill: none; stroke: currentColor; stroke-wi
 .sys { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--ink-3); text-align: center; }
 .sys.err { color: var(--danger); }
 .sys.task { color: var(--ink-2); font-weight: 500; }
-.sys.mem-add svg { color: var(--success); } .sys.mem-forget svg { color: var(--warning); }
+.sys.mem-add svg { color: var(--success); }
 details.summary { font-size: 13px; color: var(--ink-2); border-radius: 12px; background: var(--ink-a4); padding: 8px 12px; }
 details.summary summary { cursor: pointer; }
 details.summary pre { white-space: pre-wrap; font: 12px/18px var(--font-mono); margin: 8px 0 0; }

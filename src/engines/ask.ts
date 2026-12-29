@@ -4,13 +4,17 @@ import type { EngineChoice, ProviderInstance } from "./contract.js";
 
 const TIMEOUT_MS = 180_000;
 
-export async function askEngine({ adapter }: ProviderInstance, o: { system: string; text: string; cwd: string; choice?: EngineChoice; timeoutMs?: number }): Promise<string> {
+export async function askEngine({ adapter }: ProviderInstance, o: { system: string; text: string; cwd: string; choice?: EngineChoice; timeoutMs?: number; signal?: AbortSignal }): Promise<string> {
   const threadId = `ask-${randomUUID()}`;
   let reply = "";
   let timer: NodeJS.Timeout | undefined;
   let off = () => {};
+  let abort = () => {};
+  o.signal?.throwIfAborted();
   try {
     const done = new Promise<void>((resolve, reject) => {
+      abort = () => { void adapter.interruptTurn(threadId); reject(o.signal?.reason); };
+      o.signal?.addEventListener("abort", abort, {once:true});
       timer = setTimeout(() => { void adapter.interruptTurn(threadId); reject(new Error("等太久了，这次没有结果")); }, o.timeoutMs ?? TIMEOUT_MS);
       off = adapter.onEvent((e) => {
         if (e.threadId !== threadId) return;
@@ -27,6 +31,7 @@ export async function askEngine({ adapter }: ProviderInstance, o: { system: stri
     await done;
     return reply;
   } finally {
+    o.signal?.removeEventListener("abort", abort);
     clearTimeout(timer);
     off();
   }

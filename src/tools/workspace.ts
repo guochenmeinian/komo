@@ -122,6 +122,7 @@ export function workspaceTools(ws: Workspace): ToolDef[] {
       const stat = statSync(full);
       if (stat.isDirectory()) throw new Error(`${path} is a folder; use ls`);
       if (stat.size > MAX_FILE) throw new Error(`${path} is ${Math.round(stat.size / 1024 / 1024)}MB; read a part of it with bash (head, sed -n) instead`);
+      if (/\.(png|jpe?g|gif|webp|heic|bmp|tiff?)$/i.test(full)) throw new Error(`${path} is an image and this tool reads text only. If its picture is already attached to the message, look at it there. Otherwise tell the user you cannot view this file; do not try to decode it with bash`);
       const buffer = readFileSync(full);
       if (looksBinary(buffer)) throw new Error(`${path} is a binary file`);
       const lines = buffer.toString("utf8").split("\n");

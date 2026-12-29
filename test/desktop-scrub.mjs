@@ -107,7 +107,7 @@ async function exercise(wc) {
   assert.ok((await box("#chat")).width > chat.width + 90);
   await checkCursor();
   assert.ok(await js("v.paused && Math.abs(v.currentTime - 28) < 2"));
-  await js('document.querySelector("#homeTab").click()');
+  await js('document.querySelector("#songClose").click()');
   assert.ok(await js('document.querySelector("#stage").hidden && v.paused'));
   await js('document.querySelector(".tab-label").click()');
   await until("v.readyState >= 1 && !v.seeking && Math.abs(v.currentTime - 28) < 2");

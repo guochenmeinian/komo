@@ -14,7 +14,7 @@ export function contextBreakdown(app: App, session = app.session, listed = app.t
     system: estimateTokens(app.systemFor(session)),
     tools: tokensOf((s) => !s.startsWith("mcp:")),
     mcp: tokensOf((s) => s.startsWith("mcp:")),
-    memory: estimateTokens(app.memory.block()),
+    memory: estimateTokens(app.hindsight?.lastRecall ?? ""),
   };
   const fixed = overhead.system + overhead.tools + overhead.mcp + overhead.memory;
   const real = v.answeredSinceCompaction && v.messages.some((m) => m.role === "assistant" && m.usage.input + m.usage.cacheRead > 0);
@@ -66,10 +66,11 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean; s
     history: o.skipHistory ? [] : app.history(session),
     tasks: app.scheduler.list().map(({ secret: _, ...t }) => ({ ...t, repeat: ruleLabel(t) })),
     waits: app.scheduler.waits(),
-    memory: app.memory.all,
+    profile: app.profile,
+    memory: app.hindsight?.items ?? [],
     hindsight: app.hindsight?.status ?? app.memoryService,
+    memoryProvider: app.memoryProvider,
     managedMemory: app.channel === "desktop" && process.env.KOMO_HINDSIGHT !== "1",
-    memoryStatus: app.memoryStatus(session),
     brief: app.brief?.view() ?? null,
     skills: { autoLearn: app.skills.autoLearn, list: app.skills.list() },
     sessionTools: {

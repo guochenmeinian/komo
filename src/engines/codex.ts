@@ -19,7 +19,7 @@ function operation(item: Frame) {
     case "commandExecution": return { name: "command", args: { command: item.command, cwd: item.cwd }, output: item.aggregatedOutput };
     case "fileChange": return { name: "changes", args: { changes: item.changes }, output: item.changes };
     case "webSearch": return { name: "web_search", args: { query: item.query || item.action?.query || item.action?.url || "" }, output: item.action ?? item.query };
-    case "mcpToolCall": return { name: item.server === AGENTS_SERVER ? `${AGENTS_SERVER}.${item.tool}` : "mcp", args: { server: item.server, tool: item.tool, arguments: item.arguments }, output: item.result ?? item.error };
+    case "mcpToolCall": return { name: item.server === AGENTS_SERVER ? `${AGENTS_SERVER}.${item.tool}` : "mcp", args: { server: item.server, tool: item.tool, arguments: item.arguments }, output: item.result?.content ?? item.error?.message ?? item.result ?? item.error };
   }
 }
 
@@ -46,9 +46,11 @@ interface CodexConfig {
   env?: Record<string, string>;
   endpoint?: EndpointConfig;
 }
+/** 长期记忆只用 komo 的（Hindsight）：Codex 自带的在 komo 里不读也不写，不改用户的 ~/.codex/config.toml */
+const NO_MEMORY = ["-c", "features.memories=false"];
 /** 后台问一句时关掉它所有的工具：命令、搜索、连接器、插件、用户自己配的 MCP */
 const TEXT_ONLY_OFF = ["shell_tool", "unified_exec", "apps", "plugins", "view_image", "multi_agent", "goals", "image_generation", "sleep_tool", "code_mode", "code_mode_host",
-  "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks", "memories", "skill_search", "tool_suggest"];
+  "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks", "skill_search", "tool_suggest"];
 /** mcp_servers={} 会和配置文件合并，清不掉，只能按名字一个个关 */
 function textOnlyArgs(home?: string) {
   let config = "";
@@ -82,7 +84,7 @@ class CodexProcess {
     const ownHome = home && prepareCodexHome(home); // 先备好，下面要读里面的配置
     const hidden = ["OPENAI_API_KEY", CODEX_KEY_ENV, ...Object.keys(agents?.env ?? {})];
     this.wire = spawnEngine(command, [
-      "app-server", "--listen", "stdio://", "-c", `shell_environment_policy.exclude=${toml(hidden)}`, ...(textOnly ? textOnlyArgs(ownHome) : ["-c", 'web_search="live"']),
+      "app-server", "--listen", "stdio://", ...NO_MEMORY, "-c", `shell_environment_policy.exclude=${toml(hidden)}`, ...(textOnly ? textOnlyArgs(ownHome) : ["-c", 'web_search="live"']),
       ...(endpoint ? codexEndpointArgs(endpoint) : []),
       ...(model ? ["-c", `model=${toml(model)}`] : []),
       ...(agents ? codexAgentsArgs(agents) : []),
@@ -237,7 +239,7 @@ async function codexTurn(proc: CodexProcess, model: string | undefined, turn: Li
         const op = operation(item);
         if (!op) break;
         operations.set(item.id, op);
-        items.start(item.id, op.name, op.args, false);
+        items.start(item.id, op.name, op.args); // 要审批的，随后的审批请求会把状态改掉
         // webSearch 完成时没有 status 字段（Codex 0.156）：只把 failed、declined 和非零退出码算失败
         if (message.method === "item/completed") items.end(item.id, item.status !== "failed" && item.status !== "declined" && (item.exitCode == null || item.exitCode === 0), op.output);
         break;

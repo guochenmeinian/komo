@@ -26,7 +26,7 @@ export class Conversations {
       const previous = this.live.at(-1);
       if (event.type === "text" && previous?.type === "text") {
         this.live[this.live.length - 1] = { type: "text", delta: (event.replace ? "" : previous.delta) + event.delta };
-      } else if (event.type !== "state" && event.type !== "memory" && event.type !== "skill" && event.type !== "brief" && event.type !== "turn_end") {
+      } else if (event.type !== "state" && event.type !== "skill" && event.type !== "brief" && event.type !== "turn_end") {
         this.live.push(event);
       }
       this.emit(event, event.sessionId ?? app.session.id);
@@ -97,18 +97,23 @@ export class Conversations {
   }
 
   setEngine(value: unknown, id = this.selected.id) {
-    this.app.setEngine(value, this.app.getSession(id));
+    const session = this.app.getSession(id);
+    // 开过口的会话不换引擎：另一家接不上原来的线程和工具记录。想换就新开一个
+    if (session.messageCount && value !== this.app.engineFor(session)) throw new Error("对话开始后不能换 AI，请新开一个对话");
+    this.app.setEngine(value, session);
   }
 
   stop(id = this.selected.id, turnId?: string) {
     return this.app.stop(id, turnId);
   }
 
-  compact(id = this.selected.id) {
-    const session = this.app.getSession(id);
-    if (!this.app.brainOf(session)) throw new Error("当前执行引擎自行管理上下文");
-    if (this.app.busy || this.app.inbox.size || this.app.turns?.pending().length) throw new Error("等当前任务结束后再折叠");
-    return new Promise<void>((finish) => this.app.inbox.push({ kind: "compact", session, finish }));
+  retry(turnId: string, id = this.selected.id) {
+    if (!this.app.turns || this.app.inbox.isClosed) throw new Error("收件箱已关闭");
+    const permissions = this.app.permissionsFor(this.app.getSession(id));
+    this.app.turns.retry(id, turnId, mode => permissions.effectiveMode(mode));
+    this.app.getSession(id).retried(turnId);
+    this.app.refresh();
+    this.app.inbox.poke();
   }
 
   trashSession(id: string) {

@@ -37,7 +37,7 @@ export function listedTools(tools: readonly ToolDef[]): ToolDef[] {
       name: FIND_TOOL, risk: "read",
       description: `Find a tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with ${USE_TOOL}. Tools reached this way: ${names}`,
       parameters: Type.Object({ query: Type.String({ description: "What you want to do, in a few words, or a tool's exact name." }) }),
-      run: ({ query }) => findTools(hiddenTools(tools), query),
+      run: ({ query }) => findTools(hiddenTools(tools), query, tools.filter((t) => !hidden.has(t))),
     }),
     defineTool({
       name: USE_TOOL,
@@ -52,8 +52,11 @@ export function listedTools(tools: readonly ToolDef[]): ToolDef[] {
 }
 
 /** 名字里命中的词算 3 分，说明里命中算 1 分；给的正好是名字就只回那一个 */
-export function findTools(hidden: readonly ToolDef[], query: string): string {
+export function findTools(hidden: readonly ToolDef[], query: string, own: readonly ToolDef[] = []): string {
   const q = query.trim();
+  // 问的是 Komo 自己的工具：有的引擎把工具表收起来，模型会来这里找
+  const asked = own.filter((t) => q.split(/[^\w-]+/).includes(t.name));
+  if (asked.length) return JSON.stringify({ matches: asked.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })), next: `These are Komo's own tools and already available: call them directly by name, not through ${USE_TOOL}.` });
   const exact = hidden.find((t) => t.name === q);
   const words = terms(q.replace(/[_-]+/g, " "));
   const ranked = exact ? [exact] : hidden

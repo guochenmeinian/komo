@@ -1,5 +1,4 @@
 /** 曲库和任务。一首歌一个文件夹：song.json、video.mp4。和弦、六线谱各扒各的；助手通过 tools.ts 里的工具用它。 */
-import { checkedGoal, recordPractice, progress, type Practice } from "./practice.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +8,7 @@ import type { Ask } from "./codex.js";
 import * as media from "./media.js";
 import { applyEdits, barOf, barStart, describe, fretOf, lastBar, MAX_FRET, rebeat, settle, STANDARD, timeAt, toText, type BarEdit, type Chord, type Note, type Score } from "./score.js";
 import { searchVideos, type Wanted } from "./search.js";
-import { findHarmony, frameTimes, readSegment, segments, type Frame } from "./transcribe.js";
+import { findHarmony, frameTimes, readSegment, segments, type Frame, type Segment } from "./transcribe.js";
 
 type State = "skipped" | "waiting" | "running" | "done" | "error";
 export interface Job { state: State; progress?: number; total?: number; startedAt?: number; error?: string }
@@ -23,8 +22,6 @@ export interface Song {
   /** 已经扒完的段，重试时只补没完成的 */
   segmentsDone: number[];
   canUndo?: boolean;
-  practice?: Practice;
-  weeklyGoal?: number;
   /** 在哪段对话里聊它 */
   sessionId?: string;
 }
@@ -45,6 +42,8 @@ export class Studio extends EventEmitter {
   private readonly undo = new Map<string, Undo[]>();
   private readonly running = new Map<string, AbortController>();
   private readonly checking = new Set<string>();
+  /** 最近一首歌的音频分析，接连重扒几处时不用再算 */
+  private heard?: { id: string; analysis: Analysis };
   private readonly listening = new Set<AbortController>();
   /** 每段对话右边现在开着哪首歌、选中了哪几小节，由界面告诉这里 */
   private readonly shown = new Map<string, { id: string; bars?: Bars; playback?: Playback }>();
@@ -58,6 +57,8 @@ export class Studio extends EventEmitter {
         // 上次没跑完就退出了：标出来，由用户点重试
         for (const job of [song.video, song.chords, song.tab]) if (job.state === "running" || job.state === "waiting") Object.assign(job, { state: "error", error: "上次没有跑完" });
         song.canUndo = false;
+        // 旧谱的音是逐个吸附的，打开时按拍重新对齐
+        if (song.score) song.score = settle(song.score);
         this.songs.set(song.id, song);
       } catch { /* 不是歌的文件夹 */ }
     }
@@ -67,7 +68,7 @@ export class Studio extends EventEmitter {
   get(id: string) { return this.songs.get(id); }
   list() {
     return [...this.songs.values()].sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, practice, source }) => ({ id, title, createdAt, duration, sessionId, sourceKind: source.kind, playbackOnly: tab.state === "skipped", practice: practice && progress(practice), busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
+      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, source }) => ({ id, title, createdAt, duration, sessionId, sourceKind: source.kind, playbackOnly: tab.state === "skipped", busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
   }
   view(id: string) {
     const song = this.songs.get(id);
@@ -82,7 +83,7 @@ export class Studio extends EventEmitter {
         if (value) this.emit("change", id);
       }).catch(() => {});
     }
-    return song && { ...song, practice: song.practice && progress(song.practice), hasVideo: song.video.state === "done" };
+    return song && { ...song, hasVideo: song.video.state === "done" };
   }
   isBusy(id: string) { return this.running.has(id); }
 
@@ -314,24 +315,44 @@ export class Studio extends EventEmitter {
     return { from, to: Math.min(to, last) };
   }
 
-  setGoal(id: string, value: unknown) {
-    const song = this.need(id);
-    song.weeklyGoal = checkedGoal(value);
-    if (song.practice) song.practice.goal = song.weeklyGoal;
-    this.save(song);
-  }
-
-  practice(id: string, bars: Bars | null, speed?: unknown, goal?: unknown) {
-    const song = this.need(id);
-    if (!bars) delete song.practice;
-    else {
-      if (!song.score) throw new Error("谱还没有出来");
-      const range = this.range(song.score, bars);
-      if (range.to !== bars.to) throw new Error("谱面已更新，请重新选择练习小节");
-      song.practice = recordPractice(song.practice, range, speed, goal);
-      song.weeklyGoal = song.practice.goal;
-    }
-    this.save(song);
+  /**
+   * 只重扒几小节：这几小节的音换成新听到的，别处不动，可以撤销。
+   * hint 是用户说哪里不对，照着去听
+   */
+  async rehear(id: string, bars: Bars, hint?: string, signal?: AbortSignal): Promise<Bars> {
+    const song = this.need(id), { score } = song;
+    if (!score || song.video.state !== "done") throw new Error("谱还没有出来");
+    if (song.staticImage) throw new Error("静态封面无法核对指法");
+    if (this.running.has(id)) throw new Error("这首歌还在扒，扒完再重听");
+    const range = this.range(score, { from: bars.from, to: Math.min(bars.to, Math.max(bars.from, lastBar(score))) }), start = timeAt(score.beats, barStart(score, range.from)), end = timeAt(score.beats, barStart(score, range.to + 1));
+    const control = new AbortController(), abort = () => control.abort(), temp = this.path(id, `work-${randomUUID().slice(0, 8)}`), video = this.path(id, "video.mp4");
+    signal?.addEventListener("abort", abort, { once: true });
+    this.listening.add(control);
+    try {
+      signal?.throwIfAborted();
+      if (this.heard?.id !== id) this.heard = { id, analysis: await this.tools.analyze(video, control.signal) };
+      const a = this.heard.analysis, slack = 0.1 * 60 / score.bpm, first = a.onsets.findIndex((o) => o.time >= start - slack), after = a.onsets.findIndex((o) => o.time >= end - slack);
+      if (first < 0 || after === first) throw new Error("这几小节没有听到起音");
+      mkdirSync(temp, { recursive: true });
+      // 每段只带自己那几小节的旧谱
+      const about = (seg: Segment) => {
+        const bars = Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i).filter((b) => timeAt(score.beats, barStart(score, b + 1)) > seg.start && timeAt(score.beats, barStart(score, b)) < seg.end), here = { from: bars[0] ?? range.from, to: bars.at(-1) ?? range.to };
+        return `\n\nThis clip is bars ${here.from}-${here.to} of ${JSON.stringify(song.title)}, listened to again because the user doubts the first transcription. That transcription as "bar | beat:chord | beat:string/fret(techniques)":\n${describe(score, here)}${hint ? `\nThe user says: ${hint}` : ""}\nDecide afresh from the recording; keep what holds up.`;
+      };
+      const parts: Note[][] = [], queue = segments(a, first, after < 0 ? a.onsets.length : after);
+      const hear = async (seg: Segment) => {
+        const audio = join(temp, `s${seg.index}.wav`);
+        const [, frames]: [unknown, Frame[]] = await Promise.all([this.tools.media.cutAudio(video, audio, seg.start, seg.end, control.signal), this.tools.media.grabFrames(video, temp, `s${seg.index}`, frameTimes(a, seg, FRAMES), control.signal)]);
+        parts.push(await readSegment(this.tools.ask, a, () => song.score!.beats, seg, audio, frames, control.signal, about(seg)));
+      };
+      // 整首也一次听完；有一段失败就停下其余的，原来的谱不动
+      await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => { for (let seg = queue.shift(); seg; seg = queue.shift()) await hear(seg); })).catch((e) => { queue.length = 0; control.abort(); throw e; });
+      const notes = parts.flat();
+      if (!notes.length) throw new Error("没有听出吉他音，原来的谱没有改");
+      const inside = (s: Score, n: Note) => { const b = barOf(s, n.beat); return b >= range.from && b <= range.to; };
+      this.change(id, Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i), (s) => settle({ ...s, notes: [...s.notes.filter((n) => !inside(s, n)), ...notes] }));
+      return range;
+    } finally { rmSync(temp, { recursive: true, force: true }); this.listening.delete(control); signal?.removeEventListener("abort", abort); }
   }
 
   /** 让谱面循环几小节 */

@@ -22,7 +22,7 @@ try {
   run("cp", "-Rc", join(root, "node_modules/electron/dist/Electron.app"), built);
   const contents = join(built, "Contents"), resources = join(contents, "Resources"), plist = join(contents, "Info.plist");
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  for (const [key, value] of Object.entries({ CFBundleName: "Komo", CFBundleDisplayName: "Komo", CFBundleIdentifier: ID, CFBundleIconFile: "komo.icns", CFBundleShortVersionString: version, CFBundleVersion: version })) run("plutil", "-replace", key, "-string", value, plist);
+  for (const [key, value] of Object.entries({ NSMicrophoneUsageDescription: "调音器使用麦克风在本机检测吉他音高。", CFBundleName: "Komo", CFBundleDisplayName: "Komo", CFBundleIdentifier: ID, CFBundleIconFile: "komo.icns", CFBundleShortVersionString: version, CFBundleVersion: version })) run("plutil", "-replace", key, "-string", value, plist);
 
   const documents = [
     { CFBundleTypeName: "Komo score", CFBundleTypeExtensions: ["tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "mxl"] },

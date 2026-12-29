@@ -78,6 +78,10 @@ test("三个引擎给展示工具起的名字都认得", () => {
   const codex = { server: "komo", tool: "show_file", arguments: args };
   assert.deepEqual(shown("komo_native__codex__komo_show_file", codex), { kind: "file", input: args });
   assert.equal(toolLabel("komo_native__codex__komo_show_file", codex), "展示 a.png");
+  const call = (tool: string, input: object) => toolLabel(`komo_native__codex__komo_${tool}`, { server: "komo", tool, arguments: input });
+  assert.equal(call("song_rehear", { from_bar: 9, to_bar: 12 }), "重听 第 9–12 小节");
+  assert.equal(call("new_tool", {}), "new_tool", "没起名的也不露前缀");
+  assert.equal(toolLabel("komo_native__claude__mcp__komo__chart_write", { bars: [{}, {}] }), "写进吉他谱 2 小节");
   assert.equal(shown("show_chart", { labels: [] }), null);
 });
 

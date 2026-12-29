@@ -19,7 +19,7 @@ import { ownWorkspaces, protectedPaths, type Workspace } from "./workspace.js";
 
 const q = (p: string) => JSON.stringify(p); // SBPL 的字符串和 JSON 一样用双引号和反斜杠转义
 
-/** 本用户的系统临时目录，例如 /var/folders/8t/…/T/ */
+/** 本用户的系统临时目录，例如 /var/folders/xx/…/T/ */
 const userTemp = () => {
   const r = spawnSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim().replace(/\/$/, "") : "";

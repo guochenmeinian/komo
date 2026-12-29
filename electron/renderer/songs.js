@@ -1,10 +1,11 @@
 import { bindRate } from "./rate.js";
 // 曲谱：侧栏里的歌、中间的视频和六线谱、对话里的歌曲卡片。聊天本身由 app.js 管。
 import { createWorkspace } from "./workspace.js";
+import { createNowPlaying } from "./now-playing.js";
 import { bindLive } from "./live.js";
 import { bindScrubber } from "./scrubber.js";
 import { bindDrawer, transition } from "./drawer.js";
-import { createPractice } from "./practice.js";
+import { notate } from "./rhythm.js";
 import { barStart, beatAt, TabView, timeAt } from "./tab.js";
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -13,28 +14,43 @@ const LINK = /^(https?:\/\/)?([\w-]+\.)*(youtube\.com|youtu\.be)\/\S+$/i;
 export const isVideoLink = (text) => LINK.test(text.trim());
 const SHORT = 5;
 
-export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft }) {
+export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft, conversation }) {
   const app = $("app"), video = $("video");
-  const setRate = bindRate($, video, () => practice.selection(bars));
+  const setRate = bindRate($, video);
   const drawer = bindDrawer({ $, app });
   const run = (name, ...args) => ask(name, ...args).catch((error) => { toast(error.message); });
   const ranges = new Map();
-  const workspace = createWorkspace({ $, el, icon, ask, toast, draft, drawer, makeRoom, restoreRoom, contextChanged,
-    mount: show,
+  const now = createNowPlaying({ $ });
+  // 切走时视频还在放：画面收起来，声音换到这个播放器接着放，回来再接回去
+  let away, place;
+  function leaveSound(name) {
+    const sound = new Audio(video.currentSrc), id = current, range = looping && bars && song?.score && { from:Math.max(0, timeAt(song.score.beats, barStart(song.score, bars.from))), to:timeAt(song.score.beats, barStart(song.score, bars.to + 1)) };
+    sound.currentTime = video.currentTime;
+    sound.playbackRate = sound.defaultPlaybackRate = video.playbackRate;
+    sound.volume = video.volume; sound.muted = video.muted;
+    if (range) sound.ontimeupdate = () => { if (sound.currentTime >= range.to) sound.currentTime = range.from; };
+    sound.onended = () => { if (range) { sound.currentTime = range.from; void sound.play(); } else now.stop(id); };
+    sound.onerror = () => now.stop(id);
+    away = { id, sound };
+    now.show({ key:id, name, go:workspace.back({ key:id }, place), stop() { sound.onerror = null; sound.pause(); sound.removeAttribute("src"); sound.load(); if (away?.sound === sound) away = undefined; } });
+    void sound.play().catch(() => now.stop(id));
+  }
+  const workspace = createWorkspace({ $, el, icon, ask, toast, draft, drawer, makeRoom, restoreRoom, contextChanged, conversation,
+    mount: show, now, hush: id => { if (away?.id === id) now.stop(id); },
     stash(item) {
       if (item.song !== current || !song) return;
-      Object.assign(item, { time: video.currentTime, bars, follow, speed: $("speed").value, scroll: $("tab").scrollTop });
+      Object.assign(item, { time: video.currentTime, bars, looping, follow, speed: $("speed").value, scroll: $("tab").scrollTop });
     },
   });
-  let all = [], session = null, current = null, song = null, bars = null, everything = false, digits = "", digitTimer;
+  let resume, all = [], session = null, current = null, song = null, bars = null, looping = false, everything = false, digits = "", digitTimer;
 
   const tab = new TabView($("tab"), {
-    seek: seekTo,
+    seek: jump,
     pickRange: setBars,
     pick: (bar, extend) => setBars(extend && bars ? { from: Math.min(bars.from, bar), to: Math.max(bars.to, bar) } : bars?.from === bar && bars.to === bar ? null : { from: bar, to: bar }),
   });
 
-  const live = bindLive({ $, seek: seekTo, select: setBars, video, play: () => play() });
+  const live = bindLive({ $, seek: jump, select: setBars, video, play: () => play() });
   let follow = true, firstView = true;
   function view() {
     const available = !!(song?.hasVideo && !video.error && song.score?.notes.length);
@@ -75,17 +91,37 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       ? { seconds: video.currentTime, rate: video.playbackRate } : undefined;
     return ask("songShown", session, current, bars, position).catch(() => {});
   };
-  function setBars(next) {
-    bars = next;
-    if (current && workspace.active()?.song === current) workspace.active().bars = bars;
+  /** 选中几小节：提问会带上它们。循环是另一回事，按了 Loop 才循环 */
+  function setBars(next, loop = false) {
+    bars = next; looping = !!next && loop;
+    if (current && workspace.active()?.song === current) Object.assign(workspace.active(), { bars, looping });
     tab.range(bars);
     live.range(bars);
-    const label = bars && (bars.from === bars.to ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`);
-    $("loopBars").hidden = $("barsChip").hidden = !bars;
-    if (bars) $("barsChip").textContent = `${label} ×`;
-    practice.selection(bars);
+    $("picked").hidden = $("barsChip").hidden = !bars;
+    $("loopBars").setAttribute("aria-pressed", looping);
+    if (bars) {
+      const one = bars.from === bars.to;
+      $("barsChip").textContent = (one ? `第 ${bars.from} 小节` : `第 ${bars.from}–${bars.to} 小节`) + " ×";
+      $("pickedBars").textContent = one ? `Bar ${bars.from}` : `Bars ${bars.from}–${bars.to}`;
+    }
     report();
   }
+  const outside = t => { const s = song?.score; return !!(bars && s) && (t < timeAt(s.beats, barStart(s, bars.from)) - .01 || t >= timeAt(s.beats, barStart(s, bars.to + 1))); };
+  /** 在谱上点一下：点在选区外就取消选中 */
+  function jump(time) { if (outside(time)) setBars(null); seekTo(time); }
+  $("loopBars").onclick = () => {
+    if (!bars || !song?.score) return;
+    setBars(bars, !looping);
+    if (!looping || !song.hasVideo) return;
+    if (outside(video.currentTime)) video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, bars.from)));
+    void play();
+  };
+  $("clearBars").onclick = $("barsChip").onclick = () => setBars(null);
+  $("rehearBars").onclick = () => {
+    if (!bars) return;
+    if (app.classList.contains("score-focus")) drawer.show(true);
+    draft(`重新听一遍第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节，把音、节奏和推弦滑弦改准。`);
+  };
 
   // ── 侧栏 ──
   let libraryVersion = 0, libraryKey;
@@ -93,17 +129,29 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     const version = ++libraryVersion;
     const list = await ask("songs");
     if (version !== libraryVersion) return;
-    all = list;
+    all = arrange(list);
     // Segment completions update the score, not the library rows. Keep the
     // current DOM (including a pointer-down row) until its contents change.
-    const key = JSON.stringify(list.map(s => [s.id, s.title, s.duration, s.busy, s.failed, s.practice, s.sourceKind, s.playbackOnly]));
+    const key = JSON.stringify(all.map(s => [s.id, s.title, s.duration, s.busy, s.failed, s.sourceKind, s.playbackOnly]));
     if (key === libraryKey) return;
     libraryKey = key;
     workspace.prune(new Set(all.map(s => s.id)));
     for (const s of all) workspace.rename(s.id, s.title);
     drawList();
-    practice.library(all.filter(s => !s.failed && !s.busy && !s.playbackOnly));
   }
+  const orderKey = "komo.songOrder";
+  /** 手动排过的按排的来，新的歌在最前 */
+  function arrange(list) {
+    let order = [];
+    try { order = JSON.parse(localStorage.getItem(orderKey)) ?? []; } catch { /* 当作没排过 */ }
+    return list.map((song, i) => [order.indexOf(song.id), i, song]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  }
+  workspace.sortable($("songs"), ids => {
+    // 只显示前几首时，没显示的接在后面
+    localStorage.setItem(orderKey, JSON.stringify([...ids, ...all.map(s => s.id).filter(id => !ids.includes(id))]));
+    all = arrange(all);
+    drawList();
+  }, drawList);
   function drawList() {
     workspace.library();
     const q = $("search").value.normalize("NFKC").trim().toLowerCase();
@@ -114,19 +162,11 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     });
     const shown = q || everything ? found : found.slice(0, SHORT);
     $("songs").replaceChildren(...shown.map((s) => {
-      const entry = el("div", "session-entry"), row = el("button", s.id === current ? "row on" : "row"), name = el("div", "row-text");
-      row.type = "button"; row.title = s.title; row.onclick = () => open(s.id);
-      name.append(el("div", "row-name", s.title));
-      const source = icon(s.sourceKind === "youtube" ? "globe" : "music", 14);
-      source.setAttribute("aria-label", s.sourceKind === "youtube" ? "YouTube" : "本地视频");
-      row.append(source, name, s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)));
-      const trash = el("button", "session-trash");
-      trash.type = "button"; trash.title = "删除"; trash.setAttribute("aria-label", `删除 ${s.title}`); trash.append(icon("trash", 15));
-      trash.onclick = () => run("songRemove", s.id);
-      entry.append(row, trash);
-      return entry;
+      return workspace.row({ mark:workspace.mark({ song:s.id, name:s.title }), name:s.title, current:s.id === current, drag:!q && s.id, run:() => open(s.id),
+        end:s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)),
+        actions:[["trash", "删除", () => run("songRemove", s.id)]] });
     }));
-    if (!found.length && !$("documents").childElementCount) $("songs").append(el("div", "side-empty", q ? "没有找到" : "贴 YouTube 链接或拖视频进来，就开始扒谱"));
+    if (!found.length && !$("documents").childElementCount) $("songs").append(el("div", "side-empty", q ? "没有找到" : "还没有资料，点 + 添加，或贴 YouTube 链接扒谱"));
     if (q) {
       const find = el("button", "side-more", "在 YouTube 找视频…");
       find.type = "button";
@@ -146,20 +186,18 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     workspace.add({ key:id, song:id, name:all.find(s => s.id === id)?.title || "曲谱" });
   }
   $("songChip").onclick = close;
-  function draftPractice(remind) {
+  $("practiceSong").onclick = () => {
     if (!song) return;
-    const range = bars ? `第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节` : "";
-    const target = `《${song.title}》${range}（曲谱 ${song.id}）`;
-    draft(remind ? `提醒我练习${target}，时间是` : `${target}怎么练？`);
-  }
-  $("practiceSong").onclick = () => draftPractice(false);
-  $("remindSong").onclick = () => draftPractice(true);
+    draft(`《${song.title}》${bars ? `第 ${bars.from === bars.to ? bars.from : bars.from + "–" + bars.to} 小节` : ""}（曲谱 ${song.id}）怎么练？`);
+  };
   function show(id, saved) {
     if (id === current) { if (id) makeRoom(); return; }
     scrub.reset();
     const hadSong = !!current;
     digits = "";
+    if (current && song && !video.paused && !video.ended) leaveSound(song.title);
     video.pause(); video.removeAttribute("src"); video.load();
+    if (id && away?.id === id) { resume = away.sound.currentTime; now.stop(id); } else resume = undefined;
     live.configure(null);
     firstView = true;
     follow = saved?.follow ?? true;
@@ -167,9 +205,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("importIssue").hidden = $("songActivity").hidden = true;
     $("songActivity").replaceChildren();
     $("log").querySelectorAll(".before-import").forEach(node => node.classList.remove("before-import"));
-    tab.clear(); song = null; current = id;
+    tab.clear(); song = null; current = id; place = session;
     if (id) makeRoom(); else if (hadSong) restoreRoom();
-    setBars(saved?.bars || null);
+    setBars(saved?.bars || null, saved?.looping);
     draw(); drawList(); contextChanged();
     if (id) void refresh();
   }
@@ -184,7 +222,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (saved) {
       ranges.delete(id);
       open(saved.id);
-      setBars(saved.bars);
+      setBars(saved.bars, true);
     }
   }
 
@@ -207,14 +245,14 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
           for (const node of $("log").children) node.classList.add("before-import");
         }
         song = next || null;
+        if (song) song.score = notate(song.score);
         draw();
       } while (again);
     } catch (error) { toast(error.message); }
   }
 
   function draw() {
-    practice.draw(song);
-    if (song?.score && !song.score.chords.length && !song.score.notes.length) $("practice").hidden = true;
+    $("practice").hidden = !song?.score || (!song.score.chords.length && !song.score.notes.length);
     const visible = !!(song?.hasVideo || song?.score);
     $("songContext").hidden = !visible;
     if (visible) $("songChip").textContent = "♫ " + song.title + " ×";
@@ -241,8 +279,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("songTitle").textContent = $("songTitle").title = Object.hasOwn(fallback, song.title) ? fallback[song.title] : song.title;
     $("songFacts").textContent = $("songFacts").title = s?.key ? `${Math.round(s.bpm)} BPM · ${s.beatsPerBar} beats/bar · ${s.key} · ${s.capo ? `Capo ${s.capo}` : "No capo"}` : "";
     workspace.rename(song.id, $("songTitle").textContent);
-    $("songRedo").disabled = !!song.staticImage || !song.hasVideo || [song.video, song.chords, song.tab].some((j) => j.state === "running");
-    $("songUndo").disabled = !song.canUndo; $("songCopy").disabled = !s?.notes.length;
+    $("songCopy").disabled = !s?.notes.length;
     if (song.hasVideo && !video.getAttribute("src")) { video.src = `/video/${song.id}`; video.playbackRate = video.defaultPlaybackRate = Number($("speed").value); }
     jobs();
     if (bars && (!s || barStart(s, bars.to) >= s.beats.length)) setBars(null);
@@ -256,10 +293,11 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     live.range(bars);
     if (!s) tab.clear();
     view();
-    if (restore?.time && song.hasVideo) {
-      video.currentTime = restore.time;
+    if ((resume ?? restore?.time) && song.hasVideo) {
+      video.currentTime = resume ?? restore.time;
       tick();
     }
+    if (restore && resume !== undefined && song.hasVideo) { resume = undefined; void play(); }
     if (restore?.scroll) $("tab").scrollTop = restore.scroll;
     if (focusLane) $("lane").focus({ preventScroll: true });
   }
@@ -376,18 +414,19 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
       lastPosition = position;
     }
     if (scrub.time == null && $("seek").valueAsNumber !== position) $("seek").value = position;
-    if (!s) { $("chordLabel").textContent = $("nowChord").textContent = $("nextChord").textContent = chordShown = ""; return; }
-    if (scrub.time == null && bars && !video.paused && !video.seeking) {
+    if (!s) { $("chordRow").replaceChildren(); chordShown = ""; return; }
+    if (scrub.time == null && looping && !video.paused && !video.seeking) {
       const from = timeAt(s.beats, barStart(s, bars.from)), to = timeAt(s.beats, barStart(s, bars.to + 1));
       if (t >= to || t < from - 0.3) video.currentTime = Math.max(0, from);
     }
     const beat = beatAt(s.beats, t), i = chordAt(s.chords, beat + 0.05);
-    const now = s.chords[i]?.name ?? "", next = s.chords[i + 1]?.name ?? "";
-    if (chordShown !== `${now}|${next}`) {
-      chordShown = `${now}|${next}`;
-      $("chordLabel").textContent = now ? "Now" : next ? "Up next" : "";
-      $("nowChord").textContent = now || next;
-      $("nextChord").textContent = now && next ? `Next  ${next}` : "";
+    // 一次看几个和弦：四拍子四个，三拍子三个。当前的在最左，后面的依次跟上
+    const count = Math.max(3, Math.min(4, s.beatsPerBar)), from = Math.max(0, i), shown = Array.from({ length:count }, (_, k) => s.chords[from + k]?.name ?? "");
+    const key = i + "|" + shown.join("|");
+    if (chordShown !== key) {
+      chordShown = key;
+      $("chordRow").style.setProperty("--count", count);
+      $("chordRow").replaceChildren(...shown.map((name, k) => { const cell = el("span", k === 0 && i >= 0 ? "on" : null, name); cell.title = name; return cell; }));
     }
     if (!$("board").hidden) live.tick(t, beat);
     if (!$("tab").hidden) tab.cursor(t, !video.paused, beat);
@@ -407,6 +446,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("play").setAttribute("aria-label", paused ? "Play" : "Pause");
   }
   video.addEventListener("play", () => { playIcon(); cancelAnimationFrame(animation); frame(); });
+  video.addEventListener("play", () => now.stop());
   video.addEventListener("pause", () => { cancelAnimationFrame(animation); playIcon(); });
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
   playIcon();
@@ -414,7 +454,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (error.name !== "AbortError") toast("Playback failed. Check the local video file.");
   });
   video.addEventListener("ended", () => {
-    if (scrub.time != null || !bars || !song?.score) return;
+    if (scrub.time != null || !looping || !song?.score) return;
     const start = Math.max(0, timeAt(song.score.beats, barStart(song.score, bars.from)));
     if (start >= video.duration) return;
     video.currentTime = start;
@@ -425,20 +465,16 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   function seekTo(time) {
     if (!Number.isFinite(video.duration)) return;
     const t = Math.max(0, Math.min(time, video.duration));
-    const s = song?.score;
-    if (bars && s && (t < timeAt(s.beats, barStart(s, bars.from)) || t >= timeAt(s.beats, barStart(s, bars.to + 1)))) setBars(null);
+    // 拖到循环外面就不再循环，选中的小节还留着
+    if (looping && outside(t)) setBars(bars);
     video.currentTime = t;
     tick();
     if (!$("tab").hidden) tab.reveal();
   }
   const scrub = bindScrubber({ slider: $("seek"), video, render: tick, commit: seekTo, play });
 
-  $("loopBars").onclick = $("barsChip").onclick = () => setBars(null);
-
-  $("songClose").onclick = close;
-  $("songUndo").onclick = () => run("songUndo", current);
+  $("songClose").onclick = () => workspace.home();
   $("songCopy").onclick = () => ask("songCopy", current).then(() => toast("Tab copied"), (error) => toast(error.message));
-  $("songRedo").onclick = () => { if (confirm("Transcribe again? This replaces the score and your edits. Your chat will be kept.")) run("songRedo", current); };
 
   /* 键盘：空格播放；选中一个音后，数字改品位，↑↓ 换弦（音高不变），退格删掉 */
   $("stage").addEventListener("pointerup", (e) => { if (!e.target.closest("button, input, select, .tab")) $("tab").focus({ preventScroll: true }); });
@@ -491,7 +527,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (e.type === "loop" && e.id === current) {
       await refresh();
       if (e.sessionId !== session || e.id !== current || !song?.score) return;
-      setBars(e.bars);
+      setBars(e.bars, true);
       const start = () => { if (e.sessionId !== session || e.id !== current || !song?.score || bars !== e.bars) return; video.currentTime = Math.max(0, timeAt(song.score.beats, barStart(song.score, e.bars.from))); void play(); };
       if (video.readyState >= 1) start(); else video.addEventListener("loadedmetadata", start, { once: true });
     }
@@ -505,25 +541,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     box.append(b);
     return box;
   }
-  const practice = createPractice({ $, el, ask, toast, sessionId, reload: load,
-    async resume(id, point) {
-      const where = session;
-      open(id);
-      if (!point) return;
-      await refresh();
-      if (where !== session || song?.id !== id || !song.score) return;
-      const score = song.score;
-      if (barStart(score, point.to) >= score.beats.length) return toast("Score updated. Select the bars again.");
-      setRate(point.speed);
-      setBars({ from: point.from, to: point.to });
-      const start = Math.max(0, timeAt(score.beats, barStart(score, point.from)));
-      video.currentTime = start;
-      tick();
-      if (!$("tab").hidden) tab.reveal();
-      ($("lane").hidden ? $("tab") : $("lane")).focus({ preventScroll: true });
-    },
-  });
   const ready = load().catch((error) => toast(error.message));
   const link = (url, where) => ask("songAdd", url, where).then((id) => added(id, where));
-  return { workspace, ready, drawer, report, updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link };
+  return { workspace, ready, drawer, report, currentScore: () => ({ song, bars }), onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link };
 }

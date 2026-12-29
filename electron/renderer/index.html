@@ -9,10 +9,12 @@
   <link rel="stylesheet" href="./render.css">
   <link rel="stylesheet" href="./songs.css">
   <link rel="stylesheet" href="./workspace.css">
+  <link rel="stylesheet" href="./music-tools.css">
 </head>
 <body>
   <div class="frame" aria-hidden="true"></div>
 
+  <div id="launch" role="status" aria-label="正在打开 Komo"><img src="./komo.svg" alt="">Komo</div>
   <div class="app panel-closed" id="app">
     <nav class="sidebar" id="sidebar" aria-label="会话">
       <div class="side-top" aria-hidden="true"></div>
@@ -24,14 +26,26 @@
           <kbd id="searchKey"></kbd>
         </label>
       </div>
+      <div class="practice-tools">
+        <button class="library-link" data-tool="tuner"><i data-icon="tuner" data-size="16"></i>调音器</button>
+        <button class="library-link" data-tool="ireal"><i data-icon="piano" data-size="16"></i>iReal Pro</button>
+      </div>
       <div class="side-list">
-        <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i>资料库<i data-icon="chevron-right" data-size="14"></i></button>
-        <div class="side-songs" id="library" hidden>
-          <button id="openStudy" class="library-link" type="button"><i data-icon="plus" data-size="15"></i>添加资料<kbd>⌘O</kbd></button>
-          <div id="documents" class="sessions"></div>
-          <div id="songs" class="sessions"></div>
-          <button id="addSong" type="button" hidden>选择视频</button>
+        <div class="side-head">
+          <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i><b>资料库</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
+          <span class="head-tools"><button id="openStudy" type="button" title="添加资料，用它开新对话 (⌘O)" aria-label="添加资料"><i data-icon="plus" data-size="15"></i></button></span>
         </div>
+        <div class="fold" id="library"><div class="side-tree">
+          <div id="documents"></div>
+          <div id="songs"></div>
+          <button id="addSong" type="button" hidden>选择视频</button>
+        </div></div>
+        <div class="side-head">
+          <button id="folderToggle" class="library-link" type="button" aria-expanded="false" aria-controls="folderFold"><i data-icon="book" data-size="16"></i><b>笔记库</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
+          <span class="head-tools"><button id="folderMore" type="button" title="更换或关闭笔记库" aria-label="更换或关闭笔记库" hidden><i data-icon="more" data-size="15"></i></button><button id="folderAdd" type="button" title="新建笔记" aria-label="新建笔记"><i data-icon="plus" data-size="15"></i></button></span>
+        </div>
+        <div class="fold" id="folderFold"><div class="side-tree" id="folderTree"></div></div>
+        <div id="folderMenu" popover aria-label="打开文件夹"></div>
         <div class="sec-label">最近对话</div>
         <div id="sessions" class="sessions"></div>
       </div>
@@ -45,12 +59,14 @@
             <button type="button" role="menuitem" data-settings="mcp"><i data-icon="puzzle" data-size="16"></i><span>连接应用</span></button>
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" data-open="tasks"><i data-icon="zap" data-size="16"></i><span>自动化</span><span id="taskCount" class="menu-n"></span></button>
-            <button type="button" role="menuitem" data-open="memory"><i data-icon="brain" data-size="16"></i><span>记忆</span><span id="memCount" class="menu-n"></span></button>
+            <button type="button" role="menuitem" data-settings="personal"><i data-icon="brain" data-size="16"></i><span>个人资料与记忆</span><span id="memCount" class="menu-n"></span></button>
             <button type="button" role="menuitem" data-settings="skills"><i data-icon="book" data-size="16"></i><span>技能</span><span id="skillCount" class="menu-n"></span></button>
             <button type="button" role="menuitem" data-open="files"><i data-icon="folder" data-size="16"></i><span>工作区文件</span></button>
             <button type="button" role="menuitem" data-open="pc"><i data-icon="activity" data-size="16"></i><span>工具记录</span></button>
             <div class="menu-sep"></div>
             <button id="workspaceButton" type="button" role="menuitem"><i data-icon="folder" data-size="16"></i><span>工作目录</span><span id="workspaceName" class="menu-n"></span></button>
+            <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>当前会话追踪</span><i data-icon="external" data-size="13"></i></a>
+            <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">全部会话追踪</span><i data-icon="external" data-size="13"></i></a>
             <button type="button" role="menuitem" data-settings="about"><i data-icon="help" data-size="16"></i><span>快捷键与关于</span></button>
           </div>
         </div>
@@ -59,39 +75,96 @@
     </nav>
 
     <div id="desk">
-    <nav id="workspaceTabs" aria-label="打开的资料" hidden>
-      <button type="button" id="homeTab">对话</button>
-      <div id="openTabs"></div>
-      <button id="tabAdd" type="button" class="icon-btn" title="打开文件 (⌘O)" aria-label="打开文件"><i data-icon="plus" data-size="16"></i></button>
-      <button id="tabNotes" type="button" class="icon-btn" aria-label="笔记" title="笔记" aria-controls="notesPane" aria-expanded="false"><i data-icon="book" data-size="16"></i></button>
+    <nav id="workspaceTabs" aria-label="打开的对话和资料">
+      <div id="openTabs"><div id="chatTabs"></div><div id="resourceTabs"></div></div>
+      <button id="tabAdd" type="button" class="icon-btn" title="新对话 (⌘N)" aria-label="新对话标签"><i data-icon="plus" data-size="16"></i></button>
+      <button id="tabFile" type="button" class="icon-btn" title="打开资料 (⌘O)" aria-label="打开资料"><i data-icon="folder" data-size="15"></i></button>
+      <div id="nowPlaying" hidden><button id="nowStop" type="button" title="停止播放" aria-label="停止播放"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><i data-icon="x" data-size="13"></i></button><button id="nowName" type="button"></button></div>
+      <div class="compact-tools">
+        <button data-tool="tuner" title="调音器" aria-label="调音器"><i data-icon="tuner"></i></button>
+        <button data-tool="ireal" title="iReal Pro" aria-label="iReal Pro"><i data-icon="piano"></i></button>
+      </div>
+      <button id="splitButton" type="button" popovertarget="splitMenu" title="打开或收起资料、对话、笔记，重开关掉的标签"><i data-icon="plus" data-size="14"></i>添加</button>
+      <div id="splitMenu" popover aria-label="添加面板">
+        <div class="tiles">
+        <button id="splitDoc" type="button">
+          <svg class="tile-art art-doc" viewBox="0 0 64 48" aria-hidden="true">
+            <path class="wash c" d="M20 9.500c7.500-1 15-1.200 21.500-.7l7 7.700c.8 8.300.7 16.500 0 25-9.500.9-19 .9-28.300.1-.9-10.500-1-21.300-.2-32.100Z"/>
+            <path class="line" d="M16.500 5.700c7.800-1 15.200-1.100 21.800-.6l7.600 8.100c.8 8.300.7 16.200 0 24.500-9.600.9-19.900.9-29.300.1-.9-10.400-1-21.300-.1-32.100ZM38.300 5.100c-.3 3-.2 5.600.1 8.300 2.600.2 5 .1 7.500-.2"/>
+            <path class="line thin" d="M22 19.600c6.200-.5 12.300-.5 18.200-.1M22.200 25.200c6-.4 11.800-.4 17.500-.1M22.100 30.800c3.800-.3 7.400-.3 10.800 0"/>
+          </svg><span>资料</span></button>
+        <button id="splitChat" type="button" title="显示或收起对话 (⌘E)">
+          <svg class="tile-art art-chat" viewBox="0 0 64 48" aria-hidden="true">
+            <path class="wash a" d="M25 11.5c9-2.6 23-2.3 28 1.2 4.3 3 5 12.3 1.7 16.6-3.7 4.800-13.5 5-21 4.7-3.800 2.900-7.7 5-11.2 5.6 1.7-2.2 2.7-4.400 2.900-6.800-6-1.7-8.3-5.5-8-11.100.3-5.6 2.6-8.6 7.6-10.2Z"/>
+            <path class="line" d="M21.5 7.6C30 5.3 44.2 5 49.6 8.3c4.800 2.900 5.6 12.6 2.2 17.100-3.6 4.7-13.6 5.3-21.3 4.900-3.7 3.100-7.6 5.3-11.400 6.100 1.900-2.400 2.900-4.800 3-7.2-6.2-1.6-9.400-5.2-9.3-11 .1-5.7 3.2-9.100 8.7-10.6Z"/>
+            <path class="line dot" d="M24.3 18.6c.4-.5 1.100-.3 1.2.2M33 18.3c.4-.5 1.100-.3 1.2.2M41.6 18.7c.4-.5 1.100-.3 1.2.2"/>
+          </svg><span>对话</span></button>
+        <button id="tabNotes" type="button" aria-controls="notesPane" aria-expanded="false">
+          <svg class="tile-art art-note" viewBox="0 0 64 48" aria-hidden="true">
+            <path class="wash b" d="M18 9.500c9-1.400 20-1.800 28.600-.7.900 10.500.8 21.500-.2 32.200-9.600 1-19.400 1-28.200.1-1-10.400-1.100-21.300-.2-31.600Z"/>
+            <path class="line" d="M14.300 6.200c9.200-1.200 19.300-1.500 28.300-.6.900 10.300.9 21 .1 31.500-9.500.9-19.300.9-28.300.2-.9-10.200-1-20.900-.1-31.100ZM20.200 6.100c-.5 10.200-.5 20.800.1 31.300"/>
+            <path class="line thin" d="M25 14.300c4.200-.5 8.300-.5 12.300-.2M25.200 20.200c3.200-.3 6.300-.3 9.200-.1M25.100 26c2.300-.2 4.400-.2 6.300 0"/>
+            <path class="wash c" d="M52.600 13.400 37.200 32.600l-2.100 6.700 6.200-3.200L56.800 17c.6-2.600-1.800-4.600-4.200-3.600Z"/>
+            <path class="line" d="M51.200 11.700c2-1.500 5.300 1 4.300 3.500L39.900 34.600l-6.300 3.100 2-6.700Zm-15.600 19.300 4.300 3.600"/>
+          </svg><span>笔记</span></button>
+        </div>
+        <div id="recentTabs"></div>
+      </div>
     </nav>
     <div id="panes">
     <section id="reader" hidden aria-label="资料阅读器">
       <header class="read-tools">
         <button id="readerSide" class="icon-btn" title="资料库" aria-label="资料库"><i data-icon="rail" data-size="16"></i></button>
-        <button id="prevPage" aria-label="上一页">‹</button><span id="pageCount"></span><button id="nextPage" aria-label="下一页">›</button>
+        <span id="pager" class="tool-group"><button id="prevPage" aria-label="上一页" title="上一页"><i data-icon="chevron-left" data-size="15"></i></button><span id="pageCount"></span><button id="nextPage" aria-label="下一页" title="下一页"><i data-icon="chevron-right" data-size="15"></i></button></span>
         <select id="trackSelect" aria-label="音轨" hidden></select>
-        <button id="zoomOut" aria-label="缩小谱面" title="缩小谱面 (⌘−)" aria-label="缩小">−</button><button id="zoomLevel" title="适应宽度 (⌘0)">100%</button><button id="zoomIn" aria-label="放大谱面" title="放大谱面 (⌘+)" aria-label="放大">+</button>
-        <button id="logStudy" type="button" disabled>打卡</button>
-        <button id="readerAsk" title="⌘E">问 Komo</button>
+        <span class="tool-group"><button id="zoomOut" aria-label="缩小" title="缩小谱面 (⌘−)"><i data-icon="minus" data-size="15"></i></button><button id="zoomLevel" title="适应宽度 (⌘0)">100%</button><button id="zoomIn" aria-label="放大" title="放大谱面 (⌘+)"><i data-icon="plus" data-size="15"></i></button></span>
+        <span id="chartViews" class="note-modes" hidden><button type="button" value="chart">和弦谱</button><button type="button" value="tab">吉他谱</button></span>
+        <select id="bandDegrees" aria-label="级数" title="和弦下面标几级"></select>
+        <button id="readerChart" type="button" title="读这份谱的和弦，做成能播放、能写 solo 的和弦谱" hidden><i data-icon="music" data-size="14"></i>做成伴奏</button>
+        <button id="readerAsk" title="打开对话 (⌘E)"><i data-icon="message" data-size="14"></i>问 Komo</button>
+        <button id="readerClose" title="收起资料（标签还在）" aria-label="收起资料"><i data-icon="x" data-size="16"></i></button>
       </header>
       <div id="paper" tabindex="0"></div>
-      <div id="readHint"></div>
+      <div id="chartTab" hidden>
+        <div class="tab-now"><div class="now-chord"><strong id="chartNow"></strong><span id="chartDegree"></span></div><div id="chartNext" class="now-chord next" aria-label="下一个和弦"><i data-icon="arrow-right" data-size="16"></i><strong></strong><span></span></div>
+          <button id="chartAsk" type="button" popovertarget="soloBrief"><i data-icon="sparkle" data-size="13"></i>写 solo</button>
+          <span id="tabLayers" class="note-modes"><button type="button" value="chords">和弦</button><button type="button" value="solo">Solo</button></span>
+          <button id="tabUndo" class="icon-btn" type="button" title="撤销上一次改谱" aria-label="撤销上一次改谱"><i data-icon="undo" data-size="15"></i></button>
+          <button id="tabClear" class="icon-btn" type="button" title="清空写好的谱" aria-label="清空写好的谱"><i data-icon="trash" data-size="15"></i></button></div>
+        <div class="tab-neck"><div id="chartNeck"></div></div>
+        <div id="chartNotes" class="tab" tabindex="0" aria-label="吉他谱"></div>
+        <div id="noteTools" role="toolbar" aria-label="改这个音" hidden>
+          <span><button type="button" data-length="4" title="全音符" aria-label="全音符"><i class="note-glyph">&#xE1D2;</i></button><button type="button" data-length="2" title="二分音符" aria-label="二分音符"><i class="note-glyph">&#xE1D3;</i></button><button type="button" data-length="1" title="四分音符" aria-label="四分音符"><i class="note-glyph">&#xE1D5;</i></button><button type="button" data-length="0.5" title="八分音符" aria-label="八分音符"><i class="note-glyph">&#xE1D7;</i></button><button type="button" data-length="0.25" title="十六分音符" aria-label="十六分音符"><i class="note-glyph">&#xE1D9;</i></button><button type="button" value="dot" title="附点（.）" aria-label="附点"><b>·</b></button></span>
+          <span><button type="button" value="bend" title="推弦（B），再按换幅度" aria-label="推弦（B），再按换幅度"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13q7 0 7-9M7 6.200l2.500-3 2.500 3"/></svg><small></small></button><button type="button" value="release" title="推弦后放回（R）" aria-label="推弦后放回（R）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.500 13q4 0 4-9.500q6 0 6 8M9 9.500l2.500 3 2.500-3"/></svg></button><button type="button" value="vibrato" title="揉弦（V）" aria-label="揉弦（V）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.500 9q1.600-4 3.200 0t3.200 0 3.200 0 3.200 0"/></svg></button><button type="button" value="legato" title="击勾弦，连到下一个音（H）" aria-label="击勾弦，连到下一个音（H）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10.500q6-7 12 0"/></svg></button><button type="button" value="slide" title="滑到下一个音（S）" aria-label="滑到下一个音（S）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.500l10-9"/></svg></button><button type="button" value="dead" title="闷音（X）" aria-label="闷音（X）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button><button type="button" value="palm" title="手掌闷音" aria-label="手掌闷音"><b>P.M.</b></button></span>
+          <span><button type="button" value="earlier" title="提前（⌥←）" aria-label="提前"><i data-icon="chevron-left" data-size="14"></i></button><button type="button" value="later" title="推后（⌥→）" aria-label="推后"><i data-icon="chevron-right" data-size="14"></i></button><button type="button" value="lower" title="低一品（−）" aria-label="低一品"><i data-icon="minus" data-size="14"></i></button><button type="button" value="higher" title="高一品（+）" aria-label="高一品"><i data-icon="plus" data-size="14"></i></button><button type="button" value="remove" title="删除（⌫）" aria-label="删除"><i data-icon="trash" data-size="14"></i></button></span>
+        </div>
+        <div id="soloBrief" popover aria-label="写 solo">
+          <form id="soloForm"><div id="soloRange" hidden></div><b>风格</b><div id="soloStyle" class="chips"></div><b>难度</b><div id="soloLevel" class="chips"></div>
+            <div class="solo-send"><input id="soloExtra" maxlength="300" placeholder="写哪里、想要什么感觉" aria-label="补充要求"><button type="submit">写</button></div></form>
+        </div>
+      </div>
+      <div id="band" hidden>
+        <button id="bandPlay" type="button" title="播放伴奏（空格）" aria-label="播放伴奏"><i data-icon="play" data-size="16"></i><i data-icon="square" data-size="14"></i></button>
+        <span id="bandWhere"></span><button id="bandLoop" type="button" title="循环这几小节，点一下取消" hidden> <i data-icon="x" data-size="12"></i></button>
+        <span id="bandMix" role="group" aria-label="声部"><button type="button" value="drums">鼓</button><button type="button" value="bass">贝斯</button><button type="button" value="comp">和弦</button><button type="button" value="solo" hidden>Solo</button></span>
+        <span id="bandSet"><select id="soloTone" aria-label="solo 音色" title="solo 音色" hidden></select>
+        <select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
+        <span class="tempo"><button id="bandSlower" type="button" aria-label="慢 5 拍"><i data-icon="minus" data-size="13"></i></button><input id="bandBpm" type="number" min="30" max="300" aria-label="速度 BPM" title="速度 BPM"><button id="bandFaster" type="button" aria-label="快 5 拍"><i data-icon="plus" data-size="13"></i></button></span>
+        <select id="bandKey" aria-label="调" title="移调"></select></span>
+      </div>
     </section>
     <section id="stage" lang="en" class="stage" aria-label="Score" hidden>
       <header class="stage-head">
         <button id="libraryToggle" type="button" class="icon-btn" aria-label="Toggle library" title="Toggle library"><i data-icon="rail" data-size="16"></i></button>
         <div class="score-info"><h2 id="songTitle"></h2><span id="songFacts" class="facts"></span></div>
         <span class="icon-btns">
-          <button id="songRedo" class="icon-btn" type="button" title="Transcribe again" aria-label="Transcribe again"><i data-icon="refresh" data-size="15"></i></button>
-          <button id="songUndo" class="icon-btn" type="button" title="Undo edits (⌘Z)" aria-label="Undo edits"><i data-icon="undo" data-size="16"></i></button>
           <button id="songCopy" class="icon-btn" type="button" title="Copy tab" aria-label="Copy tab"><i data-icon="copy" data-size="15"></i></button>
           <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><img class="buddy" src="./komo.svg" alt=""> Ask Komo</button>
           <button id="songClose" class="icon-btn" type="button" title="Close score" aria-label="Close score"><i data-icon="x" data-size="17"></i></button>
         </span>
       </header>
       <div class="watch"><video id="video" preload="auto" playsinline></video><div class="partner">
-          <div class="now"><small id="chordLabel">Now</small><span id="nowChord"></span><small id="nextChord"></small></div>
+          <div class="now" id="chordRow"></div>
           <div id="board" hidden>
             <div id="neck"></div>
             <div class="key"><span>● Now</span><span>◌ Next</span><strong id="fingerName"></strong></div>
@@ -110,65 +183,51 @@
         <div class="switcher" id="views" hidden>
           <button id="follow" type="button">Follow</button><button id="sheet" type="button">Full tab</button>
         </div>
-        <button type="button" class="btn quiet" id="resumePractice">Resume</button>
-        <button id="loopBars" class="mode-pill" type="button" title="Clear loop" hidden>Loop ×</button>
-        <span id="practiceStatus" aria-live="polite"></span>
-        <button type="button" class="btn secondary" id="savePractice">Log practice</button>
-        <button type="button" class="btn quiet" id="planPractice" aria-expanded="false" aria-controls="practiceOptions">Plan</button>
+        <div id="picked" role="group" aria-label="Selected bars" hidden>
+          <b id="pickedBars"></b>
+          <button id="loopBars" type="button" aria-pressed="false" title="Loop these bars"><i data-icon="repeat" data-size="13"></i>Loop</button>
+          <button id="rehearBars" type="button" title="Ask Komo to listen to these bars again">Re-analyze</button>
+          <button id="clearBars" type="button" aria-label="Clear selection" title="Clear selection (Esc)"><i data-icon="x" data-size="13"></i></button>
+        </div>
       </div>
-      <div id="practiceOptions" class="practice" hidden>
-        <label>Weekly goal <select id="practiceGoal" title="Saved automatically"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option></select> days</label>
-        <label>Daily at <input id="practiceTime" type="time" value="20:00"></label>
-        <button type="button" id="dailyPractice" class="btn secondary">Set reminder</button>
-        <button type="button" id="stopPractice" class="btn quiet" hidden>Cancel reminder</button>
-        <button type="button" id="forgetPractice" class="btn quiet">Clear progress</button>
-      </div>
-      <div id="lane" tabindex="0" aria-label="Following tab. Click to seek or drag to loop bars." hidden>
+      <div id="lane" tabindex="0" aria-label="Following tab. Click to seek or drag to select bars." hidden>
         <div id="liveBar"></div>
         <div class="staff"><div id="belt"></div><div class="needle"></div></div>
       </div>
       <div id="tab" class="tab" tabindex="0" aria-label="Guitar tab"></div>
     </section>
 
-    <div id="chatGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize chat" aria-valuemin="310" aria-valuemax="620"></div>
+    <div id="chatGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调节面板宽度" title="拖动调整宽度，双击还原"></div>
 
     <main class="chat" id="chat">
       <header class="chat-head">
         <div class="head-start">
-          <button id="sideToggle" class="icon-btn" aria-controls="sidebar" type="button" title="收起侧栏" aria-label="收起侧栏"><i data-icon="rail" data-size="16"></i></button>
+
         </div>
-        <div class="head-title">
+        <div class="head-title menu-wrap from-start">
           <span class="avatar sm"></span>
           <h1 id="pillThread">Komo</h1>
+          <button id="sessionPick" class="icon-btn" type="button" title="切换对话" aria-label="切换对话" aria-haspopup="menu" aria-expanded="false" aria-controls="sessionPicker"><i data-icon="chevron-down" data-size="13"></i></button>
+          <div id="sessionPicker" class="menu" role="menu" aria-label="选择对话" hidden></div>
           <button id="sessionId" class="sid-chip" type="button"></button>
           <span class="pill-work" id="pillWork" hidden>工作中</span>
         </div>
         <div class="head-end">
           <div class="menu-wrap">
-            <button id="modelButton" class="model-pill" type="button" aria-label="AI 和模型" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu"><span class="model-mark" aria-hidden="true"><span class="attn" id="modelDot" hidden></span></span><span id="model">Pi</span><i data-icon="chevron-down" data-size="12"></i></button>
+            <button id="modelButton" class="model-pill" type="button" aria-label="AI 和模型" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu"><span class="model-mark" aria-hidden="true"><span class="attn" id="modelDot" hidden></span></span><span id="model" hidden>Pi</span></button>
             <div id="modelMenu" class="menu model-menu" role="menu" hidden></div>
           </div>
           <button id="chatNotes" type="button" class="icon-btn" aria-label="笔记" title="笔记" aria-controls="notesPane" aria-expanded="false"><i data-icon="book" data-size="16"></i></button>
           <button id="themeToggle" class="icon-btn" type="button" title="切换主题"><i data-icon="contrast" data-size="16"></i></button>
-          <button id="screen" class="icon-btn" type="button" title="Komo 的电脑" aria-label="Komo 的电脑" aria-controls="panel"><i data-icon="monitor" data-size="19"></i><span class="live-dot" hidden></span></button>
-          <div class="menu-wrap">
-            <button id="more" class="icon-btn" type="button" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><i data-icon="more" data-size="16"></i></button>
-            <div id="moreMenu" class="menu" role="menu" hidden>
-              <button type="button" role="menuitem" id="newThread"><i data-icon="square-pen" data-size="16"></i>新对话</button>
-              <button type="button" role="menuitem" id="stopTurn" hidden><i data-icon="square" data-size="16"></i>停止本轮</button>
-              <button type="button" role="menuitem" id="compact"><i data-icon="fold" data-size="16"></i>马上折叠上下文</button>
-              <button type="button" role="menuitem" id="toggleSidebar"><i data-icon="rail" data-size="16"></i><span id="sidebarLabel">收起侧栏</span></button>
-              <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i>设置</button>
-              <button type="button" role="menuitem" id="copySession"><i data-icon="copy" data-size="16"></i><span></span></button>
-            <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>当前会话追踪</span><i data-icon="external" data-size="13"></i></a>
-            <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">全部会话追踪</span><i data-icon="external" data-size="13"></i></a>
-              <div id="meta" class="meta"></div>
-            </div>
-          </div>
+          <button id="screen" class="icon-btn" type="button" title="会话活动" aria-label="会话活动" aria-controls="panel"><i data-icon="activity" data-size="16"></i><span class="live-dot" hidden></span></button>
+          <button id="chatClose" class="icon-btn" type="button" title="收起对话 (⌘E)" aria-label="收起对话"><i data-icon="x" data-size="16"></i></button>
+
         </div>
       </header>
 
       <section id="songActivity" aria-live="polite" hidden></section>
+      <nav id="rail" aria-label="对话跳转" hidden></nav>
+      <div id="railCard" aria-hidden="true" hidden></div>
       <div id="scroller" class="scroller">
         <div id="log" class="log column" aria-label="对话记录"></div>
       </div>
@@ -176,11 +235,15 @@
       <div class="dock" id="dock">
         <button id="jumpLatest" type="button" hidden title="回到最新消息" aria-label="回到最新消息"><i data-icon="arrow-down" data-size="17"></i></button>
         <div class="welcome-head">
-          <h2 id="welcomeTitle">今天想练什么？</h2>
+          <svg class="pick-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path class="tone" d="M18 29.6C13.6 27.4 6.6 17.2 6.9 11 7.1 6.4 13 5.2 18.3 5.2c5.4 0 10.8 1.3 10.9 6 .1 6.1-7 16.4-11.2 18.4Z"/>
+            <path d="M16 28.2C11.700 26 4.600 15.600 4.900 9.500 5.100 5 11 3.700 16.200 3.700c5.400 0 10.900 1.300 11 5.900.1 6-7 16.500-11.200 18.600Z"/>
+            <path d="M14.300 16.800V9.600l5.600-1.300v6.900"/>
+            <ellipse class="dot" cx="12.600" cy="17" rx="2" ry="1.600"/><ellipse class="dot" cx="18.200" cy="15.400" rx="2" ry="1.600"/>
+          </svg><h2 id="welcomeTitle">今天想练什么？</h2>
         </div>
         <section id="todayCard" class="brief" aria-label="今天" hidden>
           <div id="brief" aria-label="每日简报" hidden></div>
-          <section id="practiceHome" aria-label="练琴进度" hidden></section>
         </section>
         <div id="setupSlot" class="pending column"></div>
         <div id="pending" class="pending column"></div>
@@ -199,12 +262,12 @@
             <div id="songContext" class="song-context" hidden>
               <button id="songChip" type="button" title="当前对话引用的曲谱，点此关闭"></button>
               <button id="practiceSong" type="button">怎么练</button>
-              <button id="remindSong" type="button" title="起草一次性提醒，确认后再发送">提醒草稿</button>
             </div>
             <button id="barsChip" class="mode-pill bars-chip" type="button" title="提问会带上这几小节；点一下取消" hidden></button>
             <textarea id="input" rows="1" aria-label="消息" disabled placeholder="发消息或粘贴链接…"></textarea>
             <div class="composer-row">
               <button id="attachBtn" class="composer-icon" type="button" title="附加文件，视频会直接开始扒谱（也可以拖进来）" aria-label="附加文件"><i data-icon="paperclip" data-size="17"></i></button>
+              <button id="mentionBtn" type="button" class="composer-icon" title="引用资料或笔记" aria-label="引用资料或笔记">@</button>
               <button id="captureArea" type="button" class="composer-icon" aria-label="截取窗口区域" title="截取窗口区域 (⌘⇧S)"><i data-icon="capture" data-size="17"></i></button>
               <div id="modeControl" class="menu-wrap up from-start">
                 <button id="modeBtn" class="mode-pill" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="modeMenu" title="权限模式"><i data-icon="shield" data-size="17"></i><span id="modeName"></span><i data-icon="chevron-down" data-size="12"></i></button>
@@ -221,45 +284,51 @@
             </div>
           </div>
         </form>
-        <button id="resumeStudy" type="button" hidden></button>
         <div class="music-actions">
           <button id="homeScore" type="button"><i data-icon="music" data-size="15"></i>打开曲谱或 PDF</button>
+          <button id="homeNotes" type="button"><i data-icon="book" data-size="15"></i>写笔记</button>
           <button id="homeVideo" type="button"><i data-icon="play" data-size="15"></i>从视频扒谱</button>
         </div>
+        <div id="profileHint" hidden><button type="button" id="profileOpen">告诉 Komo 你在学什么 ↗</button><button type="button" aria-label="不再提示" id="profileDismiss">×</button></div>
         <div class="starters column-dock" id="starters"></div>
         <div id="starterPreview" class="starter-preview column-dock"></div>
       </div>
     </main>
+    <div id="noteGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调节面板宽度" title="拖动调整宽度，双击还原"></div>
     <aside id="notesPane" hidden aria-label="笔记">
-      <header><i data-icon="book" data-size="16"></i><strong id="noteSource"></strong>
+      <header><span id="noteGlyph"><i data-icon="book" data-size="16"></i></span><button id="notePick" type="button" popovertarget="notePicker" title="切换笔记"><strong id="noteSource"></strong><i data-icon="chevron-down" data-size="14"></i></button>
         <button id="noteClose" class="icon-btn" title="收起笔记" aria-label="收起笔记"><i data-icon="x" data-size="16"></i></button>
       </header>
       <nav class="note-tools">
-        <button id="noteMode">预览</button>
-        <button id="noteMark" title="插入当前位置，预览时点击返回">插入定位</button>
-        <button id="noteExport">导出 .md</button>
+        <span class="note-modes" role="group" aria-label="显示方式"><button id="noteEdit" type="button" aria-pressed="true">编辑</button><button id="noteView" type="button" aria-pressed="false">预览</button></span>
+        <button id="noteMark" type="button" title="插入当前位置，预览时点击返回">插入定位</button>
+        <button id="noteExport" type="button">导出 .md</button>
       </nav>
       <div id="notePreview" class="md" hidden></div>
-      <textarea id="noteText" aria-label="笔记正文" placeholder="随手记点什么…" spellcheck="false"></textarea>
+      <div id="noteText" role="textbox" aria-multiline="true" aria-label="笔记正文" data-placeholder="写点什么… 支持 Markdown" spellcheck="false"></div>
       <footer><small id="noteState" role="status"></small>
-        <button id="noteQuote" title="把选中的文字或整篇笔记加入草稿，不会自动发送">引用到对话 ↗</button>
+        <button id="noteQuote" type="button" title="把选中的文字或整篇笔记 @ 到对话，不会自动发送">@ 引用到对话</button>
       </footer>
+      <div id="notePicker" popover aria-label="切换笔记">
+        <input id="noteSearch" type="search" aria-label="搜索或新建笔记" placeholder="搜索笔记，或输入名字新建" autocomplete="off" spellcheck="false">
+        <div id="noteResults"></div>
+      </div>
     </aside>
     </div>
     </div>
 
     <aside hidden class="panel" id="panel" aria-labelledby="panelTitle">
       <header class="panel-head">
-        <button id="panelBack" class="icon-btn sm" type="button" title="返回电脑" aria-label="返回电脑" hidden><i data-icon="chevron-left" data-size="16"></i></button>
-        <h2 id="panelTitle">Komo 的电脑</h2>
+        <button id="panelBack" class="icon-btn sm" type="button" title="返回会话活动" aria-label="返回会话活动" hidden><i data-icon="chevron-left" data-size="16"></i></button>
+        <h2 id="panelTitle">会话活动</h2>
         <button id="panelClose" class="icon-btn sm" type="button" title="关闭" aria-label="关闭"><i data-icon="x" data-size="18"></i></button>
       </header>
 
       <div class="pane on" data-pane="home">
         <div class="computer-home">
-          <h3>最近操作</h3>
+          <h3 id="activityTitle">最近操作</h3>
           <div class="computer-preview">
-            <span class="computer-preview-head"><i data-icon="monitor" data-size="16"></i><span id="computerStep">等待工具运行</span><span id="computerStepState"></span></span>
+            <span class="computer-preview-head"><i data-icon="activity" data-size="16"></i><span id="computerStep">等待工具运行</span><span id="computerStepState"></span></span>
             <span id="computerOutput" hidden></span>
           </div>
           <button type="button" class="computer-action" data-tab="pc"><i data-icon="activity" data-size="16"></i>查看工具记录</button>
@@ -304,6 +373,8 @@
         <div id="tools" class="list"></div>
       </div>
     </aside>
+    <!-- 放在最后：窗口拖动区按页面顺序叠加，排在标题栏前面的按钮会被盖住，真实点击变成拖窗口 -->
+    <button id="sideToggle" class="icon-btn" aria-controls="sidebar" type="button" title="收起侧栏" aria-label="收起侧栏"><i data-icon="rail" data-size="16"></i></button>
   </div>
   <div id="settings" class="settings-frame" hidden>
     <div class="settings-scrim" data-close></div>
@@ -325,19 +396,65 @@
       <button id="rateUp" aria-label="Speed up by 1%">+</button></div>
     <input id="rateSlider" type="range" min="25" max="200" step="1" aria-label="Playback speed">
   </div>
+  <dialog id="tunerDialog" class="music-dialog" aria-labelledby="tunerTitle" closedby="any">
+    <header><i data-icon="tuner" data-size="19"></i><h2 id="tunerTitle">吉他调音器</h2><button class="icon-btn" aria-label="关闭调音器" data-close><i data-icon="x"></i></button></header>
+    <div class="tool-line">
+      <select id="tunerPreset" aria-label="调弦方式"><option value="standard">标准调弦</option><option value="dropD">Drop D</option><option value="flat">降半音</option><option value="whole">降全音 · D Standard</option></select>
+      <button id="tunerAuto">自动识别</button>
+    </div>
+    <div class="tuner-display">
+      <strong id="tunerNote">—</strong>
+      <div id="tunerValue"></div>
+      <div id="tunerMeter" aria-hidden="true"><i></i></div>
+      <div class="scale-labels" aria-hidden="true"><span>−50</span><span>−25</span><span>0</span><span>+25</span><span>+50</span></div>
+      <div id="tunerHint" role="status"></div>
+      <button id="tunerRetry" class="solid" hidden>重新连接</button>
+    </div>
+    <div id="tunerStrings" role="group" aria-label="锁定琴弦"></div>
+    <p>点弦号锁定目标音。仅在本机测音，关闭即停止。</p>
+  </dialog>
+  <dialog id="irealDialog" class="music-dialog" aria-labelledby="irealTitle" closedby="any">
+    <header><i data-icon="piano" data-size="19"></i><h2 id="irealTitle">iReal Pro</h2><button class="icon-btn" aria-label="关闭 iReal Pro 面板" data-close><i data-icon="x"></i></button></header>
+    <form id="irealSearch" class="tool-line">
+      <input id="irealQuery" type="search" placeholder="搜索曲名或作曲者" aria-label="搜索曲名或作曲者" maxlength="256" required autofocus>
+      <button title="在 iReal Pro 搜索曲名">去 iReal Pro 搜索</button>
+    </form>
+    <div class="tool-line" id="irealShelf">
+      <select id="irealPlaylist" aria-label="iReal Pro 歌单"><option value="">本机曲库</option></select>
+      <span id="irealCount" role="status"></span>
+      <button id="irealRefresh" aria-label="刷新曲库" title="刷新曲库"><i data-icon="refresh" data-size="15"></i></button>
+    </div>
+    <div id="irealResults" aria-label="本机曲目"></div>
+    <section id="irealExport" hidden>
+      <h3>发送和弦谱</h3>
+      <p id="irealSelection"></p>
+      <div class="tool-line">
+        <select id="irealKey" aria-label="调号" required><option value="">选择调号</option></select>
+        <select id="irealStyle" aria-label="风格"><option>Pop</option><option>Rock</option><option>Medium Swing</option><option>Ballad</option><option>Bossa Nova</option></select>
+        <button id="irealSend" class="solid">发送片段</button>
+      </div>
+    </section>
+    <footer class="tool-line">
+      <span>只读访问本机曲库</span>
+      <button id="irealImport"><i data-icon="folder"></i>打开 MusicXML</button>
+    </footer>
+    <p id="irealError" role="alert" hidden></p>
+  </dialog>
   <dialog id="captureOverlay" aria-label="截取 Komo 窗口">
     <img alt="" draggable="false"><div class="capture-box" hidden></div>
     <div class="capture-hint">拖动选取区域 <button type="button">取消 · Esc</button></div>
   </dialog>
   <div id="sessionMenu" class="menu" role="menu" hidden>
     <button id="renameSession" role="menuitem" type="button">重命名</button>
+    <button id="renameByAi" role="menuitem" type="button">AI 起名</button>
   </div>
   <dialog id="renameDialog" aria-labelledby="renameTitle">
     <form id="renameForm">
       <label id="renameTitle" for="renameInput">重命名会话</label>
       <input id="renameInput" maxlength="80" required autocomplete="off">
-      <div><button id="cancelRename" type="button">取消</button><button class="save-name" type="submit">保存</button></div>
+      <div><button id="suggestName" type="button" title="根据对话内容起一个短名字，保存前可以改"><i data-icon="sparkle" data-size="14"></i><span>AI 起名</span></button><button id="cancelRename" type="button">取消</button><button class="save-name" type="submit">保存</button></div>
     </form>
   </dialog>
+<div id="dropHint" hidden></div>
 </body>
 </html>

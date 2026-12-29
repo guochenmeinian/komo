@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brainFrom, askBrain } from "../src/harness/model.js";
+import { brainFrom, askBrain, streamBrain } from "../src/harness/model.js";
 import { runTurn } from "../src/harness/loop.js";
 
 type Sent = { path: string; body: any };
@@ -64,4 +64,18 @@ test("谱面图片送入实际请求，历史和本轮记录只存文本", async
       assert.ok(!JSON.stringify(result.messages).includes(data));
     });
   }
+});
+
+test("Claude 走普通接口：不发 enable_thinking，推理用 reasoning_effort，并标出缓存", async () => {
+  await withGateway(null, async (sent) => {
+    const b = brain("turing/claude-opus-5-6");
+    await askBrain(b, "系统提示", "q");
+    await streamBrain(b, { systemPrompt: "系统提示", messages: [{ role: "user", content: "q", timestamp: 1 }] }, { effort: "high" }).result();
+    const [plain, thinking] = sent.map((x) => x.body);
+    assert.ok(sent.every((x) => /completions$/.test(x.path) && !("enable_thinking" in x.body)));
+    assert.deepEqual([plain.temperature, plain.reasoning_effort], [0, undefined]);
+    assert.deepEqual([thinking.temperature, thinking.reasoning_effort], [undefined, "high"]);
+    assert.match(JSON.stringify(plain.messages[0]), /cache_control/);
+  });
+  await withGateway(null, async (sent) => { await askBrain(brain("qwen3"), "s", "q"); assert.equal(sent[0].body.enable_thinking, false); assert.doesNotMatch(JSON.stringify(sent[0].body), /cache_control/); });
 });

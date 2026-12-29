@@ -22,6 +22,8 @@ export interface Submission {
   origin?: Origin;
 }
 interface Row extends Omit<Submission, "due" | "origin"> {
+  seq: number;
+  retrySeq: number | null;
   due: string | null;
   origin: string | null;
   at: number;
@@ -41,11 +43,11 @@ export class SendConflict extends Error {}
 function batch(rows: Row[], merge: boolean) {
   const first = rows[0];
   let count = 1;
-  if (merge && !first.due && !first.origin) {
+  if (merge && !first.due && !first.origin && first.retrySeq == null) {
     for (; count < rows.length; count++) {
       const next = rows[count];
       const gap = next.at - rows[count - 1].at;
-      if (next.due || next.origin || next.sessionId !== first.sessionId || next.engine !== first.engine ||
+      if (next.due || next.origin || next.retrySeq != null || next.sessionId !== first.sessionId || next.engine !== first.engine ||
           next.mode !== first.mode || gap < 0 || gap > 120_000) break;
     }
   }
@@ -88,6 +90,7 @@ export class TurnStore {
     `);
     const columns = this.db.prepare("PRAGMA table_info(sends)").all().map((c) => String(c.name));
     if (!columns.includes("origin")) this.db.exec("ALTER TABLE sends ADD COLUMN origin TEXT");
+    if (!columns.includes("retrySeq")) this.db.exec("ALTER TABLE sends ADD COLUMN retrySeq INTEGER");
     this.write(() => this.recover());
   }
 
@@ -132,7 +135,7 @@ export class TurnStore {
   }
 
   pending() {
-    return this.db.prepare("SELECT * FROM sends WHERE root=? AND channel=? AND state='queued' ORDER BY seq")
+    return this.db.prepare("SELECT * FROM sends WHERE root=? AND channel=? AND state='queued' ORDER BY COALESCE(retrySeq,seq),seq")
       .all(this.root, this.channel) as unknown as Row[];
   }
 
@@ -165,7 +168,7 @@ export class TurnStore {
       const rows = this.db.prepare(`
         SELECT * FROM sends AS s WHERE root=? AND channel=? AND state='queued'
         AND NOT EXISTS (SELECT 1 FROM sends AS old WHERE old.root=s.root AND old.channel=s.channel AND old.sessionId=s.sessionId AND old.state='interrupted' AND old.reviewed=0)
-        ORDER BY seq LIMIT ?`).all(this.root, this.channel, MAX_MERGE) as unknown as Row[];
+        ORDER BY COALESCE(retrySeq,seq),seq LIMIT ?`).all(this.root, this.channel, MAX_MERGE) as unknown as Row[];
       if (!rows.length) return;
       const group = batch(rows, merge);
       const first = group[0];
@@ -240,13 +243,13 @@ export class TurnStore {
     const rows = this.db.prepare(`
       SELECT * FROM sends WHERE root=? AND channel=? AND state IN ('interrupted','failed') AND reviewed=0 ORDER BY seq
     `).all(this.root, this.channel) as unknown as Row[];
-    const groups = new Map<string, { sessionId: string; turnId: string; text: string; at: number; state: TurnState; error: string | null }>();
+    const groups = new Map<string, { sessionId: string; turnId: string; text: string; at: number; state: TurnState; error: string | null; canRetry: boolean }>();
     for (const row of rows) {
       const { sessionId, turnId, text, at, state, error } = row;
       if (!turnId) continue;
       const prev = groups.get(turnId);
       if (prev) prev.text += "\n" + text;
-      else groups.set(turnId, { sessionId, turnId, text, at, state, error });
+      else groups.set(turnId, { sessionId, turnId, text, at, state, error, canRetry: !row.due && !row.origin });
     }
     return [...groups.values()];
   }
@@ -254,6 +257,22 @@ export class TurnStore {
   review(sessionId: string, turnId: string) {
     return !!this.db.prepare("UPDATE sends SET reviewed=1 WHERE root=? AND channel=? AND sessionId=? AND turnId=? AND state IN ('interrupted','failed') AND reviewed=0")
       .run(this.root, this.channel, sessionId, turnId).changes;
+  }
+
+  /** 核对和入队一起提交。保留原轮记录，用新编号在原位置单独重跑，避免和后续消息合并。 */
+  retry(sessionId: string, turnId: string, effectiveMode: (original: Mode) => Mode) {
+    return this.write(() => {
+      if (!this.review(sessionId, turnId)) throw new Error("这轮消息已处理或不属于当前会话");
+      const rows = this.db.prepare("SELECT * FROM sends WHERE root=? AND channel=? AND sessionId=? AND turnId=? ORDER BY seq")
+        .all(this.root, this.channel, sessionId, turnId) as unknown as Row[];
+      const first = rows[0];
+      if (first.due || first.origin) throw new Error("只能重试用户消息");
+      const sendId = randomUUID();
+      this.db.prepare("INSERT INTO sends (root,channel,sessionId,sendId,text,engine,mode,at,retrySeq) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(this.root, this.channel, sessionId, sendId, rows.map(r => r.text).join("\n"), first.engine,
+          effectiveMode(first.mode), Date.now(), first.retrySeq ?? first.seq);
+      this.append(turnId, "retry", { sendId });
+    });
   }
 
   events(sessionId: string, turnId: string) {

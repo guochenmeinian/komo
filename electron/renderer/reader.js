@@ -1,8 +1,11 @@
+import { createBacking } from "./backing.js";
 import { documentPages, IMAGE_LIMIT } from "./study-context.js";
+import { chordSheet, libraryChart } from "./chord-sheet.js";
 import { engrave } from "./engrave.js";
 const PAGE_BARS = 18;
 // Only the visible page is painted. Keep the page, selection and zoom on the tab.
-export const readable = path => /\.(pdf|txt|tab|gp[3-8]?|gpx|musicxml|mxl)$/i.test(path);
+const localSong = /^ireal:([a-zA-Z0-9-]{1,100})$/;
+export const readable = path => localSong.test(path) || /\.(pdf|txt|tab|gp[3-8]?|gpx|musicxml|xml|mxl)$/i.test(path);
 
 function tabBars(staff) {
   const strings = staff.tuning.length;
@@ -21,22 +24,21 @@ function tabBars(staff) {
   });
 }
 
-export function createReader({ $, el, ask, changed, focusChat }) {
+export function createReader({ $, el, ask, changed, focusChat, send, now, back }) {
   const paper = $("paper"), tracks = $("trackSelect");
   let selectedText = "";
-  let api, staff, item, pdf, task, painting, generation = 0, lines, blocks, text, canvas;
-  function hint(value) {
-    $("readHint").textContent = value;
-    changed();
-  }
+  let api, staff, chart, item, pdf, task, painting, shown, unit, generation = 0, lines, blocks, text, canvas;
+  const backing = createBacking({ $, el, ask, send, now, back, changed: what => what === "paint" ? paint() : changed() });
   function release() {
+    backing.close();
+    $("readerChart").hidden = true;
+    $("pager").hidden = false;
     ++generation;
     clearTimeout(timer);
-    $("logStudy").disabled = true;
     selectedText = "";
     painting?.cancel();
     task?.destroy().catch(() => {});
-    staff = painting = task = pdf = lines = blocks = item = canvas = null;
+    chart = staff = painting = shown = unit = task = pdf = lines = blocks = item = canvas = null;
     text = "";
     paper.replaceChildren();
     tracks.onchange = null;
@@ -45,10 +47,9 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   }
   function fail(error, version) {
     if (version !== generation) return;
-    $("logStudy").disabled = true;
     text = "";
     paper.replaceChildren(el("p", "read-error", error.message || "无法打开文件"));
-    hint("可切换标签或重新选择文件");
+    changed();
   }
   async function open(next) {
     release();
@@ -57,27 +58,45 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     item = next;
     const version = generation;
     $("pageCount").textContent = "…";
-    $("readHint").textContent = "正在读取…";
     try {
+      const id = localSong.exec(item.path)?.[1];
+      if (id) {
+        const source = await ask("iRealLibrary", id);
+        if (generation !== version) return;
+        chart = libraryChart(source);
+        blocks = chart.blocks;
+        backing.open(chart, item);
+        paint();
+        return;
+      }
       const data = new Uint8Array(await ask("studyFile", item.path));
       if (generation !== version) return;
       if (/\.pdf$/i.test(item.path)) {
         const api = await import("./pdf.mjs");
         if (generation !== version) return;
         api.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.mjs", import.meta.url).href;
-        task = api.getDocument({ data, isEvalSupported: false, useSystemFonts: true, useWasm: false, enableXfa: false });
+        task = api.getDocument({ data, isEvalSupported: false, useSystemFonts: true, useWasm: false, enableXfa: false,
+          wasmUrl: new URL("./pdf/decode/", import.meta.url).href, cMapUrl: new URL("./pdf/cmaps/", import.meta.url).href,
+          standardFontDataUrl: new URL("./pdf/fonts/", import.meta.url).href });
         const doc = await task.promise;
         if (version !== generation) return;
         pdf = doc;
       } else if (/\.(txt|tab)$/i.test(item.path)) {
         lines = new TextDecoder().decode(data).split(/\r?\n/);
       } else {
+        if (/\.(musicxml|xml)$/i.test(item.path)) chart = chordSheet(data);
+        if (chart) {
+          blocks = chart.blocks;
+          backing.open(chart, item);
+          paint();
+          return;
+        }
         const library = await import("./alphaTab.mjs");
         if (version !== generation) return;
         api = library;
         const score = api.importer.ScoreLoader.loadScoreFromBytes(data);
         const staves = score.tracks.flatMap(track => track.staves.filter(s => s.tuning.length));
-        if (!staves.length) throw Error("文件没有可用的弦乐音轨。");
+        if (!staves.length) throw Error("文件没有可用的弦乐音轨。纯和弦谱请导出为未压缩的 MusicXML。");
         staves.forEach((s, i) => tracks.add(new Option(s.track.name || "Track " + (i + 1), String(i))));
         tracks.hidden = staves.length === 1;
         tracks.selectedIndex = Math.min(item.track || 0, staves.length - 1);
@@ -96,27 +115,32 @@ export function createReader({ $, el, ask, changed, focusChat }) {
   function turn(page) {
     if (!item || !(pdf || lines || blocks)) return;
     item.page = page;
-    item.rect = item.bar = null;
+    item.rect = item.bar = item.to = null;
     item.scroll = 0;
     paint();
   }
   function paint() {
     if (!item || !(pdf || lines || blocks)) return;
     const version = ++generation;
-    $("logStudy").disabled = true;
-    selectedText = "";
     painting?.cancel();
-    text = "";
-    canvas = null;
-    const count = pdf?.numPages ?? Math.max(1, Math.ceil(blocks ? blocks.length / PAGE_BARS : lines.length / 60));
+    // 同一页只是换宽度或缩放时，旧画面、文字和选区照常可用
+    if (!pdf || shown !== item.page) {
+      selectedText = "";
+      text = "";
+      canvas = shown = null;
+    }
+    $("pager").hidden = !!chart;
+    $("readerChart").hidden = !pdf;
+    const perPage = chart ? blocks.length : PAGE_BARS;
+    const count = pdf?.numPages ?? Math.max(1, Math.ceil(blocks ? blocks.length / perPage : lines.length / 60));
     const page = item.page = Math.max(1, Math.min(item.page || 1, count));
     const zoom = item.zoom ||= 1;
     $("prevPage").disabled = page === 1;
     $("nextPage").disabled = page === count;
     $("pageCount").textContent = page + " / " + count;
     $("zoomLevel").textContent = Math.round(zoom * 100) + "%";
-    paper.replaceChildren();
     if (pdf) return void drawPDF(page, version).catch(error => fail(error, version));
+    paper.replaceChildren();
     const sheet = el("div", "text-sheet");
     sheet.style.fontSize = 15 * zoom + "px";
     paper.append(sheet);
@@ -126,16 +150,25 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       sheet.onpointerup = () => {
         const selection = getSelection();
         selectedText = sheet.contains(selection?.anchorNode) ? selection.toString() : "";
-        hint(selectedText ? "已选中 " + selectedText.length + " 个字符，单击正文取消" : "选中文字后点「问 Komo」");
+        changed();
       };
-      hint("选中文字后点「问 Komo」");
+      changed();
     } else {
+      if (chart) {
+        // 整首歌一页，字号跟着宽度走；放大后左右滚动
+        sheet.style.width = zoom * 100 + "%";
+        backing.draw(sheet);
+        text = backing.text(1, blocks.length);
+        changed();
+        paper.scrollTop = item.scroll || 0;
+        return;
+      }
       sheet.classList.add("string-sheet");
-      const start = (page - 1) * PAGE_BARS;
-      const list = blocks.slice(start, start + PAGE_BARS);
+      const start = (page - 1) * perPage;
+      const list = blocks.slice(start, start + perPage);
       text = list.map((b, i) => "Bar " + (start+i+1) + "\n" + b.tab).join("\n\n");
       try {
-        engrave(api, staff, sheet, start, list.length, zoom, (button, n) => {
+        const bind = (button, n) => {
           button.setAttribute("aria-pressed", item.bar === n);
           button.onclick = () => {
             sheet.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
@@ -143,34 +176,49 @@ export function createReader({ $, el, ask, changed, focusChat }) {
             button.setAttribute("aria-pressed", item.bar === n);
             changed();
           };
-        });
-        hint("点选小节，向 Komo 提问 · alphaTab.net");
+        };
+        engrave(api, staff, sheet, start, list.length, zoom, bind);
+        changed();
       } catch (error) { fail(error, version); }
     }
-    $("logStudy").disabled = !text.trim();
     paper.scrollTop = item.scroll || 0;
+  }
+  const fitted = () => Math.max(1, paper.clientWidth - 28) * item.zoom;
+  /** 把现有画面直接拉到当前宽度，阅读位置跟着走 */
+  function fit() {
+    const image = paper.querySelector(".pdf-surface canvas");
+    if (!image || !unit) return;
+    const before = parseFloat(image.style.width), next = fitted();
+    image.style.width = next + "px";
+    image.style.height = next * unit.height / unit.width + "px";
+    if (before && before !== next) item.scroll = paper.scrollTop = paper.scrollTop * next / before;
   }
   async function drawPDF(number, version) {
     const page = await pdf.getPage(number);
     if (version !== generation) return;
-    const unit = page.getViewport({ scale: 1 });
-    const scale = Math.max(1, paper.clientWidth - 28) * item.zoom / unit.width;
+    unit = page.getViewport({ scale: 1 });
+    const again = shown === number;
+    if (again) fit();
+    const scale = fitted() / unit.width;
     const ratio = Math.min(devicePixelRatio, 2, 4096 / (Math.max(unit.width, unit.height) * scale));
     const viewport = page.getViewport({ scale: scale * ratio });
     const surface = el("div", "pdf-surface"), image = el("canvas"), box = el("div", "pdf-box");
     image.width = viewport.width;
     image.height = viewport.height;
-    image.style.width = viewport.width / ratio + "px";
-    image.style.height = viewport.height / ratio + "px";
     box.hidden = true;
     surface.append(image, box);
-    paper.replaceChildren(surface);
-    paper.scrollTop = item.scroll || 0;
+    // 先在后台画好再换上去：旧画面一直留着，不会空一下
     const render = painting = page.render({ canvas: image, viewport });
     await render.promise;
     if (generation !== version) return;
+    if (!paper.querySelector(".pdf-surface")) surface.classList.add("fresh");
     canvas = image;
-    $("logStudy").disabled = false;
+    shown = number;
+    const left = again ? paper.scrollLeft : 0;
+    paper.replaceChildren(surface);
+    fit();
+    paper.scrollTop = item.scroll || 0;
+    paper.scrollLeft = left;
     const point = e => {
       const r = image.getBoundingClientRect(), clamp = n => Math.min(1, Math.max(0, n));
       return [clamp((e.clientX-r.x)/r.width), clamp((e.clientY-r.y)/r.height)];
@@ -180,7 +228,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       if (rect) ["left","top","width","height"].forEach((k, i) => box.style[k] = rect[i] * 100 + "%");
     };
     display(item.rect);
-    if (item.rect && !item.scroll) box.scrollIntoView({block:"center"});
+    if (!again && item.rect && !item.scroll) box.scrollIntoView({block:"center"});
     let start;
     image.onpointerdown = e => {
       if (e.button) return;
@@ -202,7 +250,8 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       changed();
     };
     image.onpointercancel = () => { start = null; item.rect = null; display(null); changed(); };
-    hint(pdf.numPages > IMAGE_LIMIT ? "每次最多附 4 页，可指定页码或框选局部" : "默认引用当前 PDF · 拖动框选局部，单击清除");
+    if (again) return;
+    changed();
     const content = await page.getTextContent();
     if (generation === version) text = content.items.map(x => x.str).join(" ");
   }
@@ -212,9 +261,9 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       const doc = pdf, name = item.name, number = item.page;
       return { label:name, pages:(limit, question) => documentPages(doc, name, number, limit, question) };
     }
-    const label = item.bar ? "第 " + item.bar + " 小节" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
-    const excerpt = item.bar ? blocks[item.bar-1].tab : item.rect ? "" : selectedText || text;
-    const track = blocks && tracks.selectedOptions[0]?.text;
+    const label = item.bar ? "第 " + item.bar + (item.to ? "–" + item.to : "") + " 小节" : chart ? "全曲" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
+    const excerpt = chart ? backing.text(item.bar || 1, item.to || item.bar || blocks.length) : item.bar ? blocks[item.bar-1].tab : item.rect ? "" : selectedText || text;
+    const track = chart ? "和弦谱" : blocks && tracks.selectedOptions[0]?.text;
     const result = { label: [item.name, track, label, selectedText && "选中内容"].filter(Boolean).join(" · "), text: excerpt.slice(0, 6000) };
     if (canvas) {
       const [x,y,w,h] = item.rect || [0,0,1,1];
@@ -234,9 +283,29 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     const previous = item.zoom || 1;
     item.zoom = delta ? Math.min(3, Math.max(.5, Math.round((previous+delta)*10)/10)) : 1;
     if (item.zoom === previous) return;
-    if (pdf) item.scroll = paper.scrollTop * item.zoom / previous;
     paint();
   };
+  // 触控板捏合，或按住 ⌘/Ctrl 滚滚轮：以指针为中心缩放。先拉伸现有画面，停下来再重画清楚
+  let settle;
+  paper.addEventListener("wheel", e => {
+    if (!(e.ctrlKey || e.metaKey) || !item || !(pdf || lines || blocks)) return;
+    e.preventDefault();
+    const sheet = paper.firstElementChild, before = item.zoom || 1;
+    if (!sheet || (pdf && !shown)) return;
+    const move = Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 16 : 1)));
+    item.zoom = Math.min(3, Math.max(.5, before * Math.exp(-move * (Math.abs(move) < 30 ? .01 : .0025))));
+    if (Math.abs(item.zoom - 1) < .015 && before !== 1) item.zoom = 1;
+    if (item.zoom === before) return;
+    const was = sheet.getBoundingClientRect(), x = (e.clientX - was.left) / was.width, y = (e.clientY - was.top) / was.height;
+    if (pdf) fit(); else if (chart) sheet.style.width = item.zoom * 100 + "%"; else sheet.style.fontSize = 15 * item.zoom + "px";
+    const now = sheet.getBoundingClientRect();
+    paper.scrollLeft += now.left + x * now.width - e.clientX;
+    paper.scrollTop += now.top + y * now.height - e.clientY;
+    item.scroll = paper.scrollTop;
+    $("zoomLevel").textContent = Math.round(item.zoom * 100) + "%";
+    clearTimeout(settle);
+    if (!chart) settle = setTimeout(() => { if (pdf || lines || (blocks && !chart)) paint(); }, 180);
+  }, { passive:false });
   $("readerAsk").onclick = focusChat;
   paper.onscroll = () => { if (item) item.scroll = paper.scrollTop; };
   let timer, width;
@@ -244,7 +313,8 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     if (width === paper.clientWidth) return;
     width = paper.clientWidth;
     clearTimeout(timer);
-    if (width && (pdf || blocks)) timer = setTimeout(() => { if (pdf || blocks) paint(); }, 120);
+    if (width && pdf && shown) requestAnimationFrame(fit);
+    if (width && (pdf || (blocks && !chart))) timer = setTimeout(() => { if (pdf || (blocks && !chart)) paint(); }, 160);
   }).observe(paper);
   function locate(token) {
     const [page, bar, track, ...rect] = token.split(",").map(Number);
@@ -254,6 +324,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       tracks.onchange();
     }
     item.bar = blocks?.[bar-1] ? bar : null;
+    item.to = null;
     item.page = page;
     item.rect = pdf && rect.length === 4 && rect.every(n => n >= 0 && n <= 1) ? rect : null;
     item.scroll = 0;
@@ -261,5 +332,41 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     paper.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"center"});
     changed();
   }
-  return { open, context, locate };
+  async function inspect(action,args) {
+    if (!item) throw Error("请先在当前会话打开谱面");
+    if (action==="practice") {
+      if (!chart) throw Error("伴奏需要打开本机 iReal Pro 或带和弦的 MusicXML");
+      return backing.prepare(args);
+    }
+    if (action==="write") {
+      if (!chart) throw Error("写谱需要打开本机 iReal Pro 或带和弦的 MusicXML；视频扒出来的谱用 song_edit");
+      return backing.write(args);
+    }
+    const {page=item.page,from,to}=args;
+    const source=item.name;
+    if (!Number.isInteger(page) || page<1) throw Error("无效页码");
+    if (blocks) {
+      const size=PAGE_BARS;
+      const first=from ?? (args.page ? undefined : item.bar) ?? (page-1)*size+1;
+      const last=to ?? (chart && !from && item.to ? Math.min(item.to,first+15) : Math.min(first+15,blocks.length));
+      if (![first,last].every(Number.isInteger) || first<1 || last<first || last>blocks.length || last-first>=16)
+        throw Error("请指定有效的 1–16 个小节，共 "+blocks.length+" 小节");
+      if (chart) return {source,...backing.about(),totalBars:blocks.length,selected:item.bar ? {from:item.bar,to:item.to || item.bar} : null,
+        bars:Array.from({length:last-first+1},(_,i)=>backing.describe(first+i))};
+      return {source,totalBars:blocks.length,selected:item.bar,bars:blocks.slice(first-1,last).map((b,i)=>({bar:first+i,text:b.tab.slice(0,600)}))};
+    }
+    if (from || to) throw Error("PDF 和文本请按页码读取");
+    if (pdf && page<=pdf.numPages) {
+      const doc=pdf;
+      const content=await (await doc.getPage(page)).getTextContent();
+      if (doc!==pdf) throw Error("资料已切换");
+      const excerpt=content.items.map(i=>i.str).join(" ").trim().slice(0,7800);
+      return {source,page,pages:doc.numPages,excerpt,notice:excerpt?"仅文字层，音符请核对随消息附带的图像":"无文字层，请查看对应页图片或请用户框选后提问"};
+    }
+    if (lines && page<=Math.ceil(lines.length/60)) return {source,page,excerpt:lines.slice((page-1)*60,page*60).join("\n").slice(0,7800)};
+    throw Error("页码超出范围或文档尚未加载");
+  }
+  // 页图一次最多发四页，长的谱先做前四页，剩下的由用户接着说
+  $("readerChart").onclick = () => { if (pdf) send(pdf.numPages > 4 ? "把这份谱的第 1 页、第 2 页、第 3 页、第 4 页做成能播放的和弦谱。" : "把这份谱做成能播放的和弦谱。"); };
+  return { open, hush:backing.hush, context, locate, inspect, chart:() => chart && item && { title:chart.title || item.name, composer:chart.composer, key:chart.key, blocks:chart.blocks, range:item.bar ? { from:item.bar, to:item.to || item.bar } : null } };
 }

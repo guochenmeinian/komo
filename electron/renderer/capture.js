@@ -60,7 +60,11 @@ export function bindCapture({ $, ask, toast, accept }) {
     const scale = Math.min(1,1800 / Math.max(w*sx,h*sy));
     crop.width = Math.round(w*sx*scale);
     crop.height = Math.round(h*sy*scale);
-    crop.getContext("2d").drawImage(image,x*sx,y*sy,w*sx,h*sy,0,0,crop.width,crop.height);
+    // 外壳是透明的，先垫底色，免得发给模型的图缺一块
+    const pen = crop.getContext("2d");
+    pen.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--shell");
+    pen.fillRect(0,0,crop.width,crop.height);
+    pen.drawImage(image,x*sx,y*sy,w*sx,h*sy,0,0,crop.width,crop.height);
     cancel();
     accept(crop);
   };

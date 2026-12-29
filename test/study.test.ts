@@ -61,12 +61,9 @@ test("只传当前会话显式引用的谱面，不读取别的会话、普通�
   await assert.rejects(studyImages(root,"1234abcd",message(link)),/路径无效/);
 });
 
-test("本地召回参考当前资料或前文，排除附件路径、谱面正文和笔记引用", async () => {
-  const { localQuery, questionOf } = await import("../src/runtime/turn-memory.js");
+test("记忆只看用户打的字，不带附件路径和谱面正文；笔记引用后面的问题保留", async () => {
+  const { questionOf } = await import("../src/runtime/turn-memory.js");
   const pdf = "这里呢" + selectionMarker + JSON.stringify([{source:"练习.pdf",excerpt:"谱面正文",image:1}]) + "\n\n[attached files]\n- /private/test.png";
-  assert.equal(localQuery(pdf, []), "这里呢 练习.pdf");
   assert.equal(questionOf(pdf), "这里呢");
-  assert.equal(questionOf("「教材」笔记\n笔记原文"), "");
-  assert.equal(localQuery("那首呢", [{role:"user", content:"寻找爵士吉他教材", timestamp:1}]), "那首呢 寻找爵士吉他教材");
-  assert.equal(localQuery("这里呢", [], 'open song: 123 "Etude"; playhead 3.25s'), '这里呢 "Etude"');
+  assert.match(questionOf("「教材」笔记\n笔记原文\n这段适合我吗"), /这段适合我吗/);
 });

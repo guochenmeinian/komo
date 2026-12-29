@@ -146,7 +146,7 @@ export function createAiPage(kit) {
     }
     const tools = el("div", "ai-tools");
     const tool = (name, text, run, danger) => { const b = el("button", `m-act${danger ? " danger" : ""}`); b.type = "button"; b.disabled = !!ui.busy; b.append(icon(name, 14), text); b.onclick = run; tools.append(b); };
-    if (e.available && S.engine !== e.id) tool("check", "当前会话用它", () => act(e.id, "use", () => call("setEngine", e.id, S.session.id), `当前会话改用 ${e.label}`));
+    if (e.available && S.engine !== e.id && !S.session.messages) tool("check", "当前会话用它", () => act(e.id, "use", () => call("setEngine", e.id, S.session.id), `当前会话改用 ${e.label}`));
     if (e.endpoint) {
       if (e.source !== "env") tool("refresh", busy(e.id, "models") ? "刷新中…" : "刷新模型", () => act(e.id, "models", async () => { const n = await call("aiRefreshModels", e.id); toast(`找到 ${n} 个模型`); }));
       tool("pencil", "编辑", () => openForm(e.driver, e));
@@ -156,7 +156,14 @@ export function createAiPage(kit) {
     if (e.login === "signed-in" && e.kind !== "endpoint") tool("logout", "退出登录", () => { ui.confirm = { id: e.id, what: "signOut" }; render(); });
     if (e.kind !== "default" || (e.driver === "pi" && e.source === "settings")) tool("trash", "移除", () => { ui.confirm = { id: e.id, what: "remove" }; render(); }, true);
     box.append(tools);
-    if (e.source === "env") box.append(el("p", "s-note", "现在用的是 .env 里的设置；在这里保存后以这里为准。"));
+    if (e.id === "pi") {
+      box.append(el("p", "s-note", "记忆推理可在「个人资料与记忆」中选择此接口或 Codex 账号。当前来源：" +
+        (e.source === "env" ? ".env" : e.source === "settings" ? "手动设置" : "未配置") +
+        "。环境变量：LLM_BASE_URL、LLM_API_KEY、LLM_MODEL（KOMO_MODEL 优先）。修改 .env 后重启。"));
+      if (e.envReady && e.source === "settings") box.append(button("恢复使用 .env", "secondary", () => {
+        if (confirm("移除手动保存的默认接口，切回 .env？")) act(e.id,"env",() => call("aiRemove",e.id));
+      }));
+    }
     if (e.state === "signed-out") {
       if (e.driver === "codex") box.append(button("换成设备码登录", "ghost", () => start(e, true)));
       box.append(details("在终端里登录", commandLine(e.loginCommand), el("p", "s-note", "登录完回来点「重新检测」。")));
@@ -210,6 +217,23 @@ export function createAiPage(kit) {
     const preset = pi ? ui.presets?.find((p) => p.id === f.preset) : null;
     const box = el("div", "s-editor");
     box.append(el("h4", null, f.id ? "编辑接口" : pi ? "添加 API 服务" : f.driver === "claude" ? "让 Claude Code 用别的接口" : "让 Codex 用别的接口"));
+    if (f.id === "pi") {
+      const paste = textInput("", "粘贴 .env 中的三项 LLM 配置", "password");
+      paste.onpaste = event => {
+        event.preventDefault();
+        const values = {};
+        for (const line of event.clipboardData.getData("text/plain").split(/\r?\n/)) {
+          const match = line.match(/^\s*(?:export\s+)?(LLM_BASE_URL|LLM_API_KEY|LLM_MODEL|KOMO_MODEL)\s*=\s*(.*?)\s*$/);
+          if (match) values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, "$2");
+        }
+        const model = values.KOMO_MODEL || values.LLM_MODEL;
+        if (!values.LLM_API_KEY || !values.LLM_BASE_URL || !model) return toast("需要 LLM_BASE_URL、LLM_API_KEY 和 LLM_MODEL");
+        Object.assign(f,{preset:"",baseUrl:values.LLM_BASE_URL,apiKey:values.LLM_API_KEY,model,models:null,test:null});
+        render();
+      };
+      box.append(field("从 .env 粘贴 · 默认 Pi 接口",paste),
+        el("p","s-note","只导入接口、模型和密钥。检查地址后再保存，不修改原文件。"));
+    }
     const bind = (name, placeholder, type) => { const i = textInput(f[name], placeholder, type); i.oninput = () => { f[name] = i.value; f.test = null; }; return i; };
     if (pi) {
       const select = el("select", "s-input");
@@ -293,10 +317,17 @@ export function createAiPage(kit) {
 
   function page(S) {
     const out = [], shown = S.engines.filter((e) => !e.hidden);
+    const active = shown.find(e => e.id === S.engine);
+    const refresh = button(ui.scanning ? "检测中…" : "重新检测", "ghost", scan);
+    refresh.disabled = ui.scanning;
+    if (active) {
+      const current = group("当前对话", "", refresh);
+      current.append(card(engineRow(S,active)));
+      out.push(current);
+    } else out.push(refresh);
     for (const d of DRIVERS) {
-      const refresh = button(ui.scanning ? "检测中…" : "重新检测", "ghost", scan); refresh.disabled = ui.scanning;
-      const g = group(d.title, d.hint, d.id === "claude" ? refresh : undefined);
-      const rows = shown.filter((e) => e.driver === d.id).map((e) => engineRow(S, e));
+      const g = group(d.title, "");
+      const rows = shown.filter((e) => e !== active && e.driver === d.id).map((e) => engineRow(S, e));
       if (ui.adding?.driver === d.id) rows.push(addAccount(d));
       if (ui.form && !ui.form.id && ui.form.driver === d.id) rows.push(formPane());
       const foot = el("div", "ai-foot");
@@ -306,14 +337,14 @@ export function createAiPage(kit) {
         add("接别的接口", () => openForm(d.id));
       }
       g.append(card(...rows, ...(foot.childElementCount ? [foot] : [])));
-      out.push(g);
+      out.push(details(d.title + " · 账号与接口",g));
     }
-    const api = group("API 服务", "填 key 按量付费，由 Komo 自己的循环运行。");
-    const rows = shown.filter((e) => e.driver === "pi").map((e) => engineRow(S, e));
+    const api = group("API 服务", "通过 API 密钥连接模型服务。");
+    const rows = shown.filter((e) => e !== active && e.driver === "pi").map((e) => engineRow(S, e));
     if (ui.form && !ui.form.id && ui.form.driver === "pi") rows.push(formPane());
     const foot = el("div", "ai-foot"), b = el("button", "m-act"); b.type = "button"; b.append(icon("plus", 14), "添加服务"); b.onclick = () => openForm("pi"); foot.append(b);
     api.append(card(...rows, foot));
-    out.push(api);
+    out.splice(1,0,details("API 服务",api));
     const hidden = S.engines.filter((e) => e.hidden);
     if (hidden.length) {
       const g = group("已隐藏", "不出现在模型菜单里，登录和设置都还在。");

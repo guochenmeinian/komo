@@ -9,7 +9,8 @@ import { chroma, type Chroma } from "./harmony.js";
 export const RATE = 22050;
 const HOP = 256;
 
-export interface Onset { time: number; strength: number; pitches: { midi: number; weight: number }[] }
+export interface Onset { time: number; strength: number; pitches: { midi: number; weight: number }[]; /** 弹响之后音高又滑了几个半音：推弦、滑音 */ glides?: Glide[] }
+export interface Glide { midi: number; by: number; over: number }
 export interface Analysis { duration: number; bpm: number; beats: number[]; onsets: Onset[]; chroma?: Chroma; /** 130 Hz 以下的起音强度，一帧一个 */ low?: Float32Array }
 
 export async function decode(file: string, signal?: AbortSignal): Promise<Float32Array<ArrayBuffer>> {
@@ -208,15 +209,46 @@ function pitchesAt(x: Float32Array, start: number, end: number, w: Float32Array)
   return out;
 }
 
+/** 跟着一个音走：每 23 毫秒看一次它的音高，和弹响时差了多少 */
+export function glide(x: Float32Array, start: number, end: number, midi: number): Glide | undefined {
+  const size = 4096, width = 2048, w = new Float32Array(size), h = hann(width), step = HOP * 2;
+  w.set(h);
+  const mags: Float32Array[] = [];
+  for (let at = Math.round((start + 0.02) * RATE); at + width * 0.7 < end * RATE && mags.length < 30; at += step) mags.push(spectrum(x, at, size, w));
+  if (mags.length < 4) return;
+  const salience = (mag: Float32Array, m: number) => {
+    const f0 = 440 * 2 ** ((m - 69) / 12) * size / RATE;
+    let s = 0;
+    for (let k = 1; k <= 5; k++) { const c = f0 * k, i = Math.floor(c); if (i + 1 < mag.length) s += (mag[i] + (mag[i + 1] - mag[i]) * (c - i)) * 0.8 ** (k - 1); }
+    return s;
+  };
+  // 相邻两帧最多走 0.8 个半音，跳去别的音不算
+  const near = (mag: Float32Array, from: number, reach: number) => {
+    let best = -1, at = from;
+    for (let d = -reach; d <= reach + 1e-6; d += 0.1) { const m = from + d; if (Math.abs(m - midi) > 4.6) continue; const s = salience(mag, m) * (1 - 0.08 * Math.abs(d)); if (s > best) { best = s; at = m; } }
+    return { at, level: best };
+  };
+  const first = near(mags[0], midi, 0.6), path = [first.at];
+  for (const mag of mags.slice(1)) { const next = near(mag, path.at(-1)!, 0.8); if (next.level < 0.2 * first.level) break; path.push(next.at); }
+  if (path.length < 4) return;
+  const base = (path[0] + path[1]) / 2;
+  // 到了那个高度还要停住两帧，免得把杂音当成滑动
+  let by = 0, over = 0;
+  for (let i = 2; i < path.length; i++) { const d = Math.abs(path[i] - base) < Math.abs(path[i - 1] - base) ? path[i] - base : path[i - 1] - base; if (Math.sign(path[i] - base) === Math.sign(path[i - 1] - base) && Math.abs(d) > Math.abs(by) + 0.15) { by = d; over = i * step / RATE; } }
+  return Math.abs(by) >= 0.7 ? { midi, by: Math.round(by * 10) / 10, over: Math.round(over * 100) / 100 } : undefined;
+}
+
 export function analyze(x: Float32Array): Analysis {
   const env = flux(x), at = peaks(env), { bpm, beats } = trackBeats(env), w = hann(FFT);
   const time = (f: number) => f * HOP / RATE;
   return {
     chroma: at.length ? chroma(x) : undefined, low: flux(x, 7),
     duration: x.length / RATE, bpm, beats: beats.map((b) => Math.round(b * 1000) / 1000),
-    onsets: at.map((f, i) => ({
-      time: Math.round(time(f) * 1000) / 1000, strength: Math.round(env[f] * 100) / 100,
-      pitches: pitchesAt(x, time(f), i + 1 < at.length ? time(at[i + 1]) : time(f) + 0.4, w),
-    })),
+    onsets: at.map((f, i) => {
+      const end = i + 1 < at.length ? time(at[i + 1]) : time(f) + 0.4, pitches = pitchesAt(x, time(f), end, w);
+      // 52 以下多半是贝斯在动
+      const glides = pitches.slice(0, 2).filter((p) => p.midi >= 52).flatMap((p) => glide(x, time(f), Math.min(end, time(f) + 0.7), p.midi) ?? []);
+      return { time: Math.round(time(f) * 1000) / 1000, strength: Math.round(env[f] * 100) / 100, pitches, ...(glides.length && { glides }) };
+    }),
   };
 }

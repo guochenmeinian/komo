@@ -1,6 +1,6 @@
-export const percent = rate => Math.round(rate * 100) + "%";
+const percent = rate => Math.round(rate * 100) + "%";
 
-export function bindRate($, video, changed) {
+export function bindRate($, video) {
   const trigger = $("speed"), panel = $("rateMenu"), slider = $("rateSlider"), field = $("rateNumber");
   function set(rate) {
     const n = Math.min(200, Math.max(25, Math.round(Number(rate) * 100) || 100));
@@ -11,10 +11,7 @@ export function bindRate($, video, changed) {
     video.preservesPitch = true;
     video.defaultPlaybackRate = video.playbackRate = n / 100;
   }
-  function update(n) {
-    set(n / 100);
-    changed();
-  }
+  const update = n => set(n / 100);
   function position() {
     const r = trigger.getBoundingClientRect();
     panel.style.left = Math.max(8, r.right - panel.offsetWidth) + "px";

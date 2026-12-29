@@ -52,9 +52,7 @@ const verbs = {
   bash: (a) => `运行 ${clip(a.command ?? "命令")}`,
   web_search: (a) => `搜索网页 ${quoted(a.query ?? "")}`,
   web_fetch: (a) => { try { return `打开 ${new URL(a.url).host}`; } catch { return "打开网页"; } },
-  memory_update: (a) => ({ forget: "删除记忆", remove: "删除记忆", supersede: "更新记忆" })[a.action] ?? "记住一件事",
-  memory_log: () => "记一笔日志",
-  session_search: (a) => a.query ? `翻以前的对话 ${quoted(a.query)}` : "翻以前的对话",
+  memory: (a) => a.action === "forget" ? "忘掉记忆" : "查看记忆",
   find_tool: (a) => `找工具 ${quoted(a.query ?? "")}`,
   delegate: (a) => `交给助手 ${quoted(a.task ?? "")}`,
   trigger: () => "设置自动化",
@@ -72,17 +70,29 @@ const verbs = {
   song_read: (a) => `看谱${barRange(a)}`,
   song_edit: (a) => a.undo ? "撤销改谱" : `改谱 第 ${[...new Set((Array.isArray(a.edits) ? a.edits : []).map((e) => e?.bar))].join("、")} 小节`,
   song_loop: (a) => `循环${barRange(a)}`,
+  song_rehear: (a) => `重听${barRange(a)}`,
+  use_tool: () => "调用应用工具",
+  score_read: () => "读谱",
+  chart_create: () => "做成和弦谱",
+  chart_write: (a) => a.undo ? "撤销写谱" : `写进吉他谱${Array.isArray(a.bars) && a.bars.length ? ` ${a.bars.length} 小节` : ""}`,
+  practice_open: (a) => `设好伴奏${barRange({ from_bar:a.from, to_bar:a.to })}`,
+  ireal_search: (a) => `找和弦谱 ${quoted(a.query ?? "")}`,
   song_listen: (a) => `听原声${barRange(a)}`,
 };
 
+/** 外部引擎叫 Komo 工具时包了一层：还原成工具名和它自己的参数 */
+export function ownCall(name, args) {
+  const own = /^komo_native__(?:codex__(?:agents_|komo_)?|claude__mcp__komo__|pi-rpc__)(.+)$/.exec(name)?.[1];
+  if (!own || Object.hasOwn(actions, name)) return { name, args };
+  return { name:own, args:args?.arguments && typeof args.arguments === "object" && args.server ? args.arguments : args };
+}
 export function toolLabel(name, args) {
   name = name.replace(/^komo_native__pi-rpc__/, "");
   args = args ?? {};
   if (name === "use_tool" && typeof args.name === "string") return toolLabel(args.name, args.arguments);
   if (Object.hasOwn(verbs, name)) return verbs[name](args);
-  // 外部引擎叫 Komo 工具时的名字：komo_native__codex__komo_show_file、komo_native__claude__mcp__komo__show_file
-  const own = /^komo_native__(?:codex__(?:agents_|komo_)?|claude__mcp__komo__)(.+)$/.exec(name)?.[1];
-  if (own && Object.hasOwn(verbs, own)) return verbs[own](args.arguments && typeof args.arguments === "object" ? args.arguments : args);
+  const own = ownCall(name, args);
+  if (own.name !== name) return toolLabel(own.name, own.args);
   const mcp = /^([^_]+)__(.+)$/.exec(name);
   if (mcp && !name.startsWith("komo_native__") && !name.startsWith("fs__")) return `${mcp[1]} · ${mcp[2].replace(/^[^-]+-/, "").replace(/[-_]/g, " ")}`;
   const label = name.startsWith("fs__") ? filesystemActions[name.slice(4)] || "操作文件"
@@ -164,7 +174,7 @@ export async function submitOnce(sessionId, text, send) {
   }
 }
 
-export function renderOutbox({ state, log, rows, el, append, userBubble, cancel, review, draft, open }) {
+export function renderOutbox({ state, log, rows, el, append, userBubble, cancel, review, retry, draft, open }) {
   const sessionId = state.session.id;
   for (const card of log.querySelectorAll(".turn-review")) {
     if (!state.reviews.some((r) => r.turnId === card.dataset.turn)) card.remove();
@@ -177,17 +187,31 @@ export function renderOutbox({ state, log, rows, el, append, userBubble, cancel,
     const actions = el("div", "btns");
     const copy = el("button", "btn quiet", "放回输入框");
     copy.onclick = () => draft(item.text);
-    const done = el("button", "btn secondary", interrupted && state.queue.length ? "已核对，继续排队消息" : "已知晓");
-    done.onclick = () => review(item.turnId, sessionId).catch(() => {});
+    const done = el("button", "btn secondary", interrupted ? "已核对" : "已知晓");
+    const act = async (action) => {
+      for (const button of actions.children) button.disabled = true;
+      try {
+        await action(item.turnId, sessionId);
+      } catch {
+        for (const button of actions.children) button.disabled = false;
+      }
+    };
+    done.onclick = () => act(review);
     actions.append(copy, done);
-    card.append(el("div", "t", interrupted ? "执行中断 · 请先核对结果" : "本轮未完成"),
-      el("div", "q", item.text), el("div", "approval-target", item.error || "请检查执行记录。"));
-    if (interrupted) {
-      const last = item.events.findLast((e) => e.type === "tool_start");
-      const result = last && item.events.findLast((e) => e.type === "tool_end" && e.id === last.id);
-      const detail = last ? `最近操作 · ${toolLabel(last.name)}（${result ? result.ok ? "返回成功" : "返回错误" : "结果未知"}）` : "";
-      card.append(el("div", "approval-target", [detail, "本轮不会自动重试。后续消息会等你核对后再运行。"].filter(Boolean).join("\n")));
+    if (item.canRetry) {
+      const again = el("button", "btn primary", "重试");
+      again.onclick = () => act(retry);
+      actions.append(again);
     }
+    card.append(el("div", "t", interrupted ? "执行中断" : "本轮未完成"),
+      el("div", "q", item.text), el("div", "approval-target", item.error || "请检查执行记录。"));
+    const last = item.events.findLast((e) => e.type === "tool_start");
+    const result = last && item.events.findLast((e) => e.type === "tool_end" && e.id === last.id);
+    const notes = [];
+    if (last && last.name !== "use_tool") notes.push(`最近操作 · ${toolLabel(last.name)}（${result ? result.ok ? "返回成功" : "返回错误" : "结果未知"}）`);
+    if (last && item.canRetry) notes.push("重试会重新执行整条消息，已完成的操作可能重复。");
+    if (interrupted) notes.push("核对后，排队的消息会继续执行。");
+    if (notes.length) card.append(el("div", "approval-target", notes.join("\n")));
     card.append(actions);
     append(card);
   }
@@ -209,19 +233,5 @@ export function renderOutbox({ state, log, rows, el, append, userBubble, cancel,
     remove.onclick = () => cancel(sendId, sessionId).catch(() => {});
     row.querySelector(".when").append(remove);
     rows.push(row);
-  }
-}
-
-/** 空白时给一个可以直接说出口的例子。整理状态只对应当前会话。 */
-export function memoryEmptyState(status) {
-  const example = "试着说「记住，我喝咖啡不加糖」。";
-  switch (status) {
-    case "pending": return ["还没整理这段对话", "每聊满六轮，或者停一会儿，我会把值得记住的事记下来。"];
-    case "running": return ["正在整理这段对话…", "记下来的事，下次聊天也能用上。"];
-    case "empty": return ["这次没有新增记忆", "临时的提问和任务通常不会保存为记忆。"];
-    case "failed": return ["这次没能整理记忆", "聊天记录还在。想让我记住什么，可以直接告诉我。"];
-    case "off": return ["已关闭自动记忆", example];
-    case "unavailable": return ["暂时无法自动整理", "在设置里配置 Pi 模型后，就能自动整理记忆。"];
-    default: return ["想让我记住什么？", example];
   }
 }
