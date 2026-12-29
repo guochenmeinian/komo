@@ -1,7 +1,7 @@
 import { assets } from "./assets.mjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, session, shell } from "electron";
 import { constants, createReadStream, existsSync } from "node:fs";
-import { cp, readFile, rename, rm, stat } from "node:fs/promises";
+import { cp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -85,6 +85,14 @@ function wireRuntime() {
   const { fileLocation, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
+    async saveNote(title, text) {
+      if (typeof title !== "string" || typeof text !== "string" || !text.trim()) throw Error("没有可导出的笔记");
+      const defaultPath = (title.replace(/[^\p{L}\p{N} _-]/gu, "_").slice(0,80) || "Komo") + ".md";
+      const file = await dialog.showSaveDialog(win, { defaultPath, filters:[{name:"Markdown", extensions:["md"]}] });
+      if (file.canceled || !file.filePath) return false;
+      await writeFile(file.filePath, text, "utf8");
+      return true;
+    },
     async captureArea() {
       const page = win.webContents;
       const image = await page.capturePage();

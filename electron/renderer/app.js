@@ -116,6 +116,7 @@ let turn = null;         // 正在进行的一轮 {textNode, raw, run, started}
 let lastRun = null;      // 最近一个步骤胶囊；中间夹了文字就开新的
 const queuedBubbles = [];
 const drafts = new Map();
+const preparations = new Set();
 
 // ── 小工具 ─────────────────────────────────────────────────────
 
@@ -252,7 +253,17 @@ function replyActions(row, text, timestamp) {
       setTimeout(() => copy.replaceChildren(icon("copy", 14)), 1500);
     } catch { toast("复制失败，请选中文字后复制"); }
   };
-  actions.append(copy, el("span", "when", timestamp ? hhmm(new Date(timestamp)) : ""));
+  const save = el("button", "icon-btn sm");
+  save.type = "button";
+  save.title = "摘录到当前笔记";
+  save.setAttribute("aria-label", save.title);
+  save.append(icon("book", 14));
+  save.onclick = () => {
+    const selection = getSelection();
+    const selected = selection?.rangeCount && row.contains(selection.getRangeAt(0).commonAncestorContainer) && selection.toString().trim();
+    songs.workspace.notes.append(selected || text);
+  };
+  actions.append(copy, save, el("span", "when", timestamp ? hhmm(new Date(timestamp)) : ""));
   row.append(actions);
 }
 
@@ -475,13 +486,14 @@ function memoryNote(m) {
   else if (m.type === "forgot") sys("mem-forget", "minusc", `${m.reason === "superseded" ? "更新了旧记忆" : "忘掉了"} ${m.fact.text}`);
 }
 
-/**
- * 正在做事时的那一行，照 OpenMausBot 的 TurnPresence：
- *   工作中 · 0:12 · 3 步 · 搜索「admit」（流光）· 40 秒没有新动静
- * 计时每秒只改文字；当前这一步换了才换流光那段。侧栏这行的第二行也跟着显示当前这一步。
- */
-const live = { since: 0, steps: 0, lastEvent: 0, timer: null, thought: "" };
-const QUIET_MS = 30_000;
+const live = { since: 0, steps: 0, timer: null, thought: "" };
+function toolActivity() {
+  const running = steps.filter(s => s.running);
+  if (running.some(s => s.phase === "approval")) return setActivity("等你确认");
+  const step = running.at(-1);
+  const count = running.length > 1 ? running.length + " 项并行 · " : "";
+  setActivity(step ? count + stepPhrase(step.name, step.args) : "等待回复");
+}
 const elapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 function setActivity(text) {
@@ -498,7 +510,7 @@ function setActivity(text) {
     presence = el("div", "presence");
     const status = el("span", "presence-status");
     const dot = () => el("span", "p-dot", "·");
-    status.append(el("span", "p-lead", "工作中"), dot(), el("span", "p-time"), dot(), el("span", "p-steps"), dot(), el("span", "shimmer"), dot(), el("span", "p-quiet"));
+    status.append(el("span", "p-lead", "工作中"), dot(), el("span", "p-time"), dot(), el("span", "p-steps"), dot(), el("span", "shimmer"));
     presence.append(el("span", "avatar sm"), status);
     log.appendChild(presence);
     if (!live.since) live.since = Date.now();
@@ -514,8 +526,7 @@ function paintPresence() {
   const show = (node, text) => { node.textContent = text || ""; node.hidden = !text; node.previousElementSibling.hidden = !text; };
   show(q(".p-time"), live.since ? elapsed(Date.now() - live.since) : "");
   show(q(".p-steps"), live.steps ? `${live.steps} 步` : "");
-  const quiet = live.lastEvent && Date.now() - live.lastEvent > QUIET_MS;
-  show(q(".p-quiet"), quiet ? `${Math.floor((Date.now() - live.lastEvent) / 1000)} 秒没有新动静` : "");
+
 }
 
 /** 一步工具在状态行里的说法：读 app.ts、搜索「admit」、运行 npm test… */
@@ -1271,7 +1282,7 @@ function renderSide() {
   const nextTask = S.tasks.filter((t) => t.enabled && t.next).reduce((next, task) => !next || task.next < next.next ? task : next, null);
   $("computerNextTask").textContent = nextTask ? `${stamp(nextTask.next)} · ${nextTask.name}` : "暂无自动化";
   if (changedPanel("tasks", [S.tasks, S.waits])) drawTasks();
-  if (changedPanel("memory", [S.memory, S.memoryStatus])) drawMemory();
+  if (changedPanel("memory", [S.memory, S.memoryStatus, S.hindsight])) drawMemory();
   if (changedPanel("tools", [S.session.id, S.sessionTools])) drawTools();
 }
 
@@ -1303,6 +1314,23 @@ function drawMemory() {
   const mem = $("memory");
   mem.textContent = "";
   if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
+  if (S.managedMemory || S.hindsight) {
+    const row = el("div", "item"), info = el("div", "grow");
+    info.append(el("div", null, "Hindsight · " + (S.hindsight || "未启用")),
+      el("div", "sub", "在本机检索，使用环境配置的模型整理新对话。云端模型会收到用户消息。停用保留已有数据。"));
+    row.append(info);
+    if (S.managedMemory) {
+      const toggle = el("button", "btn secondary", S.hindsight ? "停用" : "启用");
+      toggle.onclick = async () => {
+        toggle.disabled = true;
+        try { await ask("enableHindsight", !S.hindsight); }
+        catch (error) { toast(error.message); }
+        finally { toggle.disabled = false; }
+      };
+      row.append(toggle);
+    }
+    mem.prepend(row);
+  }
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
@@ -1325,7 +1353,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? songs.workspace.hasScreenshot() ? "关于这张截图…" : app.classList.contains("has-doc") ? "关于这份资料…" : app.classList.contains("has-song") ? "关于这首曲子…" : "发消息或粘贴链接…" : "先把 AI 接上";
+  input.placeholder = available ? songs.workspace.hasScreenshot() ? "关于这张截图…" : app.classList.contains("has-doc") ? "关于这份资料…" : app.classList.contains("has-song") ? "关于这首曲子…" : "发消息、粘贴链接或 @ 引用…" : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1348,6 +1376,7 @@ function renderBusy() {
 
 function onSnapshot(snap) {
   const switched = sessionShown !== snap.session.id;
+  $("preparing").hidden = !preparations.has(snap.session.id);
   if (switched && sessionShown) drafts.set(sessionShown, input.value);
   S = snap;
   renderSide();
@@ -1396,16 +1425,18 @@ let paintPending = false;
 function paintText() {
   if (paintPending) return;
   paintPending = true;
-  requestAnimationFrame(() => {
+  const owner = turn;
+  const draw = () => requestAnimationFrame(() => {
     paintPending = false;
+    if (owner !== turn) { if (turn?.textNode) paintText(); return; }
     if (!turn || !turn.textNode) return;
     renderStreamText();
   });
+  if (owner.raw.length > 2500) setTimeout(draw, 65); else draw();
 }
 
 function onEvent(e, replay = false) {
   if (!replay && e.sessionId !== S?.session.id) return;
-  if (!replay) live.lastEvent = Date.now();
   switch (e.type) {
     case "input": {
       // 发送时先显示排队状态；收件箱取出消息时解除标记。
@@ -1419,7 +1450,8 @@ function onEvent(e, replay = false) {
       live.thought = (live.thought + e.delta).slice(-512);
       const heads = [...live.thought.matchAll(/\*\*([^*\n]{2,60})\*\*/g)];
       const line = heads.length ? heads.at(-1)[1] : live.thought.split(/\n/).filter(Boolean).at(-1) ?? "";
-      if (line) setActivity(`思考 · ${line.trim().slice(0, 48)}`);
+      if (steps.some(s => s.running)) toolActivity();
+      else if (line) setActivity("正在思考");
       return;
     }
     case "turn_start":
@@ -1435,7 +1467,8 @@ function onEvent(e, replay = false) {
       if (!turn) turn = { textNode: null, raw: "" };
       ensureTurnText();
       turn.raw = (e.replace ? "" : turn.raw) + e.delta;
-      setActivity(null);
+      if (steps.some(s => s.running)) toolActivity();
+      else setActivity(null);
       paintText();
       return;
     case "tool_start": {
@@ -1444,7 +1477,7 @@ function onEvent(e, replay = false) {
       const s = { id: e.id, name: e.name, args: e.args, ok: true, output: "", running: true, phase: "preparing" };
       steps.push(s); toolNode(s, true);
       live.steps++;
-      setActivity(stepPhrase(e.name, e.args));
+      toolActivity();
       if (follow) select(steps.length - 1); else select(current);
       return;
     }
@@ -1453,6 +1486,7 @@ function onEvent(e, replay = false) {
       if (step) {
         step.phase = "running";
         paintTool(step);
+        toolActivity();
         if (steps[current] === step) select(current);
       }
       return;
@@ -1464,13 +1498,13 @@ function onEvent(e, replay = false) {
       paintTool(s);
       showFile(s);
       if (steps[current] === s) select(current); else $("screen").querySelector(".live-dot").hidden = !steps.some((x) => x.running);
-      setActivity("等待回复");
+      toolActivity();
       const f = fileOf(s.args);
       if (f && !replay && tabNow === "files") { loadFiles(); if (previewing === f) preview(f); }
       return;
     }
     case "approval": {
-      if (!replay) songs.drawer.show(true, false);
+      if (!replay) { songs.workspace.notes.close(); songs.drawer.show(true, false); }
       closeText();
       const card = approvalCard(e);
       if (card._step) {
@@ -1481,8 +1515,13 @@ function onEvent(e, replay = false) {
       setActivity("等你确认");
       return;
     }
-    case "approval_done": approvalDone(e.id, e.answer); setActivity("等待回复"); return;
+    case "approval_done": approvalDone(e.id, e.answer); toolActivity(); return;
     case "turn_end":
+      for (const step of steps.filter(s => s.running)) {
+        Object.assign(step, {running:false, ok:false, phase:"ended", output:e.error || "执行已结束，未收到结果"});
+        paintTool(step);
+      }
+      $("screen").querySelector(".live-dot").hidden = true;
       for (const group of log.querySelectorAll(".run")) if (group._live && !group._touched) { group._live = false; openRun(group, false); }
       closeText();
       setActivity(null);
@@ -1528,6 +1567,7 @@ $("composer").addEventListener("submit", async (e) => {
   const typed = input.value.trim();
   if ((!typed && !files.length && !songs.workspace.hasScreenshot()) || !S || input.disabled) return;
   const sessionId = S.session.id;
+  if (preparations.has(sessionId)) return toast("正在准备上一条消息");
   let refs;
   try { refs = typed.startsWith("/") || isVideoLink(typed) ? [] : songs.workspace.capture(); }
   catch (error) { toast(error.message); return; }
@@ -1542,6 +1582,12 @@ $("composer").addEventListener("submit", async (e) => {
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
   if (isVideoLink(typed)) songs.link(typed, sessionId).catch((error) => toast(error.message));
   try {
+    if (refs.length) {
+      preparations.add(sessionId);
+      $("preparing").hidden = S.session.id !== sessionId;
+      $("preparing").textContent = refs.some(r => r.pages) ? "正在渲染谱面…" : "正在整理引用…";
+    }
+    if (songs.workspace.active()?.song) await songs.report();
     const context = await songs.workspace.prepare(refs, sessionId, typed);
     const paths = [...context.files, ...files.map(f => f.path)];
     const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
@@ -1560,6 +1606,9 @@ $("composer").addEventListener("submit", async (e) => {
       input.value = original;
       grow();
     }
+  } finally {
+    preparations.delete(sessionId);
+    $("preparing").hidden = !preparations.has(S.session.id);
   }
 });
 
@@ -1628,7 +1677,16 @@ const newSession = async () => {
 };
 $("new").onclick = newSession;
 $("newThread").onclick = () => { closeMenus(); void newSession(); };
-$("stopQuick").onclick = $("stopTurn").onclick = () => { closeMenus(); if (S) command("stop", S.session.id, S.activeTurnId).catch(() => {}); };
+$("stopQuick").onclick = $("stopTurn").onclick = async () => {
+  closeMenus();
+  if (!S?.busy || $("stopQuick").disabled) return;
+  const id = S.session.id;
+  $("stopQuick").disabled = $("stopTurn").disabled = true;
+  setActivity("正在停止");
+  try { await command("stop", id, S.activeTurnId); }
+  catch { if (id === S.session.id && S.busy) toolActivity(); }
+  finally { $("stopQuick").disabled = $("stopTurn").disabled = false; }
+};
 $("compact").onclick = () => { closeMenus(); void command("compact", S.session.id).catch(() => {}); };
 let notifications = false;
 async function setNotifications(enabled) {

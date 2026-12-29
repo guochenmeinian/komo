@@ -180,6 +180,7 @@ export function createReader({ $, el, ask, changed, focusChat }) {
       if (rect) ["left","top","width","height"].forEach((k, i) => box.style[k] = rect[i] * 100 + "%");
     };
     display(item.rect);
+    if (item.rect && !item.scroll) box.scrollIntoView({block:"center"});
     let start;
     image.onpointerdown = e => {
       if (e.button) return;
@@ -245,5 +246,20 @@ export function createReader({ $, el, ask, changed, focusChat }) {
     clearTimeout(timer);
     if (width && (pdf || blocks)) timer = setTimeout(() => { if (pdf || blocks) paint(); }, 120);
   }).observe(paper);
-  return { open, context };
+  function locate(token) {
+    const [page, bar, track, ...rect] = token.split(",").map(Number);
+    if (!item || ![page, bar, track].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+    if (blocks && track < tracks.length && track !== tracks.selectedIndex) {
+      tracks.selectedIndex = track;
+      tracks.onchange();
+    }
+    item.bar = blocks?.[bar-1] ? bar : null;
+    item.page = page;
+    item.rect = pdf && rect.length === 4 && rect.every(n => n >= 0 && n <= 1) ? rect : null;
+    item.scroll = 0;
+    paint();
+    paper.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"center"});
+    changed();
+  }
+  return { open, context, locate };
 }

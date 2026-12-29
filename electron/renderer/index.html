@@ -194,6 +194,7 @@
         <form id="composer" class="composer column-dock">
           <div class="composer-shell">
             <div id="attachList" class="attach-list" hidden></div>
+            <div id="preparing" role="status" hidden></div>
             <div id="studyContext" hidden></div>
             <div id="songContext" class="song-context" hidden>
               <button id="songChip" type="button" title="当前对话引用的曲谱，点此关闭"></button>
@@ -233,6 +234,12 @@
       <header><i data-icon="book" data-size="16"></i><strong id="noteSource"></strong>
         <button id="noteClose" class="icon-btn" title="收起笔记" aria-label="收起笔记"><i data-icon="x" data-size="16"></i></button>
       </header>
+      <nav class="note-tools">
+        <button id="noteMode">预览</button>
+        <button id="noteMark" title="插入当前位置，预览时点击返回">插入定位</button>
+        <button id="noteExport">导出 .md</button>
+      </nav>
+      <div id="notePreview" class="md" hidden></div>
       <textarea id="noteText" aria-label="笔记正文" placeholder="随手记点什么…" spellcheck="false"></textarea>
       <footer><small id="noteState" role="status"></small>
         <button id="noteQuote" title="把选中的文字或整篇笔记加入草稿，不会自动发送">引用到对话 ↗</button>

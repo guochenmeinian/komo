@@ -137,3 +137,13 @@
   #notesPane:not([hidden]), #rateMenu:popover-open { animation:show-note .15s ease-out; }
   @keyframes show-note { from { opacity:0; transform:translateY(4px); } }
 }
+
+.note-tools { display:flex; gap:4px; margin:0 14px 4px; border-bottom:1px solid var(--edge); padding-bottom:6px; }
+.note-tools button, #notePreview button { padding:4px 7px; font-size:12px; border-radius:6px; color:var(--ink-2); }
+.note-tools button:last-child { margin-left:auto; }
+.note-tools button:hover, #notePreview button { background:var(--ink-a6); color:var(--brand); }
+#notePreview { flex:1; overflow:auto; font-size:15px; line-height:1.8; padding:0 21px; user-select:text; overflow-wrap:anywhere; }
+#mentions { margin:0; inset:auto; padding:5px; background:var(--menu,var(--bg)); color:var(--ink); border:1px solid var(--edge); border-radius:12px; max-height:216px; box-shadow:0 6px 24px #0002; }
+#mentions button { display:block; width:100%; padding:8px 10px; text-align:left; font-size:13px; border-radius:7px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#mentions button:is(:hover,[aria-selected=true]) { background:var(--ink-a6); }
+#preparing { padding:8px 14px; color:var(--ink-2); font-size:12px; }

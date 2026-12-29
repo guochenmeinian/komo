@@ -1,3 +1,4 @@
+import { mentions } from "./mentions.js";
 import { bindNotes } from "./notes.js";
 import { prepareStudy } from "./study-context.js";
 import { bindCapture } from "./capture.js";
@@ -17,7 +18,7 @@ function stored(key) {
 // Switching tabs never creates a new conversation or sends a message.
 export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount, stash, makeRoom, restoreRoom, contextChanged }) {
   let session, tabs = [], active, docs = stored(documentsKey);
-  const notes = bindNotes({ $, drawer, draft, toast, target: () => active
+  const notes = bindNotes({ $, drawer, draft, toast, ask, location, locate, target: () => active
     ? { key: "resource." + active.key, title: active.name }
     : session && { key: "chat." + session, title: $("pillThread").textContent || "对话" } });
   const pins = new Map();
@@ -38,6 +39,48 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
   }
   const today = () => new Date().toLocaleDateString("sv-SE");
   const place = t => t.bar ? "第 " + t.bar + " 小节" : "第 " + (t.page || 1) + " 页" + (t.rect ? "选区" : "");
+  function location() {
+    if (!active) return;
+    if (active.song) {
+      const time = Math.floor($("video").currentTime);
+      return Math.floor(time/60) + ":" + String(time%60).padStart(2,"0");
+    }
+    const {page=1, bar, track=0, rect} = active;
+    return [page, bar || 0, track, ...(rect || []).map(n => n.toFixed(4))].join(",");
+  }
+  function locate(token) {
+    if (!active) return;
+    if (active.song && /^\d+:\d\d$/.test(token)) {
+      const [m,s] = token.split(":").map(Number);
+      $("video").currentTime = m*60+s;
+    } else if (active.path) reader.locate(token);
+  }
+  const snapshots = new Map();
+  function choices() {
+    const result = [];
+    for (const t of tabs) {
+      if (t === active || pins.has(t.key)) continue;
+      const ctx = t.path ? snapshots.get(t.key) : {
+        label:t.name + " · 播放位置", text:JSON.stringify({seconds:t.time || 0, speed:t.speed, bars:t.bars})
+      };
+      if (ctx) result.push({key:t.key, title:ctx.label, ctx});
+    }
+    const sources = [{key:"chat."+session, name:"本次对话"}, ...tabs.map(t => ({key:"resource."+t.key, name:t.name}))];
+    for (const t of sources) {
+      const key = "note:"+t.key;
+      if (pins.has(key)) continue;
+      const text = notes.read(t.key);
+      const title = "笔记 · "+t.name;
+      if (text) result.push({key, title, ctx:{label:title,text}});
+    }
+    return result;
+  }
+  const hideMentions = mentions($("input"), choices, ({key,ctx}) => {
+    if (pins.size >= 3) { toast("一次最多保留三处引用"); return false; }
+    pins.set(key, ctx);
+    references();
+    return true;
+  });
   function practiceLinks() {
     const latest = docs.filter(d => d.practice).sort((a,b) => b.practice.at - a.practice.at)[0];
     const resume = $("resumeStudy");
@@ -110,6 +153,7 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
       if (key === active?.key) continue;
       const remove = el("button", "reference", ctx.label + " ×");
       remove.type = "button";
+      remove.title = ctx.label + " · 点击移除\n" + ctx.text.slice(0,240);
       remove.onclick = () => { pins.delete(key); references(); };
       host.append(remove);
     }
@@ -127,7 +171,9 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
     return values;
   }
   function sent(values) {
-    if (screenshot && values.includes(screenshot)) { screenshot = undefined; references(); contextChanged(); }
+    for (const [key,ctx] of pins) if (key.startsWith("note:") && values.includes(ctx)) pins.delete(key);
+    if (screenshot && values.includes(screenshot)) { screenshot = undefined; contextChanged(); }
+    references();
   }
   function draw() {
     $("workspaceTabs").hidden = !tabs.length;
@@ -149,11 +195,16 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
     references();
   }
   function leave() {
+    hideMentions();
     notes.close();
     cancelCapture();
     screenshot = undefined;
     if (!active) return;
     if (active.path) {
+      const snapshot = reader.context();
+      snapshots.delete(active.key);
+      if (snapshot) snapshots.set(active.key, snapshot);
+      if (snapshots.size > 6) snapshots.delete(snapshots.keys().next().value);
       reader.open(null);
       $("reader").hidden = true;
       $("welcomeTitle").textContent = "今天想练什么？";
@@ -182,6 +233,8 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
     if (!tab) return;
     if (tab === active) activate(undefined);
     tabs = tabs.filter(t => t !== tab);
+    snapshots.delete(tab.key);
+    pins.delete("note:resource."+tab.key);
     pins.delete(tab.key);
     draw();
   }
@@ -199,6 +252,7 @@ export function createWorkspace({ $, el, icon, ask, toast, draft, drawer, mount,
     if (session === id) return;
     leave();
     active = undefined;
+    snapshots.clear();
     pins.clear();
     session = id;
     tabs = stored(storageKey(id)).filter(t => t.path ? readable(t.path) : library.some(s => s.id === t.song));

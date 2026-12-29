@@ -67,6 +67,8 @@ export function snapshot(app: App, o: { traceBase?: string; traceUp?: boolean; s
     tasks: app.scheduler.list().map(({ secret: _, ...t }) => ({ ...t, repeat: ruleLabel(t) })),
     waits: app.scheduler.waits(),
     memory: app.memory.all,
+    hindsight: app.hindsight?.status ?? app.memoryService,
+    managedMemory: app.channel === "desktop" && process.env.KOMO_HINDSIGHT !== "1",
     memoryStatus: app.memoryStatus(session),
     brief: app.brief?.view() ?? null,
     skills: { autoLearn: app.skills.autoLearn, list: app.skills.list() },

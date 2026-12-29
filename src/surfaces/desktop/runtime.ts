@@ -1,3 +1,4 @@
+import { memoryService } from "./hindsight.js";
 import { searchSessions } from "../../runtime/views.js";
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -226,6 +227,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
     skipMcp: true,
     session: (store) => process.argv.includes("--new") ? undefined : store.latest({ withMessages: true }) ?? undefined,
   });
+  const service = memoryService(app,userData);
   addMusicSkills(app.skills);
   const mcp = new McpManager(settings, (tools) => app.setExtraTools(tools), join(app.dataDir, "mcp-auth.json"));
   let githubLogin: ReturnType<typeof githubDeviceLogin> | undefined;
@@ -329,6 +331,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   return {
     actions: {
       ...base,
+      enableHindsight: service.enable,
       ...songActions(songs.studio, app),
       /** 视频不复制进附件，直接开始扒；别的文件照常附加 */
       attach(paths: unknown, sessionId: unknown) {
@@ -535,6 +538,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
       githubLogin?.cancel();
       signIns.close();
       songs.close();
+      service.stop();
       app.shutdown();
       await mcp.close();
       await shutdownTracing();

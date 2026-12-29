@@ -39,13 +39,14 @@ export async function prepareStudy(values, id, question, ask) {
   const pdf = values.find(value => value.pages);
   const remaining = IMAGE_LIMIT - values.filter(value => !value.pages && value.image).length;
   const parts = pdf ? [...values.filter(v => v !== pdf), ...await pdf.pages(remaining, question)] : values;
+  const limit = Math.floor(12000 / Math.max(1, parts.length));
   for (const value of parts) {
     if (value.image) {
       const blob = await new Promise(resolve => value.image.toBlob(resolve, "image/png"));
       if (!blob) throw Error("图片生成失败，请重试");
       files.push(await ask("studyClip", id, new Uint8Array(await blob.arrayBuffer())));
     }
-    excerpts.push({ source: value.label, excerpt: value.text, image: value.image ? files.length : undefined });
+    excerpts.push({ source: value.label, excerpt: value.text?.length > limit ? value.text.slice(0,limit) + "…（节选）" : value.text, image: value.image ? files.length : undefined });
   }
   return { files, suffix: excerpts.length ? CONTEXT + JSON.stringify(excerpts) : "" };
 }

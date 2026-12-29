@@ -69,7 +69,12 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   }
   $("follow").onclick = () => switchView(true);
   $("sheet").onclick = () => switchView(false);
-  const report = () => { if (session) void ask("songShown", session, current, bars).catch(() => {}); };
+  const report = () => {
+    if (!session) return;
+    const position = current && song?.hasVideo && video.readyState > 0
+      ? { seconds: video.currentTime, rate: video.playbackRate } : undefined;
+    return ask("songShown", session, current, bars, position).catch(() => {});
+  };
   function setBars(next) {
     bars = next;
     if (current && workspace.active()?.song === current) workspace.active().bars = bars;
@@ -520,5 +525,5 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   });
   const ready = load().catch((error) => toast(error.message));
   const link = (url, where) => ask("songAdd", url, where).then((id) => added(id, where));
-  return { workspace, ready, drawer, updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link };
+  return { workspace, ready, drawer, report, updatePlan: practice.updatePlan, onEvent, onSession: (id) => { void ready.then(() => { if (sessionId() === id) onSession(id); }); }, added, card, drawList, link };
 }

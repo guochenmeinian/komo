@@ -24,7 +24,8 @@ const chordLine = (s: Score) => {
 export function openSong(studio: Studio, sessionId: string): string | undefined {
   const at = studio.showing(sessionId), song = at && studio.get(at.id);
   if (!song) return;
-  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${practiceNote(song.practice)}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
+  const position = at.playback ? `; playhead ${at.playback.seconds.toFixed(2)}s, playback ${Math.round(at.playback.rate * 100)}%` : "";
+  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${practiceNote(song.practice)}${position}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
 }
 
 /** 谁在等扒谱的结果。用户这时又说了话，就别再等：先让助手听见，扒谱在后台照跑 */

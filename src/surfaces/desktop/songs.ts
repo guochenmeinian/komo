@@ -72,6 +72,11 @@ export function songActions(studio: Studio, app: App) {
     songRedo: (id: unknown) => studio.redo(text(id, "歌曲编号")),
     songEditNote: (id: unknown, note: unknown, change: unknown) => studio.editNote(text(id, "歌曲编号"), Number(note), change as { fret?: number; string?: number } | null),
     songUndo: (id: unknown) => studio.undoEdit(text(id, "歌曲编号")),
-    songShown: (sessionId: unknown, id: unknown, bars: unknown) => studio.show(text(sessionId, "会话编号"), id === null ? null : text(id, "歌曲编号"), barsOf(bars)),
+    songShown: (sessionId: unknown, id: unknown, bars: unknown, position?: unknown) => {
+      const { seconds, rate } = (position ?? {}) as Record<string, unknown>;
+      const playback = typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0
+        && typeof rate === "number" && rate >= 0.25 && rate <= 2 ? { seconds, rate } : undefined;
+      studio.show(text(sessionId, "会话编号"), id === null ? null : text(id, "歌曲编号"), barsOf(bars), playback);
+    },
   };
 }

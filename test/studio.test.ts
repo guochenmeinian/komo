@@ -121,7 +121,8 @@ test("<context> 里写着开着的歌和选中的小节；重扒要先问", asyn
   await studio.settled(id);
   assert.match(openSong(studio, "aaaaaaaa")!, /tab done$/); // 加进来就算打开了
   assert.equal(openSong(studio, "bbbbbbbb"), undefined);
-  studio.show("aaaaaaaa", id, { from: 2, to: 3 });
+  studio.show("aaaaaaaa", id, { from: 2, to: 3 }, { seconds: 3.25, rate: 0.83 });
+  assert.match(openSong(studio, "aaaaaaaa")!, /playhead 3\.25s, playback 83%/);
   assert.match(openSong(studio, "aaaaaaaa")!, new RegExp(`^open song: ${id} "in"; 120 BPM.*selected bars 2-3$`));
   studio.remove(id);
   assert.equal(openSong(studio, "aaaaaaaa"), undefined);

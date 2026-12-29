@@ -1,3 +1,4 @@
+import { memoryInput, type Hindsight } from "./hindsight.js";
 /**
  * komo 的核心：把会话、工具、记忆、定时任务、权限、收件箱接在一起，一轮一轮地跑。各部分的细节在同目录的文件里：
  *   approvals 权限确认   engine-registry 引擎和模型选择   delegation 委派   capture-queue 记忆整理的时机   views 给界面看的列表和历史
@@ -37,6 +38,7 @@ import { searchProvider, webTools } from "../tools/web.js";
 import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
 import { Brief, briefTool } from "./brief.js";
 import { Approvals } from "./approvals.js";
+import { localQuery, questionOf } from "./turn-memory.js";
 import { CaptureQueue } from "./capture-queue.js";
 import { Coordinator } from "./coordinator.js";
 import { Delegation } from "./delegation.js";
@@ -70,6 +72,7 @@ export interface AppOptions {
   music?: { tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | undefined; heard?: (sessionId: string) => void };
   /** 测试用：额外给 Pi 的工具 */
   piTools?: ToolDef[];
+  hindsight?: Hindsight;
   /** 每轮结束后自动抽取记忆，默认开 */
   extract?: boolean;
   timeZone?: string;
@@ -113,6 +116,8 @@ export class App {
   readonly dataDir: string;
   /** 新会话默认的工作目录；undefined 时每个会话用 <数据目录>/workspaces/<会话> */
   defaultWorkspace?: string;
+  hindsight?: Hindsight;
+  memoryService?: string;
   readonly extract: boolean;
   readonly hasBash: boolean;
   session: Session;
@@ -179,6 +184,7 @@ export class App {
     this.skills = new Skills(join(dir, "skills"));
     this.skillInjector = new MemoryInjector(this.skills);
     this.review = new SkillReview({ skills: this.skills, ask: (system, text) => this.ask(system, text), onChange: (event, sessionId) => { this.emit({ type: "skill", event, sessionId }); this.refresh(); } });
+    this.hindsight = o.hindsight;
     this.extract = o.extract ?? true;
     this.capture = new CaptureQueue(this.memory, () => this.brain, (e) => this.emit(e));
     this.hasBash = !!o.shell;
@@ -342,7 +348,7 @@ export class App {
       ...this.systemParts(session).filter((p) => p.text).map((p) => part(p, false)),
       part({ id: "now", label: "当前时间", text: nowLine(new Date()) }, true),
       part({ id: "memory", label: "记忆（MEMORY.md 和主题索引）", text: this.memory.block() }, true),
-      part({ id: "recall", label: "召回", text: "每条消息发出时，按它的词从主题笔记、归档和别的会话里找出最多 8 段，放在这条消息前面。" }, true),
+      part({ id: "recall", label: "召回", text: "按问题和当前资料从主题、归档和其他会话中检索。短追问可沿用同一会话之前的话题。" }, true),
       ...this.toolView(session).listed.map((t) => ({
         ...part({ id: t.name, label: t.name, text: JSON.stringify(toTool(t), null, 2) }, false), tool: true,
       })),
@@ -506,6 +512,7 @@ export class App {
   }
 
   shutdown() {
+    this.hindsight?.close();
     this.stopping = true;
     this.inbox.close();
     this.abortActive();
@@ -798,12 +805,26 @@ export class App {
         }
       });
       const study = this.channel === "desktop" && kind === "user" && user.includes(selectionMarker);
-      const images = study ? await studyImages(this.dataDir, session.id, user) : [];
+      const open = this.music?.open(session.id);
+      const service = this.hindsight;
+      const direct = service && kind === "user" && !origin && !due && this.extract ? memoryInput(user) : undefined;
+      if (study || direct) this.emit({ type:"status", label:study ? "读取引用资料" : "查找相关记忆" });
+      const [images, choice, remote] = await Promise.all([
+        study ? studyImages(this.dataDir, session.id, user) : [],
+        this.registry.choiceForTurn(engineId, session),
+        direct ? service?.recall(direct, controller.signal) : undefined,
+      ]);
+      if (controller.signal.aborted) { finish("cancelled"); return; }
+      const local = kind === "user"
+        ? recall(this.memory, localQuery(user, history, open), () => conversationDocs(this.conversations(), session.id))
+        : undefined;
+      const recalled = [local, remote].filter(Boolean).join("\n\n") || undefined;
+      if (study || direct) this.emit({ type:"status", label:"等待回复" });
       const started = await adapter.sendTurn({
         ...(images.length && { images }),
-        threadId: session.id, text: user, system: this.systemFor(session, engineId) + (study ? "\n" + studyGuidance : ""), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, system: this.systemFor(session, engineId) + (study ? "\n" + studyGuidance : ""), ...choice, history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
-        context: turnContext({ now: new Date(), memory: this.injector.next(), skills: this.skillInjector.next(), open: this.music?.open(session.id), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
+        context: turnContext({ now: new Date(), memory: this.injector.next(), skills: this.skillInjector.next(), open, recalled }),
         traceSession: this.sessionKey,
         metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel, ...(due ? { task: due.task.id } : {}) },
         tags: kind === "task" ? ["schedule"] : undefined,
@@ -827,10 +848,14 @@ export class App {
         type: "turn_end", steps: fold.steps, ms: Date.now() - t0, usage: done.usage, traceId: done.traceId ?? "", stop, error: done.error,
         context: contextTokens(session.view()), contextLimit: this.settingsOf(session).triggerTokens,
       });
+      if (direct && service && service === this.hindsight && stop === "done" && !this.stopping) {
+        void service.retain(direct, turnId).then(() => { if (!this.stopping) this.emit({type:"state"}); });
+      }
       // 定时任务那一轮没有用户的话；这一轮已经用工具记过东西也不排，免得重复
       if (kind === "user" && this.brain && this.extract && stop === "done" && !this.memEvents.some((e) => e.via === "tool" && e.type !== "rejected")) {
         // 这一轮里的插话也可能包含用户明确说过的偏好。
-        this.capture.add(this.sessionKey, { user: [user, ...userTextsOf(messages.slice(1))].filter(Boolean).join("\n"), reply: fold.reply });
+        const spoken = [user, ...userTextsOf(messages.slice(1))].map(questionOf).filter(Boolean).join("\n");
+        if (spoken) this.capture.add(this.sessionKey, { user: spoken, reply: fold.reply });
       }
       for (const event of this.memEvents) this.emit({ type: "memory", event });
       if (this.skillEvents.length) this.review.forget(session.id); // 自己刚记过，从头攒
