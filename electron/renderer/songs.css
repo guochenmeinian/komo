@@ -8,8 +8,6 @@
 #practiceHome .brief-item { border:none; align-items:center; }
 #practiceHome progress { display:block; width:100%; height:5px; accent-color:var(--brand); margin-top:7px; }
 /* 曲谱：打开一首歌时，谱面在中间，对话靠右 */
-:root { --brand: #91b7ec; }
-[data-skin="daylight"] { --brand: #375e94; }
 .side-songs { margin-bottom: 10px; }
 .sec-label.with-add { display: flex; align-items: center; justify-content: space-between; padding-right: 6px; }
 .sec-label .icon-btn { width: 24px; height: 24px; border-radius: 7px; }
@@ -35,17 +33,15 @@
 .controls { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--edge); }
 .controls #seek { flex: 1; min-width: 60px; accent-color: var(--brand); }
 .controls #clock { font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.controls select { height: 30px; border: 0; border-radius: 8px; padding: 0 6px; background: var(--ink-a6); color: var(--ink); font-size: 12px; }
+.controls #speed { min-width: 56px; font-variant-numeric: tabular-nums; height: 30px; border: 0; border-radius: 8px; padding: 0 6px; background: var(--ink-a6); color: var(--ink); font-size: 12px; }
 #play { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--identity); color: var(--app); flex: none; }
 #play svg { fill: currentColor; }
 #loopBars, .bars-chip { color: var(--brand); }
 .bars-chip { align-self: flex-start; }
 
-.app.has-song .chat { flex: none; width: min(var(--score-chat-width, 370px), calc(100vw - 390px)); }
 [data-shell="darwin"] .app.has-song.side-closed .chat-head { padding-inline-start: 12px; }
 .app.has-song .chat-head { padding-inline: 12px; gap: 6px; }
 .app.has-song .chat-head :is(.avatar, .head-start) { display: none; }
-.app.has-song .model-pill { max-width: 128px; padding: 0 8px; }
 .app.has-song .dock { padding-inline: 12px; }
 .app.has-song .log { padding-inline: 14px; }
 .app.has-song :is(.composer .mode-pill, .folder-chip) > :is(span, svg:last-child:not(:first-child)) { display: none; }
@@ -91,7 +87,6 @@
   .stage-head .icon-btn { width: 27px; }
   .app.has-song .watch { height: min(21vh, 150px); }
   .app.has-song .chat-head { padding-inline: 6px; }
-  .app.has-song .model-pill { max-width: 96px; }
   .app.has-song .now span { font-size: 24px; }
   .app.has-song .controls #clock { font-size: 10px; }
 }
@@ -99,9 +94,6 @@
 .stage .tab { min-height: 135px; }
 .jobs { overflow-wrap: anywhere; }
 .practice-heading { font-size: 13px; font-weight: 550; margin: 6px 0 0; color: var(--ink-2); }
-#practiceHome .practice-tip { margin-top: 9px; color: var(--ink); }
-#practiceTip { display: none; }
-.app.has-song .chat.empty #practiceTip { display: block; font-size: 14px; line-height: 1.6; color: var(--ink-2); margin: 0 auto 18px; }
 .app.has-song .chat.empty :is(.starters, .starter-preview) { display: none; }
 
 .song-context { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -111,11 +103,9 @@
 
 .score-info { flex: 1; min-width: 0; }
 .score-info .facts { display: block; }
-#askKomo { display: flex; align-items: center; gap: 6px; margin-inline: 4px; padding: 0 10px; border-radius: 16px; font-size: 12px; background: var(--ink-a6); }
+#askKomo { display: flex; align-items: center; gap: 6px; margin-inline: 4px; padding: 0 10px; border-radius: 6px; font-size: 12px; background: var(--ink-a6); }
 #askKomo:hover, #askKomo[aria-expanded="true"] { color: var(--brand); background: color-mix(in srgb, var(--brand) 11%, transparent); }
 #chatGrip, .app.has-song.score-focus .chat { display: none; }
-.app.has-song:not(.score-focus) #chatGrip { display: block; flex: 0 0 8px; cursor: col-resize; touch-action: none; background: linear-gradient(var(--edge),var(--edge)) center/1px 100% no-repeat; }
-.app.has-song #chatGrip:is(:hover,:focus-visible), .app.has-song.resizing-chat #chatGrip { background: linear-gradient(var(--brand),var(--brand)) center/2px 100% no-repeat; }
 .resizing-chat { user-select: none; cursor: col-resize; }
 .controls #seek { appearance: none; height: 28px; margin: 0; cursor: pointer; touch-action: none; background: linear-gradient(to right, var(--brand) var(--played,0%), var(--ink-a22) 0) center/100% 4px no-repeat; }
 .controls #seek::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--brand); }
@@ -126,9 +116,6 @@
 .now span { font-size: clamp(24px, 5cqw, 42px); overflow-wrap: anywhere; line-height: 1.3; min-height: 1.3em; }
 .tab { user-select: none; }
 
-@media (min-width: 1200px) {
-  .app.has-song:not(.side-closed) .chat { max-width: calc(100vw - var(--sidebar-w) - 410px); }
-}
 @container (max-width: 570px) {
   .stage-head { flex-wrap: wrap; gap: 2px; padding-block: 6px; }
   .score-info { flex-basis: 100%; }
@@ -159,7 +146,7 @@
 .fret::before { content: attr(data-fret); position: absolute; top: -17px; left: 0; right: 0; }
 .fret.inlay::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; transform: translate(-50%,-50%); border-radius: 50%; background: var(--ink-a10); }
 .finger,.upcoming { transform: translate(-50%,-50%); display: grid; place-items: center; border-radius: 50%; width: clamp(16px,2.2cqw,25px); aspect-ratio: 1; }
-.finger { z-index: 2; background: var(--brand); color: white; font-weight: 600; box-shadow: 0 0 0 4px color-mix(in srgb,var(--brand) 12%,transparent); }
+.finger { z-index: 2; background: var(--brand); color: var(--on-fill); font-weight: 600; box-shadow: 0 0 0 4px color-mix(in srgb,var(--brand) 12%,transparent); }
 .upcoming { z-index: 1; border: 1px dashed var(--ink-2); background: var(--app); }
 .key { display: flex; gap: 16px; margin-top: 22px; font-size: 12px; color: var(--ink-2); min-height: 18px; }
 .key span:first-child { color: var(--brand); }
@@ -180,7 +167,7 @@
 .subbeat { position: absolute; top: calc(100% + 9px); height: 5px; border-left: 1px solid var(--ink-3); }
 .measure b { position: absolute; transform: translate(-50%,-50%); font: 550 clamp(12px,1.45cqw,15px) var(--font-mono); background: var(--app); border-radius: 6px; padding: 0 3px; }
 .measure .harmony { position:absolute; bottom:calc(100% + 9px); margin-left:2px; font:600 13px var(--font-sans); color:var(--brand); white-space:nowrap; }
-.measure .sounding { color: white; background: var(--brand); }
+.measure .sounding { color: var(--on-fill); background: var(--brand); }
 .needle { position: absolute; left: 32%; width: 2px; top: -14px; bottom: -14px; background: var(--brand); pointer-events: none; }
 .needle::before { content: ""; position: absolute; left: -4px; border: 5px solid transparent; border-top-color: var(--brand); }
 @container (max-width: 710px) {
@@ -252,3 +239,20 @@
 @media(prefers-reduced-motion:no-preference) {
   #songActivity, #scoreNotice, .stage .tab, #lane { animation:enter-score .18s ease-out; }
 }
+
+#rateMenu {
+  position:fixed; inset:auto; margin:0; width:216px; padding:13px 15px;
+  color:var(--ink); background:var(--menu); border:1px solid var(--edge);
+  border-radius:13px; box-shadow:0 6px 24px #0002; font-size:12px;
+}
+#rateMenu > div { display:flex; align-items:center; justify-content:space-between; }
+#rateMenu > div + div { margin:10px 0; font-size:18px; font-variant-numeric:tabular-nums; }
+#rateMenu button { border-radius:7px; padding:3px 8px; }
+#rateMenu button:hover,.controls #speed:hover { background:var(--ink-a6); }
+#rateReset { color:var(--brand); }
+#rateSlider { width:100%; margin:0; accent-color:var(--brand); cursor:pointer; }
+#rateNumber { width:3.7ch; font:inherit; color:inherit; background:none; border:none; text-align:right; }
+#rateNumber::-webkit-inner-spin-button { appearance:none; }
+/* 窄聊天栏：正文和输入框对齐 */
+.app.has-song .scroller { scrollbar-gutter: auto; padding-inline: 2px; }
+.app.has-song #askKomo { border-radius: 6px; background: var(--ink-a6); color: var(--ink); }

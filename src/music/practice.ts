@@ -18,7 +18,7 @@ export function checkedGoal(goal: unknown): number {
 }
 
 export function recordPractice(previous: Practice | undefined, bars: { from: number; to: number }, speed: unknown, goal: unknown, now = new Date()): Practice {
-  if (typeof speed !== "number" || ![0.5, 0.75, 1].includes(speed)) throw new Error("请选择播放速度");
+  if (typeof speed !== "number" || !Number.isFinite(speed) || speed < 0.25 || speed > 2 || Math.round(speed * 100) / 100 !== speed) throw new Error("请选择播放速度");
   const days = [...new Set([...(previous?.days ?? []), dateKey(now)])].sort().slice(-90);
   return { from: bars.from, to: bars.to, speed, goal: checkedGoal(goal), days, at: now.getTime() };
 }
@@ -29,13 +29,7 @@ export function progress(p: Practice, now = new Date()) {
   const start = dateKey(monday), today = dateKey(now);
   const count = p.days.filter((day) => day >= start && day <= today).length;
   const logged = p.days.includes(today);
-  const next = p.speed === 0.5 ? 0.75 : 1;
-  const tip = count >= p.goal ? "本周目标已完成。下次把这段和前后小节连起来试试。"
-    : logged ? "下次先不看谱弹一遍，再对照原声。"
-    : count === 0 ? `先用 ${p.speed}× 复习上次的段落，找回节奏。`
-    : p.speed < 1 ? `用 ${p.speed}× 连弹三遍，节奏稳定后再试 ${next}×。`
-    : "先按原速弹两遍，再单独慢练不顺的换把。";
-  return { ...p, count, today: logged, tip };
+  return { ...p, count, today: logged };
 }
 
 export function practiceNote(p?: Practice) {

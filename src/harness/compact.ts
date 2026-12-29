@@ -1,7 +1,7 @@
 /**
  * 折叠：上下文太长时，把较早的消息交给模型写成一段结构化摘要，只保留最近的原文。
  *
- *   什么时候    contextTokens(view) > triggerTokens（默认模型窗口的 80%，最多 400k），每轮开始前检查；/compact 手动
+ *   什么时候    contextTokens(view) > triggerTokens（默认模型窗口的 80%，最多 400k），每轮开始前检查
  *   切在哪      从最新往回数，攒够 keepTokens 后停在那里或更早的第一条用户消息上；切点只能是用户消息，
  *               所以工具调用和它的结果不会被拆开，最后一轮总是整轮保留
  *   摘要        一次模型调用，固定六节；上一次的摘要也在输入里，会被合并
@@ -99,8 +99,6 @@ export interface CompactInput {
   session: CompactableHistory;
   settings: CompactionSettings;
   sessionId?: string;
-  /** true：不管有没有超过阈值都折（/compact） */
-  force?: boolean;
   signal?: AbortSignal;
 }
 
@@ -108,7 +106,7 @@ export async function compact(input: CompactInput): Promise<CompactResult> {
   const { session, settings } = input;
   const view = session.view();
   const tokensBefore = contextTokens(view);
-  if (!input.force && tokensBefore <= settings.triggerTokens) return { status: "skipped", reason: "under threshold", tokensBefore };
+  if (tokensBefore <= settings.triggerTokens) return { status: "skipped", reason: "under threshold", tokensBefore };
   const keptMsgs = view.kept.map((e) => e.message);
   const cut = findCut(keptMsgs, settings.keepTokens);
   if (cut < 0) return { status: "skipped", reason: "nothing old enough to summarize", tokensBefore };

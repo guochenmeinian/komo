@@ -29,6 +29,7 @@ export interface Song {
   sessionId?: string;
 }
 export interface Bars { from: number; to: number }
+interface Playback { seconds: number; rate: number }
 export interface Tools { ask: Ask; media: Partial<Pick<typeof media, "staticCover">> & Pick<typeof media, "download" | "importFile" | "search" | "cutAudio" | "grabFrames">; analyze: (video: string, signal: AbortSignal) => Promise<Analysis> }
 
 interface Undo { inside: (x: { beat: number }) => boolean; notes: Note[]; chords: Chord[] }
@@ -46,7 +47,7 @@ export class Studio extends EventEmitter {
   private readonly checking = new Set<string>();
   private readonly listening = new Set<AbortController>();
   /** 每段对话右边现在开着哪首歌、选中了哪几小节，由界面告诉这里 */
-  private readonly shown = new Map<string, { id: string; bars?: Bars }>();
+  private readonly shown = new Map<string, { id: string; bars?: Bars; playback?: Playback }>();
 
   constructor(private readonly dir: string, private readonly tools: Tools) {
     super();
@@ -85,8 +86,8 @@ export class Studio extends EventEmitter {
   }
   isBusy(id: string) { return this.running.has(id); }
 
-  show(sessionId: string, id: string | null, bars?: Bars) {
-    if (id && this.songs.has(id)) this.shown.set(sessionId, { id, bars }); else this.shown.delete(sessionId);
+  show(sessionId: string, id: string | null, bars?: Bars, playback?: Playback) {
+    if (id && this.songs.has(id)) this.shown.set(sessionId, { id, bars, ...(playback && { playback }) }); else this.shown.delete(sessionId);
   }
   showing(sessionId: string) { const s = this.shown.get(sessionId); return s && this.songs.has(s.id) ? s : undefined; }
 

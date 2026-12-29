@@ -2,7 +2,6 @@
 import type { TurnUsage } from "../engines/contract.js";
 import type { CompactResult } from "../harness/compact.js";
 import type { SkillEvent } from "../memory/skills.js";
-import type { MemoryEvent } from "../memory/store.js";
 import type { Answer, Mode, Risk } from "../tools/permission.js";
 import type { Due } from "./schedule.js";
 
@@ -22,9 +21,8 @@ export type AppEvent = { turnId?: string; sessionId?: string } & (
   | { type: "approval_done"; id: string; answer: Answer }
   | { type: "turn_end"; steps: number; ms: number; usage: TurnUsage; context: number; contextLimit: number; traceId: string; stop: string; error?: string }
   | { type: "status"; label: string | null }
-  | { type: "compact"; result: CompactResult; force: boolean }
+  | { type: "compact"; result: Extract<CompactResult, { status: "done" }> }
   | { type: "error"; message: string }
-  | { type: "memory"; event: MemoryEvent }
   | { type: "skill"; event: SkillEvent }
   /** 简报里多了几条；第一条的标题给系统通知用 */
   | { type: "brief"; count: number; title: string }

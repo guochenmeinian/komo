@@ -129,6 +129,79 @@ test("进程在等审批时退出，原轮不重放，同会话等人核对，�
   db.close();
 });
 
+test("重试跨重启保留原文和权限，在后续消息前单独执行，重复点击不会再发一次", { timeout: 5000 }, async () => {
+  const root = dir();
+  const first = setup(root);
+  const id = first.view.selectedId;
+  first.actions.setMode("ask", id);
+  first.actions.send("查一下 Notion", id);
+  first.actions.send("最近两周的", id);
+  const original = first.db.claim(true)!;
+  first.actions.send("接着看下周的安排", id);
+  first.db.finish(original.turnId, "interrupted", "应用退出");
+  assert.equal(first.db.claim(true), undefined);
+  first.db.close();
+
+  const { view, actions, db } = setup(root);
+  actions.openSession(id);
+  assert.equal(view.snapshot().reviews[0].canRetry, true);
+  actions.setMode("full", id);
+  assert.throws(() => actions.retry(original.turnId, actions.newSession()), /不属于/);
+  actions.openSession(id);
+  actions.retry(original.turnId, id);
+  assert.throws(() => actions.retry(original.turnId, id), /已处理/);
+  assert.deepEqual(view.snapshot().reviews, []);
+  assert.deepEqual(view.snapshot().queued, ["查一下 Notion\n最近两周的", "接着看下周的安排"]);
+  assert.equal(db.pending()[0].mode, "ask");
+  assert.equal(db.events(id, original.turnId).at(-1)?.sendId, db.pending()[0].sendId);
+  db.close();
+
+  const seen: string[] = [];
+  const next = setup(root, async input => { seen.push(input.text); return "完成"; });
+  next.view.on(e => { if (e.type === "turn_end" && seen.length === 2) next.app.inbox.close(); });
+  await next.view.run();
+  assert.deepEqual(seen, ["查一下 Notion\n最近两周的", "接着看下周的安排"]);
+  next.db.close();
+});
+
+test("引擎断连和失败都能重试，已完成的消息不能重试", { timeout: 5000 }, async () => {
+  let attempts = 0;
+  const { app, view, actions, db } = setup(dir(), async (_input, turn) => {
+    attempts++;
+    if (attempts === 1) return turn.complete("interrupted", { input: 0, output: 0, cacheRead: 0 });
+    if (attempts === 2) throw new Error("连接失败");
+    return "成功";
+  });
+  const id = view.selectedId;
+  actions.send("刚才那条消息", id);
+  const turns: string[] = [];
+  view.on(e => {
+    if (e.type !== "turn_end") return;
+    turns.push(e.turnId!);
+    if (attempts < 3) actions.retry(e.turnId!, id);
+    else app.inbox.close();
+  });
+  await view.run();
+  assert.equal(new Set(turns).size, 3);
+  assert.deepEqual(view.snapshot().reviews, []);
+  assert.throws(() => db.retry(id, turns[2], mode => mode), /已处理/);
+  db.close();
+});
+
+test("自动任务不能作为用户消息重试，拒绝重试后仍可核对", () => {
+  const { db, view, actions } = setup(dir());
+  const sessionId = view.selectedId;
+  db.accept({ sessionId, engine: "pi", mode: "ask", sendId: "job", text: "自动任务",
+    origin: { kind: "assignment", assignmentId: "job" } });
+  const turn = db.claim(true)!;
+  db.finish(turn.turnId, "failed");
+  assert.equal(db.reviews()[0].canRetry, false);
+  assert.throws(() => actions.retry(turn.turnId, sessionId), /用户消息/);
+  assert.equal(db.pending().length, 0);
+  actions.review(turn.turnId, sessionId);
+  db.close();
+});
+
 test("定时任务绑定创建会话，归档时暂停，恢复后按到期时间去重", async () => {
   const root = dir();
   const { app, view, actions, db } = setup(root);

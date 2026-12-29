@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
-import { stripContext } from "../harness/context.js";
+import { hideClipPaths, stripContext } from "../harness/context.js";
 import type { DriverKind } from "../shared/engine-id.js";
 import type { Risk } from "../tools/permission.js";
 import type { LiveTurn } from "./adapter-kit.js";
@@ -12,9 +12,9 @@ export function nativePrompt(input: Pick<SendTurnInput, "history" | "context" | 
   const recent = resumed ? "" : input.history.filter((m) => m.role !== "toolResult").slice(-16)
     .map((m) => {
       const text = typeof m.content === "string" ? m.content : m.content.flatMap((x) => x.type === "text" ? [x.text] : []).join("\n");
-      return text ? `[${m.role}] ${stripContext(text).slice(0, 3000)}` : "";
+      return text ? `[${m.role}] ${hideClipPaths(stripContext(text)).slice(0, 3000)}` : "";
     }).filter(Boolean).join("\n");
-  return [input.context, recent && `Earlier conversation in Komo, for reference only:\n${recent}`, input.text].filter(Boolean).join("\n\n");
+  return [recent && `Earlier conversation in Komo, for reference only:\n${recent}`, input.context, hideClipPaths(input.text)].filter(Boolean).join("\n\n");
 }
 
 /** Pi 接着 komo 会话跑时，去掉外部引擎留下的工具记录，只留它们的文字回复 */

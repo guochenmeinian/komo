@@ -1,7 +1,9 @@
+import { readLibrary } from "./ireal-library.mjs";
+import { chartLink, sheetLink, searchLink } from "./ireal.mjs";
 import { assets } from "./assets.mjs";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, session, shell } from "electron";
 import { constants, createReadStream, existsSync } from "node:fs";
-import { cp, readFile, rename, rm, stat } from "node:fs/promises";
+import { cp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -14,7 +16,7 @@ const pageUrl = "komo://app/";
 const frameHeight = 32;
 const appIcon = join(here, "komo.png");
 const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|pages|numbers|key|od[tsp])$/i;
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 protocol.registerSchemesAsPrivileged([{ scheme: "komo", privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } }]);
 app.setName("Komo");
@@ -82,9 +84,21 @@ function wireRuntime() {
     shownId = snapshot.session.id;
     publish({ snapshot });
   }
-  const { fileLocation, ...actions } = runtime.actions;
+  const { fileLocation, openFolder, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
+    async saveNote(title, text) {
+      if (typeof title !== "string" || typeof text !== "string" || !text.trim()) throw Error("没有可导出的笔记");
+      const defaultPath = (title.replace(/[^\p{L}\p{N} _-]/gu, "_").slice(0,80) || "Komo") + ".md";
+      const file = await dialog.showSaveDialog(win, { defaultPath, filters:[{name:"Markdown", extensions:["md"]}] });
+      if (file.canceled || !file.filePath) return false;
+      await writeFile(file.filePath, text, "utf8");
+      return true;
+    },
+    async chooseFolder() {
+      const choice = await dialog.showOpenDialog(win, { title: "打开工作区文件夹", properties: ["openDirectory", "createDirectory"] });
+      return choice.canceled || !choice.filePaths[0] ? false : openFolder(choice.filePaths[0]);
+    },
     async captureArea() {
       const page = win.webContents;
       const image = await page.capturePage();
@@ -130,12 +144,26 @@ function wireRuntime() {
       if (choice.canceled || !choice.filePaths[0]) return null;
       return asDefault ? runtime.actions.setDefaultWorkspace(choice.filePaths[0]) : runtime.actions.setWorkspace(choice.filePaths[0], sessionId);
     },
-    async chooseStudy(sessionId) {
+    iRealLibrary(id) {
+      if (!isMac) throw Error("直接选曲暂时仅支持 macOS，可打开 MusicXML。");
+      return readLibrary(id);
+    },
+    async iReal(action, data) {
+      let url;
+      if (action === "search") url = searchLink(data);
+      else if (action === "chart") {
+        url = data.sheet ? sheetLink(data.sheet, data.range, data.key, data.style)
+          : chartLink(runtime.actions.songView(data.id), data.range, data.key, data.style);
+      } else throw Error("未知的 iReal Pro 操作");
+      try { await shell.openExternal(url); }
+      catch { throw Error("未能打开 iReal Pro，请确认已在本机安装。"); }
+    },
+    async chooseStudy(chartsOnly = false) {
       const choice = await dialog.showOpenDialog(win, {
-        title: "打开曲谱、教材或视频", properties: ["openFile", "multiSelections"],
-        filters: [{ name: "音乐资料", extensions: [...runtime.videoExtensions, "pdf", "txt", "tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "mxl"] }],
+        title: chartsOnly ? "打开 iReal Pro 导出的 MusicXML" : "打开曲谱、教材或视频", properties: ["openFile", "multiSelections"],
+        filters: chartsOnly ? [{ name: "MusicXML", extensions: ["musicxml", "xml"] }] : [{ name: "音乐资料", extensions: [...runtime.videoExtensions, "pdf", "txt", "tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "xml", "mxl"] }],
       });
-      return choice.canceled ? { files: [], songs: [] } : runtime.actions.attach(choice.filePaths, sessionId);
+      return choice.canceled ? [] : choice.filePaths;
     },
     async chooseFiles(sessionId) {
       const choice = await dialog.showOpenDialog(win, { title: "附加文件", properties: ["openFile", "multiSelections"] });
@@ -215,9 +243,9 @@ function createWindow() {
     title: "Komo",
     icon: appIcon,
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
-    trafficLightPosition: isMac ? { x: 16, y: 18 } : undefined,
+    trafficLightPosition: isMac ? { x: 16, y: 16 } : undefined,
     titleBarOverlay: isMac ? undefined : { height: frameHeight, color: "#00000000", symbolColor: "#f5f5f5" },
-    backgroundColor: "#fdfdfd",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1a1e20" : "#eef1ec",
     autoHideMenuBar: !isMac,
     show: false,
     webPreferences: {
@@ -235,6 +263,7 @@ function createWindow() {
       window.hide();
     }
   });
+  window.on("hide", () => publish({ stopTuner:true }));
   window.on("closed", () => { win = undefined; subscribed = false; });
 
   const page = window.webContents;
@@ -277,20 +306,51 @@ app.on("open-file", (event, path) => {
   else queuedFiles.push(path);
   showWindow();
 });
-app.on("activate", showWindow);
-app.on("second-instance", showWindow);
+app.on("activate", () => { stayOpen(); showWindow(); });
+app.on("second-instance", () => { stayOpen(); showWindow(); });
 app.on("window-all-closed", () => { if (!isMac) app.quit(); });
+let leaving, asking = false;
+/** 又打开窗口就不再等着退出 */
+function stayOpen() { clearInterval(leaving); leaving = undefined; }
+/** 正在回答时直接退出会丢掉这一轮，先问一句；返回 true 才现在退出 */
+async function mayQuit() {
+  const { busy, waiting } = runtime.working();
+  if (!busy) return true;
+  showWindow();
+  const buttons = waiting ? ["取消", "立即退出"] : ["回答完再退出", "立即退出", "取消"];
+  const { response } = await dialog.showMessageBox({ type:"question", buttons, defaultId:0, cancelId:waiting ? 0 : 2,
+    message:"Komo 还在回答", detail:waiting ? "它在等你确认一个操作。现在退出会中断这一轮，下次要从头重试。" : "现在退出会中断这一轮，下次要从头重试。" });
+  if (response === 1) return true;
+  if (waiting || response === 2) return false;
+  win?.hide();
+  stayOpen();
+  let quiet = 0;
+  leaving = setInterval(() => {
+    const now = runtime.working();
+    if (now.waiting) { stayOpen(); showWindow(); return; }
+    // 连着几次都空闲才退，排在后面的消息也能跑完
+    quiet = now.busy ? 0 : quiet + 1;
+    if (quiet >= 4) { stayOpen(); quit(); }
+  }, 300);
+  return false;
+}
 app.on("before-quit", (event) => {
   if (quitting || !runtime) return;
   event.preventDefault();
+  if (asking) return;
+  asking = true;
+  void mayQuit().then((yes) => { if (yes) quit(); }, (error) => { console.error(error); quit(); }).finally(() => { asking = false; });
+});
+function quit() {
+  if (quitting) return;
   quitting = true;
   const timeout = setTimeout(() => app.exit(0), 3000);
   void runtime.close().catch(console.error).finally(() => {
     clearTimeout(timeout);
     app.exit(0);
   });
-});
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => app.quit());
+}
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => runtime ? quit() : app.quit());
 
 /** 双击打开时没有终端里的代理变量：用系统设置里的代理，下载视频和连模型都靠它 */
 async function useSystemProxy() {
@@ -321,6 +381,15 @@ function zoom(action) {
 async function start() {
   await app.whenReady();
   protocol.handle("komo", serveAsset);
+  const localPage = (page, details) => page && page === win?.webContents && page.getURL() === pageUrl
+    && details.isMainFrame && details.requestingUrl === pageUrl;
+  session.defaultSession.setPermissionRequestHandler((page, permission, done, details) => {
+    const audio = permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio";
+    done(!!localPage(page, details) && (audio || permission === "clipboard-sanitized-write"));
+  });
+  session.defaultSession.setPermissionCheckHandler((page, permission, origin, details) =>
+    !!localPage(page, details) && (permission === "clipboard-sanitized-write" ||
+      (permission === "media" && details.mediaType === "audio")));
   if (isMac) {
     // Installed builds use the bundle icon, including its small-size variants.
     if (!app.isPackaged) app.dock.setIcon(appIcon);
@@ -334,7 +403,7 @@ async function start() {
     ]));
   } else {
     const syncButtons = () => win?.setTitleBarOverlay({
-      height: frameHeight, color: "#00000000", symbolColor: nativeTheme.shouldUseDarkColors ? "#ecebe6" : "#151514",
+      height: frameHeight, color: "#00000000", symbolColor: nativeTheme.shouldUseDarkColors ? "#f1f4f2" : "#161a14",
     });
     nativeTheme.on("updated", syncButtons);
   }

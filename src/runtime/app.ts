@@ -1,32 +1,32 @@
+import { memoryBank, memoryTool, type Hindsight } from "./hindsight.js";
 /**
  * komo 的核心：把会话、工具、记忆、定时任务、权限、收件箱接在一起，一轮一轮地跑。各部分的细节在同目录的文件里：
- *   approvals 权限确认   engine-registry 引擎和模型选择   delegation 委派   capture-queue 记忆整理的时机   views 给界面看的列表和历史
+ *   approvals 权限确认   engine-registry 引擎和模型选择   delegation 委派   hindsight 长期记忆   views 给界面看的列表和历史
  * 命令行（surfaces/cli.ts）和网页（surfaces/server.ts）只是两种界面，
  * 它们往 App 里送消息（post）、回答权限确认（answer），再订阅 App 发出的事件（on）来显示。
  *
- *   事件            turn_start → text / tool_start / tool_end / approval → turn_end → memory
- *                   另外有 status（折叠中、整理记忆）、compact、state（会话、模式、任务、记忆变了）
+ *   事件            turn_start → text / tool_start / tool_end / approval → turn_end
+ *                   另外有 status（查找记忆等）、compact、state（会话、模式、任务、记忆变了）
  *   Langfuse        session 是 <channel>:<会话 id>，例如 cli:ab612016、web:ab612016；trace metadata 带 channel
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { askEngine } from "../engines/ask.js";
-import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance, RuntimeEvent } from "../engines/contract.js";
-import { deferred } from "../engines/transport.js";
+import type { EngineChoice, EngineModel, ProviderAdapter, ProviderInstance } from "../engines/contract.js";
+import { TurnOrchestrator } from "./turn-orchestrator.js";
 import { compact, compactionSettings, contextTokens } from "../harness/compact.js";
-import { MemoryInjector, nowLine, turnContext, userTextsOf } from "../harness/context.js";
+import { BlockInjector, nowLine } from "../harness/context.js";
+import { questionOf } from "./turn-memory.js";
 import { askBrain, type Brain } from "../harness/model.js";
 import { joinParts, systemParts, type PromptPart } from "../harness/prompts/system.js";
 import { hiddenTools, listedTools } from "../mcp/agents/bridge.js";
 import { AgentsHost, type AgentsTurn } from "../mcp/agents/host.js";
-import { conversationDocs, recall, type Conversation } from "../memory/recall.js";
+import type { Conversation } from "./views.js";
 import { Skills, skillTools, type SkillEvent } from "../memory/skills.js";
-import { Memory, type Fact, type MemoryEvent } from "../memory/store.js";
-import { memoryTools } from "../memory/tools.js";
 import { driverOf, engineId, type EngineId } from "../shared/engine-id.js";
 import { errText } from "../shared/errors.js";
-import { selectionMarker, studyGuidance, studyImages } from "./study.js";
+import { selectionMarker } from "./study.js";
 import { dataDir as defaultDataDir } from "../shared/paths.js";
 import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
@@ -37,12 +37,12 @@ import { searchProvider, webTools } from "../tools/web.js";
 import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
 import { Brief, briefTool } from "./brief.js";
 import { Approvals } from "./approvals.js";
-import { CaptureQueue } from "./capture-queue.js";
 import { Coordinator } from "./coordinator.js";
 import { Delegation } from "./delegation.js";
 import { EngineRegistry, type ChoiceChange, type PiProvider } from "./engine-registry.js";
 import type { AppEvent, Approval, Channel, HistoryItem } from "./events.js";
-import { TurnFold } from "./fold.js";
+import { ContextManager } from "./context-manager.js";
+import { MemoryCoordinator } from "./memory-coordinator.js";
 import { Inbox } from "./inbox.js";
 import { Scheduler, scheduleTools, taskMessage, waitMessage, webhookServer, type Due, type Task, type Wait } from "./schedule.js";
 import { SessionStore, type Session } from "./session.js";
@@ -70,6 +70,7 @@ export interface AppOptions {
   music?: { tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | undefined; heard?: (sessionId: string) => void };
   /** 测试用：额外给 Pi 的工具 */
   piTools?: ToolDef[];
+  hindsight?: Hindsight;
   /** 每轮结束后自动抽取记忆，默认开 */
   extract?: boolean;
   timeZone?: string;
@@ -83,7 +84,6 @@ const waitDue = (w: Wait, met: boolean): Due => ({
   late: 0, message: waitMessage(w, met),
   task: { id: w.id, name: w.label, prompt: w.label, when: "schedule", enabled: true, next: null, created: w.created, runs: 0, fires: [{ at: new Date().toISOString(), late: 0 }], ...(w.target && { target: w.target }) },
 });
-type Completed = Extract<RuntimeEvent, { type: "turn.completed" }>;
 
 const mcpId = (t: ToolDef) => `${t.source}/${t.name}`;
 
@@ -93,7 +93,6 @@ export class App {
   readonly defaultEngine: EngineId;
   readonly root: string;
   readonly channel: Channel;
-  readonly memory: Memory;
   readonly scheduler: Scheduler;
   readonly store: SessionStore;
   private readonly approvals: Approvals;
@@ -113,20 +112,24 @@ export class App {
   readonly dataDir: string;
   /** 新会话默认的工作目录；undefined 时每个会话用 <数据目录>/workspaces/<会话> */
   defaultWorkspace?: string;
+  hindsight?: Hindsight;
+  readonly memoryBank: string;
+  memoryService?: string;
+  memoryProvider: "api" | "codex" = "api";
+
+  private readonly memories: MemoryCoordinator;
+  profile = {name:"", about:"", style:""};
   readonly extract: boolean;
   readonly hasBash: boolean;
   session: Session;
   /** 正在跑一轮（含折叠和记忆抽取） */
   busy = false;
 
-  private injector: MemoryInjector;
-  private skillInjector: MemoryInjector;
+  private contexts: ContextManager;
   readonly skills: Skills;
   private readonly review: SkillReview;
   private skillEvents: SkillEvent[] = [];
   private listeners = new Set<(e: AppEvent) => void>();
-  private memEvents: MemoryEvent[] = [];
-  private readonly capture: CaptureQueue;
   /** 每日简报，只有桌面有 */
   readonly brief?: Brief;
   private autoCompactOff = false;
@@ -160,7 +163,6 @@ export class App {
     this.defaultWorkspace = o.workspace === null ? undefined : o.workspace ?? o.root;
     this.piExtra = o.piTools ?? [];
     this.music = o.music;
-    this.memory = new Memory(join(dir, "memory"));
     this.scheduler = new Scheduler(join(dir, "tasks.json"), o.timeZone);
     this.store = new SessionStore(join(dir, "sessions"));
     this.draftSessions = o.draftSessions ?? false;
@@ -175,28 +177,27 @@ export class App {
     this.approvals = new Approvals(o.mode ?? "auto", !!this.turns, (e) => this.emit(e));
     this.session = o.session ?? this.createSession();
     this.sessions.set(this.session.id, this.session);
-    this.injector = new MemoryInjector(this.memory);
     this.skills = new Skills(join(dir, "skills"));
-    this.skillInjector = new MemoryInjector(this.skills);
+    this.contexts = new ContextManager(new BlockInjector(this.skills));
     this.review = new SkillReview({ skills: this.skills, ask: (system, text) => this.ask(system, text), onChange: (event, sessionId) => { this.emit({ type: "skill", event, sessionId }); this.refresh(); } });
+    this.hindsight = o.hindsight;
+    this.memoryBank = o.hindsight?.bank ?? memoryBank(dir);
+    this.memories = new MemoryCoordinator(this, this.registry, () => { if (!this.stopping) this.emit({ type:"state" }); });
     this.extract = o.extract ?? true;
-    this.capture = new CaptureQueue(this.memory, () => this.brain, (e) => this.emit(e));
+    if (process.env.KOMO_MEMORY_PROVIDER === "codex" || (!o.brain && this.engines.codex && process.env.KOMO_MEMORY_PROVIDER !== "api"))
+      this.memoryProvider = "codex";
     this.hasBash = !!o.shell;
     if (this.channel === "desktop") {
       this.brief = new Brief({
         file: join(dir, "brief.json"), tools: () => [...this.agentsTools, ...webTools()], ask: (system, text) => this.ask(system, text),
         resolvePath: (path) => workspacePath({ cwd: this.workspaceOf(this.session), dataDir: this.dataDir }, path),
-        about: () => this.memory.block(), onChange: () => this.refresh(),
+        about: () => "", onChange: () => this.refresh(),
         onNews: (items) => this.emit({ type: "brief", count: items.length, title: items[0].title }),
       });
     }
     this.baseTools = [
       ...BUILTIN_TOOLS,
       ...showTools({ cwd: () => this.workspaceOf(this.session), dataDir: this.dataDir }),
-      ...memoryTools({
-        memory: this.memory, sessionId: () => this.session.id, conversations: () => this.conversations(),
-        onChange: (e) => { this.memEvents.push(e); },
-      }),
       ...skillTools({ skills: this.skills, onChange: (e) => { this.skillEvents.push(e); } }),
       ...scheduleTools({
         scheduler: this.scheduler, messageTime: () => this.messageTime, onChange: () => this.emit({ type: "state" }), runNow: (d) => this.deliver(d),
@@ -204,6 +205,7 @@ export class App {
         hookUrl: (t) => `http://127.0.0.1:${HOOK_PORT}/hooks/${t.id}/${t.secret}`,
       }),
       ...(this.brief ? [briefTool(this.brief)] : []),
+      ...(this.extract ? [memoryTool(() => this.hindsight, () => this.emit({ type: "state" }))] : []),
       ...(this.music?.tools(() => this.session.id) ?? []),
     ];
     this.setTools(o.extraTools ?? []);
@@ -217,7 +219,7 @@ export class App {
 
   get sessionKey() { return `${this.channel}:${this.session.id}`; }
 
-  /** 后台用的模型（整理记忆）：默认的 Pi，没设就用第一家配好的 API */
+  /** 后台用的模型（折叠、复盘技能）：默认的 Pi，没设就用第一家配好的 API */
   get brain(): Brain | undefined { return this.registry.backgroundBrain; }
 
   /** 后台问一句，不带工具：有 API 就用 API，没有就用这个人现在用的 Codex 或 Claude */
@@ -275,9 +277,10 @@ export class App {
   /** 全局连接只决定上限。在进入工具桥之前过滤，列出、搜索和调用共用这份清单。 */
   private selectedTools(session: Session) {
     const selection = session.mcpSelection;
-    if (selection === null) return this.agentsTools;
+    const available = this.hindsight?.available ? this.agentsTools : this.agentsTools.filter(t=>t.name !== "memory");
+    if (selection === null) return available;
     const allowed = new Set(selection);
-    return this.agentsTools.filter((t) => !t.source?.startsWith("mcp:") || allowed.has(mcpId(t)));
+    return available.filter((t) => !t.source?.startsWith("mcp:") || allowed.has(mcpId(t)));
   }
 
   private sharedTools(session: Session, turn?: AgentsTurn) {
@@ -340,12 +343,11 @@ export class App {
     const part = (p: PromptPart, changes: boolean) => ({ ...p, changes, bytes: Buffer.byteLength(p.text) });
     return [
       ...this.systemParts(session).filter((p) => p.text).map((p) => part(p, false)),
-      part({ id: "now", label: "当前时间", text: nowLine(new Date()) }, true),
-      part({ id: "memory", label: "记忆（MEMORY.md 和主题索引）", text: this.memory.block() }, true),
-      part({ id: "recall", label: "召回", text: "每条消息发出时，按它的词从主题笔记、归档和别的会话里找出最多 8 段，放在这条消息前面。" }, true),
       ...this.toolView(session).listed.map((t) => ({
         ...part({ id: t.name, label: t.name, text: JSON.stringify(toTool(t), null, 2) }, false), tool: true,
       })),
+      part({ id: "recall", label: "召回", text: "你填的个人资料，加上 Hindsight 按这条消息找到的长期记忆。每轮重新查，没有相关的就不放。" }, true),
+      part({ id: "now", label: "当前时间", text: nowLine(new Date()) }, true),
     ];
   }
 
@@ -506,6 +508,7 @@ export class App {
   }
 
   shutdown() {
+    this.hindsight?.close();
     this.stopping = true;
     this.inbox.close();
     this.abortActive();
@@ -554,7 +557,7 @@ export class App {
     this.resetContext();
   }
   /** 下一轮重新放记忆和技能目录 */
-  private resetContext() { this.injector.reset(); this.skillInjector.reset(); }
+  private resetContext() { this.contexts.reset(); }
   createSession() {
     const session = this.store.create(this.brain?.model.id, { draft: this.draftSessions });
     this.sessions.set(session.id, session);
@@ -572,7 +575,6 @@ export class App {
   archive(id: string) {
     if (this.turns?.hasPending(id) || (this.busy && this.session.id === id)) throw new Error("等这段对话处理完再删除");
     this.store.trash(id);
-    this.capture.forget(`${this.channel}:${id}`);
     this.review.forget(id);
     this.sessions.delete(id);
   }
@@ -588,31 +590,13 @@ export class App {
 
   cancelTask(id: string): Task { const t = this.scheduler.cancel(id); this.emit({ type: "state" }); return t; }
 
-  /** 手动折叠（/compact）；跑一轮时调用会等不到，界面应先判断 busy */
-  async compactNow() {
-    if (this.busy) throw new Error("正在回复，等这一轮结束再折叠");
-    if (!this.brainOf()) throw new Error("当前执行引擎自行管理上下文");
-    this.busy = true;
-    try { await this.runCompact(true); } finally { this.busy = false; this.emit({ type: "state" }); }
-  }
-
   // ── 主循环 ───────────────────────────────────────────────────────
 
-  /** 记忆内容跨会话共享，整理进度只对应当前查看的会话。 */
-  memoryStatus(session = this.session) {
-    if (!this.extract) return "off";
-    if (!this.brain) return "unavailable";
-    return this.capture.status(`${this.channel}:${session.id}`);
-  }
-
-  /** 正在回复时不整理记忆 */
-  async captureQuiet(now?: number, quietMs?: number) {
-    if (!this.busy) await this.capture.run(now, quietMs);
-    if (!this.busy) await this.review.run(now, quietMs);
-  }
+  /** 服务连上时、每轮结束后都会调用：把攒着的原话交给 Hindsight。 */
+  flushMemories() { this.memories.flush(); }
 
   checkTasks(now = new Date()) {
-    void this.captureQuiet(now.getTime());
+    if (!this.busy) void this.review.run(now.getTime());
     if (this.inbox.isClosed && this.turns) return;
     // 启动后头半分钟应用可能还没连上
     if (!this.busy && this.ticks > 6) void this.brief?.tick(now);
@@ -687,10 +671,6 @@ export class App {
           this.approvals.perSession = true;
           this.useSession(next.session);
         }
-        if (next.kind === "compact") {
-          try { await this.compactNow(); } finally { next.finish(); }
-          continue;
-        }
         if (next.kind === "task") { await this.turn(taskMessage(next.due), "task", 1, next.due); continue; }
         const line = next.text.trim();
         this.emit({ type: "input", text: line, merged: next.merged });
@@ -709,18 +689,17 @@ export class App {
     }
   }
 
-  private async runCompact(force: boolean, signal?: AbortSignal) {
+  private async runCompact(signal: AbortSignal) {
     const brain = this.brainOf();
     if (!brain) return;
-    this.emit({ type: "status", label: "折叠中" });
     try {
-      const r = await compact({ brain, session: this.session, settings: this.settingsOf(), sessionId: this.sessionKey, force, signal });
+      const r = await compact({ brain, session: this.session, settings: this.settingsOf(), sessionId: this.sessionKey, signal });
       if (r.status === "skipped" && r.reason === "summary not smaller") this.autoCompactOff = true;
-      if (r.status === "done") this.resetContext(); // 摘要里不一定有记忆，下一轮重新放
-      this.emit({ type: "status", label: null });
-      this.emit({ type: "compact", result: r, force });
+      if (r.status === "done") {
+        this.resetContext(); // 摘要里不一定有记忆，下一轮重新放
+        this.emit({ type: "compact", result: r });
+      }
     } catch (e) {
-      this.emit({ type: "status", label: null });
       this.emit({ type: "error", message: `折叠失败：${errText(e)}` });
     }
   }
@@ -738,7 +717,6 @@ export class App {
       else this.turns!.finish(claim.turnId, state, error);
     };
     let token: string | undefined;
-    let unsubscribe: (() => void) | undefined;
     try {
       if (claim && kind === "user") this.emit({ type: "input", text: user, merged });
       const origin = claim?.origin;
@@ -748,11 +726,10 @@ export class App {
       if (!instance) {
         throw new Error(`${this.labelOf(engineId)} 未安装、未配置或已移除，请换一个 AI`);
       }
-      if (driverOf(engineId) === "pi" && !this.autoCompactOff) await this.runCompact(false, controller.signal);
+      if (driverOf(engineId) === "pi" && !this.autoCompactOff) await this.runCompact(controller.signal);
       if (controller.signal.aborted) { finish("cancelled"); return; }
       const session = this.session;
       const history = session.view().messages;
-      this.memEvents = [];
       this.skillEvents = [];
       const t0 = Date.now();
       const execution = session.execution;
@@ -767,72 +744,54 @@ export class App {
       token = mount.token;
       this.liveTurnId = turnId;
       this.liveRoot = agentsTurn.rootId;
-      const fold = new TurnFold(driverOf(engineId)!, user);
-      const completed = deferred<Completed>();
-      const names = new Map<string, { name: string; args: unknown }>();
-      let engineTurn: string | undefined;
-      let cursor: string | undefined;
-      unsubscribe = adapter.onEvent((e) => {
-        if (e.threadId !== session.id || (engineTurn && e.turnId && e.turnId !== engineTurn) || controller !== this.activeAbort) return;
-        fold.add(e);
-        switch (e.type) {
-          case "session.started": if (e.sessionId) cursor = e.sessionId; break;
-          case "content.delta": this.emit(e.streamKind === "reasoning" ? { type: "thinking", delta: e.delta } : { type: "text", delta: e.delta, ...(e.replace && { replace: true as const }) }); break;
-          case "item.started":
-            names.set(e.itemId!, { name: e.title, args: e.input });
-            this.emit({ type: "tool_start", id: e.itemId!, name: e.title, args: e.input });
-            break;
-          case "item.updated": this.emit({ type: "tool_running", id: e.itemId! }); break;
-          case "item.completed":
-            if (e.itemType === "tool") {
-              const tool = names.get(e.itemId!);
-              this.emit({ type: "tool_end", id: e.itemId!, name: tool?.name ?? "tool", args: tool?.args, ok: e.ok, output: e.output });
-            } else if (e.itemType === "user_message") {
-              this.messageTime = Date.now();
-              this.emit({ type: "input", text: e.text, merged: 1 });
-            }
-            break;
-          case "request.opened": void this.approvals.resolveEngineRequest(adapter, e, { session: this.session, ceiling: claim?.mode, signal: controller.signal }); break;
-          case "runtime.retry": this.emit({ type: "status", label: e.message }); break;
-          case "turn.completed": completed.resolve(e); break;
-        }
-      });
-      const study = this.channel === "desktop" && kind === "user" && user.includes(selectionMarker);
-      const images = study ? await studyImages(this.dataDir, session.id, user) : [];
-      const started = await adapter.sendTurn({
+      const study = this.contexts.isStudy(this.channel === "desktop" && kind === "user",user);
+      const open = this.music?.open(session.id);
+      const service = this.hindsight;
+      const personal = kind === "user" && !origin && !due && this.extract;
+      const capture = personal && this.memories.enabled;
+      const direct = service && personal ? questionOf(user) : undefined;
+      if (study || direct) this.emit({ type:"status", label:study ? "读取引用资料" : "查找相关记忆" });
+      const [images, choice, remote] = await Promise.all([
+        this.contexts.images(study,this.dataDir, session.id, user),
+        this.registry.choiceForTurn(engineId, session),
+        direct ? this.memories.recall(direct, history, controller.signal) : undefined,
+      ]);
+      if (controller.signal.aborted) { finish("cancelled"); return; }
+      if (study || direct) this.emit({ type:"status", label:"等待回复" });
+      const memoryContext = remote ?? (personal && !this.hindsight?.available
+        ? "Long-term memory unavailable this turn. Skip memory calls, including in skills. Do not infer past preferences." : undefined);
+      const {done,stop,fold,cursor,messages} = await new TurnOrchestrator().run(adapter, driverOf(engineId)!, {
         ...(images.length && { images }),
-        threadId: session.id, text: user, system: this.systemFor(session, engineId) + (study ? "\n" + studyGuidance : ""), ...await this.registry.choiceForTurn(engineId, session), history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, ...this.contexts.build(this.systemFor(session,engineId),study,this.profile,open,memoryContext), ...choice, history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
-        context: turnContext({ now: new Date(), memory: this.injector.next(), skills: this.skillInjector.next(), open: this.music?.open(session.id), recalled: kind === "user" ? recall(this.memory, user, () => conversationDocs(this.conversations(), session.id)) : undefined }),
         traceSession: this.sessionKey,
         metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel, ...(due ? { task: due.task.id } : {}) },
         tags: kind === "task" ? ["schedule"] : undefined,
+      }, controller.signal, {
+        current: () => controller === this.activeAbort,
+        emit: e => this.emit(e),
+        input: () => { this.messageTime = Date.now(); },
+        approve: e => { void this.approvals.resolveEngineRequest(adapter,e,{session,ceiling:claim?.mode,signal:controller.signal}); },
+        started: engineTurn => {
+          if (claim && adapter.steer) this.live = {adapter, sessionId:session.id, claim, engineTurn, steers:new Set()};
+        },
+        settled: async () => {
+          const live = this.live;
+          this.live = undefined;
+          while (live?.steers.size) await Promise.all(live.steers);
+        },
       });
-      engineTurn = started.turnId;
-      const live = claim && adapter.steer ? this.live = { adapter, sessionId: session.id, claim, engineTurn, steers: new Set() } : undefined;
-      const interrupt = () => { void adapter.interruptTurn(session.id, started.turnId); };
-      if (controller.signal.aborted) interrupt();
-      else controller.signal.addEventListener("abort", interrupt, { once: true });
-      const done = await completed.promise;
-      if (live) {
-        this.live = undefined;
-        while (live.steers.size) await Promise.all(live.steers);
-      }
-      const stop = done.stopReason === "interrupted" ? "aborted" : done.stopReason;
-      const messages = fold.messages();
       session.appendMessages(messages, claim?.turnId);
       if (cursor) session.setExecution(engineId, cursor, cwd);
-      finish(stop === "done" ? "completed" : stop === "aborted" ? "cancelled" : "failed", done.error);
+      // 引擎自行断开也会报 interrupted，只有用户主动停止才按取消处理。
+      const disconnected = stop === "aborted" && !controller.signal.aborted;
+      const error = done.error || (disconnected ? "连接中断，请重试。" : undefined);
+      finish(stop === "done" ? "completed" : stop === "aborted" && !disconnected ? "cancelled" : "failed", error);
       this.emit({
-        type: "turn_end", steps: fold.steps, ms: Date.now() - t0, usage: done.usage, traceId: done.traceId ?? "", stop, error: done.error,
+        type: "turn_end", steps: fold.steps, ms: Date.now() - t0, usage: done.usage, traceId: done.traceId ?? "", stop, error,
         context: contextTokens(session.view()), contextLimit: this.settingsOf(session).triggerTokens,
       });
-      // 定时任务那一轮没有用户的话；这一轮已经用工具记过东西也不排，免得重复
-      if (kind === "user" && this.brain && this.extract && stop === "done" && !this.memEvents.some((e) => e.via === "tool" && e.type !== "rejected")) {
-        // 这一轮里的插话也可能包含用户明确说过的偏好。
-        this.capture.add(this.sessionKey, { user: [user, ...userTextsOf(messages.slice(1))].filter(Boolean).join("\n"), reply: fold.reply });
-      }
-      for (const event of this.memEvents) this.emit({ type: "memory", event });
+      if (capture && stop === "done") this.memories.capture(turnId, session.id, user, messages, history);
       if (this.skillEvents.length) this.review.forget(session.id); // 自己刚记过，从头攒
       else if (kind === "user" && this.extract && stop === "done") this.review.add(session.id, messages, fold.reply);
       for (const event of this.skillEvents) this.emit({ type: "skill", event });
@@ -842,7 +801,6 @@ export class App {
       finish(controller.signal.aborted ? "cancelled" : "failed", errText(error));
       if (!controller.signal.aborted) this.emit({ type: "error", message: errText(error) });
     } finally {
-      unsubscribe?.();
       this.live = undefined;
       if (token) this.agents.revoke(token);
       this.liveTurnId = undefined;
@@ -876,5 +834,4 @@ export class App {
   sessionList(limit = 30) { return sessionList(this.store, { current: this.session, limit, hideDrafts: this.draftSessions }); }
   conversations(): Conversation[] { return conversations(this.store, this.session); }
   history(session = this.session): HistoryItem[] { return history(session); }
-  get facts(): readonly Fact[] { return this.memory.facts; }
 }

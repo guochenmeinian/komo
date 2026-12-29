@@ -60,3 +60,10 @@ test("只传当前会话显式引用的谱面，不读取别的会话、普通�
   symlinkSync(clip,link);
   await assert.rejects(studyImages(root,"1234abcd",message(link)),/路径无效/);
 });
+
+test("记忆只看用户打的字，不带附件路径和谱面正文；笔记引用后面的问题保留", async () => {
+  const { questionOf } = await import("../src/runtime/turn-memory.js");
+  const pdf = "这里呢" + selectionMarker + JSON.stringify([{source:"练习.pdf",excerpt:"谱面正文",image:1}]) + "\n\n[attached files]\n- /private/test.png";
+  assert.equal(questionOf(pdf), "这里呢");
+  assert.match(questionOf("「教材」笔记\n笔记原文\n这段适合我吗"), /这段适合我吗/);
+});

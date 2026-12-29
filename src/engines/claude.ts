@@ -27,7 +27,8 @@ async function claudeTurn({ command, env }: ClaudeConfig, turn: LiveTurn, input:
   const items = new NativeItems("claude", turn);
   const terminal = deferred<Frame>();
   const usage = { input: 0, cacheRead: 0, output: 0 };
-  const settings = { sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } };
+  // 长期记忆只用 komo 的（Hindsight），关掉 Claude Code 自带的
+  const settings = { autoMemoryEnabled: false, sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false } };
   const mcpFile = input.agents ? mcpConfigFile(input.agents) : undefined;
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--replay-user-messages",

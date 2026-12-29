@@ -9,7 +9,6 @@
  *
  *   /new        开新会话
  *   /sessions   最近的会话
- *   /compact    马上折叠一次
  *   /memory     看记忆
  *   /mode [m]   看或换权限模式
  *   /tasks      看定时任务
@@ -20,7 +19,6 @@ import { appFromEnv } from "../runtime/from-env.js";
 import type { AppEvent } from "../runtime/events.js";
 import { contextTokens, type CompactResult } from "../harness/compact.js";
 import { DRIVERS } from "../shared/engine-id.js";
-import type { MemoryEvent } from "../memory/store.js";
 import { MODE_LABEL, MODES, parseAnswer, RISK_LABEL, type Mode } from "../tools/permission.js";
 import { fmtLocal, ruleLabel } from "../runtime/schedule.js";
 import type { Session } from "../runtime/session.js";
@@ -54,14 +52,7 @@ function printCompact(r: CompactResult) {
   if (r.status === "done") {
     say(c.magenta(`  ⟳ 折叠 ${r.summarized} 条消息 → 摘要 · 保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}`) +
       c.gray(` · 追踪 ${link(c.blue(r.traceId.slice(0, 8)), traceUrl(r.traceId))}`));
-  } else say(c.gray(`  ⟳ 没折叠：${r.reason}（上下文 ${fmtTokens(r.tokensBefore)}）`));
-}
-
-function printMemory(e: MemoryEvent) {
-  const via = c.gray(e.via === "tool" ? " · 工具" : " · 轮后抽取");
-  if (e.type === "added") say(`  ${c.green("⊕")} ${c.green(e.fact.topic ? `记到 ${e.fact.topic}` : "记住")} ${e.fact.text}${via}`);
-  else if (e.type === "forgot") say(`  ${c.yellow("⊖")} ${c.yellow("忘掉")} ${e.fact.text} ${c.gray(`（${e.reason}）`)}${via}`);
-  else say(c.gray(`  ⊘ 没记 ${e.text || "(空)"}：原话里找不到「${e.quote}」${via}`));
+  }
 }
 
 const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: tty });
@@ -97,8 +88,8 @@ async function onEvent(e: AppEvent) {
       return;
     case "compact":
       spin.stop();
-      if (e.force || e.result.status === "done" || e.result.reason !== "under threshold") printCompact(e.result);
-      if (!e.force) spin.start();
+      printCompact(e.result);
+      spin.start();
       return;
     case "text":
       spin.stop();
@@ -144,9 +135,6 @@ async function onEvent(e: AppEvent) {
         context: e.context, contextLimit: e.contextLimit, traceId: e.traceId, traceUrl: traceUrl(e.traceId),
       })}`);
       return;
-    case "memory":
-      printMemory(e.event);
-      return;
     case "skill":
       say(c.gray(`  ${{ created: "学会了", updated: "更新了技能", deleted: "删掉了技能" }[e.event.action]}：${e.event.title}`));
       return;
@@ -183,9 +171,7 @@ async function command(line: string): Promise<boolean | "exit"> {
     return true;
   }
   if (line === "/memory") {
-    if (!app.memory.all.length) say(c.gray("  （还没有记忆）"));
-    for (const f of app.memory.all) say(`  ${c.cyan(f.id)} ${f.text} ${c.gray(`· ${f.date}${f.until ? ` · 到 ${f.until}` : ""}`)}`);
-    say(c.gray(`  ${app.memory.file}`));
+    say(c.gray(app.hindsight?.status ?? "未连接 Hindsight"));
     return true;
   }
   if (line === "/tasks") {
@@ -195,10 +181,6 @@ async function command(line: string): Promise<boolean | "exit"> {
   }
   if (line === "/sessions") {
     for (const s of app.store.list().slice(0, 8)) say(`  ${s.id === app.session.id ? c.cyan("●") : c.gray("○")} ${s.id}  ${c.gray(s.mtime.toLocaleString("zh-CN"))}`);
-    return true;
-  }
-  if (line === "/compact") {
-    try { await app.compactNow(); say(c.gray(`  会话 ${describe(app.session)}`)); } catch (error) { say(c.red(String(error))); }
     return true;
   }
   return false;
@@ -212,14 +194,14 @@ header("komo", [
   ["引擎", app.labelOf(app.engineFor())],
   ["模型", app.brainOf()?.model.id ?? "使用引擎的模型设置"],
   ["会话", describe(app.session)],
-  ["工具", `${app.tools.length} 个 · 文件 ${count("workspace")}${app.hasBash ? " · bash 1" : ""} · 联网 ${count("web")} · 内置 ${BUILTIN_TOOLS.length} · 记忆 ${count("memory")} · 定时 ${count("schedule")}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}`],
+  ["工具", `${app.tools.length} 个 · 文件 ${count("workspace")}${app.hasBash ? " · bash 1" : ""} · 联网 ${count("web")} · 内置 ${BUILTIN_TOOLS.length} · 定时 ${count("schedule")}${mcp.connections.map((m) => ` · ${m.name} ${m.tools.length}`).join("")}`],
   ["目录", tilde(root)],
-  ["记忆", `${app.memory.all.length} 条 · ${app.extract ? "每满六轮或暂停两分钟后自动整理" : "自动整理已关闭"}`],
+  ["记忆", app.hindsight?.status ?? "未连接 Hindsight"],
   ["定时", tasksLine()],
   ["权限", `${app.perms.mode} · ${MODE_LABEL[app.perms.mode]}`],
   ["沙盒", app.hasBash ? "bash 只能写工作目录、不能联网、读不了凭据（macOS sandbox-exec）" : "不可用，没有 bash 工具"],
   ["追踪", traced ? link(ui!, ui) : "未连接"],
-  ["命令", c.gray("/new 新会话  /engine 引擎  /sessions 会话  /compact 折叠  /memory 记忆  /tasks 定时  /mode 权限  /exit 退出")],
+  ["命令", c.gray("/new 新会话  /engine 引擎  /sessions 会话  /memory 记忆  /tasks 定时  /mode 权限  /exit 退出")],
 ]).forEach((l) => say(l));
 for (const e of mcp.errors) say(c.red(`    MCP 没连上 ${e}`));
 

@@ -110,7 +110,7 @@ test("trace：一轮一条，turn 下面是 generation、tool、generation，带
     assert.equal(root.spanContext().traceId, r.traceId);
     assert.deepEqual([root.attributes["langfuse.session.id"], root.attributes["langfuse.trace.input"], root.attributes["langfuse.trace.output"]], ["cli:abc", "1+1", "2"]);
     const kids = spans.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId)
-      .sort((a, b) => Number(a.startTime[1]) - Number(b.startTime[1]) || a.startTime[0] - b.startTime[0]);
+      .sort((a, b) => a.startTime[0] - b.startTime[0] || a.startTime[1] - b.startTime[1]);
     assert.deepEqual(kids.map((s) => [s.name, s.attributes["langfuse.observation.type"]]),
       [["generation", "generation"], ["tool calculate", "tool"], ["generation", "generation"]]);
     // pi-ai 的 usage.input 本来就不含 cacheRead，报给 Langfuse 时不能再减一次
@@ -121,4 +121,29 @@ test("trace：一轮一条，turn 下面是 generation、tool、generation，带
   } finally {
     await shutdownTracing();
   }
+});
+
+test("收到推理增量后仍有单次生成时限，不执行迟到的工具调用", async () => {
+  const {brain} = fakeBrain();
+  let seen: AbortSignal | undefined;
+  let count = 0;
+  brain.models.stream = ((_model: unknown, _ctx: unknown, options: {signal:AbortSignal}) => {
+    seen = options.signal;
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield {type:"thinking_delta",delta:"…"};
+        await new Promise(resolve => setTimeout(resolve,60));
+        yield {type:"text_delta",delta:"late"};
+      },
+      result: async () => fauxAssistantMessage("late")
+    };
+  }) as unknown as typeof brain.models.stream;
+  const args = {brain, system:"s",history:[],user:"hello",tools:[],generationTimeoutMs:15,onEvent:()=>count++};
+  const result = await runTurn(args);
+  assert.equal(result.stop,"error");
+  assert.match(result.error!,/超时/);
+  assert.ok(seen?.aborted);
+  assert.equal((await runTurn({...args,signal:AbortSignal.abort()})).stop,"aborted");
+  await new Promise(resolve => setTimeout(resolve,65));
+  assert.equal(count,1);
 });

@@ -1,6 +1,7 @@
-import { searchSessions } from "../../runtime/views.js";
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { memoryService } from "./hindsight.js";
+import { conversations as visibleMessages, searchSessions } from "../../runtime/views.js";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, extname, join } from "node:path";
 import { appFromEnv } from "../../runtime/from-env.js";
@@ -9,7 +10,7 @@ import type { PiProvider } from "../../runtime/engine-registry.js";
 import { DesktopSettings } from "./settings.js";
 import { driverOf, ENGINE_LABELS, engineId, type DriverKind, type EngineId } from "../../shared/engine-id.js";
 import { McpManager, MissingGithubToken, type McpPreset, type McpServerInput } from "./mcp-manager.js";
-import { brainFrom, llmConfigFromEnv, type Brain, type LlmConfig } from "../../harness/model.js";
+import { brainFrom, llmConfigFromEnv, streamBrain, type Brain, type LlmConfig } from "../../harness/model.js";
 import { Conversations } from "../conversations.js";
 import { DesktopConnections } from "./connections.js";
 import {
@@ -21,6 +22,9 @@ import { brainForEndpoint, modelsForEndpoint, presetBaseUrl, presetOf, presetVie
 import { openBrowser } from "../../mcp/oauth.js";
 import { loadShellPath } from "../../shared/shell-path.js";
 import { listFiles, readForPreview, resolveInRoot } from "../files.js";
+import { createNote, folderRoot, moveFile, obsidianVaults, readNote, restoreFile, STUDY, trashFile, viewFolder, writeNote, type Trashed } from "./folder.js";
+import { namedIcons } from "./icons.js";
+import { shortTitle, TITLE_PROMPT, titleSource } from "../../runtime/title.js";
 import { MODES, type Mode } from "../../tools/permission.js";
 import { initTracing, shutdownTracing } from "../../shared/trace.js";
 import { githubDeviceLogin } from "./github-login.js";
@@ -33,7 +37,7 @@ function string(value: unknown, label: string): string {
   return value;
 }
 
-export function desktopActions(app: App, conversations: Conversations) {
+export function desktopActions(app: App, conversations: Conversations, folder: () => string | undefined = () => undefined) {
   const workspace = () => app.workspaceOf(app.getSession(conversations.selectedId));
   let search: AbortController | undefined;
   return {
@@ -50,6 +54,9 @@ export function desktopActions(app: App, conversations: Conversations) {
     },
     cancelSend(sendId: unknown, sessionId: unknown) {
       conversations.cancelSend(string(sendId, "发送编号"), string(sessionId, "会话编号"));
+    },
+    retry(turnId: unknown, sessionId: unknown) {
+      conversations.retry(string(turnId, "执行编号"), string(sessionId, "会话编号"));
     },
     review(turnId: unknown, sessionId: unknown) {
       conversations.review(string(turnId, "执行编号"), string(sessionId, "会话编号"));
@@ -75,10 +82,16 @@ export function desktopActions(app: App, conversations: Conversations) {
       app.getSession(string(id, "会话编号")).rename(string(title, "会话名"));
       app.refresh();
     },
+    /** 只给建议，改不改由人决定 */
+    async suggestTitle(value: unknown) {
+      const id = app.getSession(string(value, "会话编号")).id;
+      const messages = visibleMessages(app.store, app.session).find((c) => c.id === id)?.messages ?? [];
+      if (!messages.length) throw new Error("聊几句再让 AI 起名");
+      return shortTitle(await app.ask(TITLE_PROMPT, titleSource(messages)));
+    },
     trashSession: (id: unknown) => conversations.trashSession(string(id, "会话编号")),
     restoreSession: (id: unknown) => conversations.restoreSession(string(id, "会话编号")),
     promptView: (sessionId: unknown) => app.promptView(app.getSession(string(sessionId, "会话编号"))),
-    compact: (sessionId?: unknown) => conversations.compact(sessionId === undefined ? undefined : string(sessionId, "会话编号")),
     cancelTask: (id: unknown) => { app.cancelTask(string(id, "任务编号")); },
     engineModels: (engine: unknown) => app.listEngineModels(engineId(engine)),
     setEngineChoice(engine: unknown, change: unknown, sessionId?: unknown) {
@@ -109,10 +122,10 @@ export function desktopActions(app: App, conversations: Conversations) {
     },
     async studyFile(value: unknown) {
       const path = string(value, "文件");
-      let full: string;
-      try { full = resolveInRoot(join(app.dataDir, "workspaces", "attachments"), path); }
-      catch { full = resolveInRoot(workspace(), path); }
-      if (!/\.(pdf|txt|tab|gp[3-8]?|gpx|musicxml|mxl)$/i.test(full) || statSync(full).size > ATTACH_MAX) throw Error("文件格式不支持或超过 50 MB");
+      const roots = [join(app.dataDir, "workspaces", "attachments"), folder(), workspace()].filter((r) => r !== undefined);
+      const found = roots.map((r) => { try { return resolveInRoot(r, path); } catch { return undefined; } }).find((f) => f !== undefined);
+      const full = found ?? resolveInRoot(workspace(), path);
+      if (!STUDY.test(full) || statSync(full).size > ATTACH_MAX) throw Error("文件格式不支持或超过 50 MB");
       return readFile(full);
     },
     async studyClip(sessionId: unknown, data: unknown) {
@@ -123,6 +136,25 @@ export function desktopActions(app: App, conversations: Conversations) {
       mkdirSync(dir, { recursive: true });
       const path = join(dir, "selection-" + randomUUID() + ".png");
       await writeFile(path, data, { flag: "wx" });
+      return path;
+    },
+    /** 对话做出来的和弦谱，放进那段对话的附件。同名的只覆盖 Komo 自己做的，别的文件另起名字 */
+    async chartSave(sessionId: unknown, name: unknown, xml: unknown, replace?: unknown) {
+      const id = app.getSession(string(sessionId, "会话编号")).id, body = string(xml, "谱面");
+      if (!/^[a-f0-9]{8}$/.test(id) || body.length > 2 * 1024 * 1024 || !body.includes(CHART_MARK)) throw Error("谱面无效");
+      const root = join(app.dataDir, "workspaces", "attachments"), ours = (path: string) => existsSync(path) && readFileSync(path, "utf8").includes(CHART_MARK);
+      let path: string;
+      if (replace !== undefined) {
+        path = resolveInRoot(root, string(replace, "谱面"));
+        if (!path.endsWith(".musicxml") || !ours(path)) throw Error("只能修改 Komo 做的和弦谱");
+      } else {
+        const stem = string(name, "曲名").replace(/[^\p{L}\p{N} ._'()-]/gu, " ").replace(/^[. ]+/, "").trim().slice(0, 60) || "和弦谱";
+        mkdirSync(join(root, id), { recursive: true });
+        path = join(root, id, stem + ".musicxml");
+        for (let n = 2; existsSync(path) && !ours(path); n++) path = join(root, id, `${stem} (${n}).musicxml`);
+      }
+      await writeFile(path + ".tmp", body, "utf8");
+      await rename(path + ".tmp", path);
       return path;
     },
     fileLocation: (path: unknown) => resolveInRoot(workspace(), string(path, "文件路径")),
@@ -138,6 +170,7 @@ export function desktopActions(app: App, conversations: Conversations) {
   };
 }
 
+const CHART_MARK = 'name="komo-chart"';
 const ATTACH_MAX = 50 * 1024 * 1024;
 
 /** 附件复制进会话自己的附件目录（在 workspaces 下，读工具和引擎都能读到），消息里只带路径 */
@@ -182,7 +215,7 @@ export function engineStates(app: App, connections: DesktopConnections, settings
     return {
       id, driver: "pi" as const, kind: id === "pi" ? "default" : "api", label: id === "pi" ? ENGINE_LABELS.pi : settings.instances[id].name,
       state: (ready ? "ready" : "setup") as EngineState, available: ready, hidden: hidden.has(id), detail: endpoint?.model ?? null,
-      endpoint: endpoint ? endpointView(endpoint) : null, source: id !== "pi" || settings.llm ? "settings" : envLlm ? "env" : null,
+      envReady: id === "pi" && !!envLlm, endpoint: endpoint ? endpointView(endpoint) : null, source: id !== "pi" || settings.llm ? "settings" : envLlm ? "env" : null,
       error: id === "pi" ? llmError ?? null : null,
     };
   });
@@ -226,6 +259,18 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
     skipMcp: true,
     session: (store) => process.argv.includes("--new") ? undefined : store.latest({ withMessages: true }) ?? undefined,
   });
+  songs.desk.see((sessionId) => async ({ system, text, image, signal }) => {
+    const brain = app.brainOf(app.getSession(sessionId)) ?? app.brain;
+    if (!brain) throw new Error("没有能看图的模型，请直接看随消息附带的页图");
+    const reply = await streamBrain(brain, { systemPrompt: system, messages: [{ role: "user", timestamp: Date.now(), content: [{ type: "text", text }, { type: "image", mimeType: "image/png", data: image }] }] },
+      { effort: "low", signal: AbortSignal.any([AbortSignal.timeout(90_000), ...(signal ? [signal] : [])]) }).result();
+    if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? "模型没有回答");
+    return reply.content.flatMap((c) => c.type === "text" ? [c.text] : []).join("");
+  });
+  if (settings.profile) app.profile = settings.profile;
+  app.memoryProvider = settings.data.memoryProvider ?? (process.env.KOMO_MEMORY_PROVIDER === "codex" ||
+    (!settings.llm && !envLlm && process.env.KOMO_MEMORY_PROVIDER !== "api") ? "codex" : "api");
+  const service = memoryService(app,userData, () => settings.llm ?? envLlm);
   addMusicSkills(app.skills);
   const mcp = new McpManager(settings, (tools) => app.setExtraTools(tools), join(app.dataDir, "mcp-auth.json"));
   let githubLogin: ReturnType<typeof githubDeviceLogin> | undefined;
@@ -244,7 +289,21 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   }
   void app.prepare();
   const conversations = new Conversations(app);
-  const base = desktopActions(app, conversations);
+  const base = desktopActions(app, conversations, () => settings.data.folder);
+  // 这次运行打开过的工作区：换文件夹时，上一个里没存完的笔记还能写回去
+  const roots = new Set<string>();
+  const trashed = new Map<string, Trashed>();
+  const openFolder = async (path: unknown) => {
+    const root = folderRoot(string(path, "文件夹")), view = await viewFolder(root);
+    settings.update((data) => { data.folder = root; });
+    roots.add(root);
+    return view;
+  };
+  const opened = (value: unknown) => {
+    const root = string(value, "文件夹");
+    if (!roots.has(root)) throw new Error("这个文件夹没有打开");
+    return root;
+  };
 
   const piProvider = (endpoint: EndpointConfig, label?: string): PiProvider => {
     const brains = new Map<string, Brain>();
@@ -329,7 +388,76 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   return {
     actions: {
       ...base,
+      openFolder,
+      vaults: () => obsidianVaults(),
+      async folder() {
+        const { folder } = settings.data;
+        if (!folder) return null;
+        if (!existsSync(folder)) throw new Error("找不到上次打开的文件夹：" + basename(folder));
+        return openFolder(folder);
+      },
+      async openVault(path: unknown) {
+        if (!(await obsidianVaults()).some((v) => v.path === path)) throw new Error("Obsidian 里没有这个库");
+        return openFolder(path);
+      },
+      closeFolder() { settings.update((data) => { delete data.folder; }); return null; },
+      readNote: (root: unknown, path: unknown) => readNote(opened(root), string(path, "笔记")),
+      writeNote(root: unknown, path: unknown, text: unknown, original: unknown) {
+        if (typeof text !== "string" || typeof original !== "string") throw new Error("无效的笔记内容");
+        return writeNote(opened(root), string(path, "笔记"), text, original);
+      },
+      createNote: (title: unknown, dir: unknown = "") => {
+        if (typeof dir !== "string") throw new Error("无效的文件夹");
+        return createNote(opened(settings.data.folder), string(title, "笔记名"), dir);
+      },
+      moveFile(root: unknown, path: unknown, dir: unknown) {
+        if (typeof dir !== "string") throw new Error("无效的文件夹");
+        return moveFile(opened(root), string(path, "文件"), dir);
+      },
+      async trashFile(root: unknown, path: unknown) {
+        const id = randomUUID();
+        trashed.set(id, await trashFile(opened(root), string(path, "文件")));
+        return id;
+      },
+      async restoreFile(value: unknown) {
+        const id = string(value, "删除记录"), item = trashed.get(id);
+        if (!item) throw new Error("没有这条删除记录");
+        await restoreFile(item);
+        trashed.delete(id);
+      },
+      noteIcons: namedIcons,
+      workInFolder: (sessionId: unknown) => base.setWorkspace(opened(settings.data.folder), sessionId),
+      enableHindsight: service.enable,
+      async setMemoryProvider(value: unknown) {
+        if (process.env.KOMO_HINDSIGHT === "1" || (value !== "api" && value !== "codex")) throw Error("无效的记忆来源");
+        if (value === "api" && !settings.llm && !envLlm) throw Error("请先配置默认 API");
+        if (value === "codex" && !app.engines.codex) throw Error("请先连接默认 Codex 账号");
+        if (app.busy) throw Error("请等当前对话完成再切换");
+        settings.update(data => { data.memoryProvider = value; });
+        app.memoryProvider = value;
+        await service.restart();
+        app.refresh();
+      },
+      saveProfile(name: unknown, about: unknown, style: unknown) {
+        if (typeof name !== "string" || typeof about !== "string" || typeof style !== "string" ||
+          name.length > 60 || about.length > 600 || style.length > 400) throw Error("请检查个人资料长度");
+        const profile = {name:name.trim(), about:about.trim(), style:style.trim()};
+        settings.update(data => { data.profile = profile; });
+        app.profile = profile;
+        app.refresh();
+      },
+      async refreshHindsight() {
+        if (!app.hindsight) throw Error("记忆服务尚未连接");
+        await app.hindsight.refresh();
+        app.refresh();
+      },
+      async forgetMemory(id: unknown) {
+        if (!app.hindsight) throw Error("记忆服务尚未连接");
+        await app.hindsight.forget([string(id, "记忆编号")]);
+        app.refresh();
+      },
       ...songActions(songs.studio, app),
+      deskReply: songs.desk.reply,
       /** 视频不复制进附件，直接开始扒；别的文件照常附加 */
       attach(paths: unknown, sessionId: unknown) {
         const files = Array.isArray(paths) ? paths : [], videos = files.filter((p) => typeof p === "string" && isVideo(p));
@@ -406,7 +534,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
               : { kind: "endpoint", name, home: data.instances?.[id]?.home ?? join(userData, "accounts", id), endpoint },
           };
         });
-        if (driver === "pi") startPi(id);
+        if (driver === "pi") { startPi(id); if (id === "pi" && app.memoryProvider === "api") await service.restart(); }
         else await connections.check(app, id);
         app.refresh();
         return { id, note };
@@ -444,6 +572,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
         if (id === "pi") {
           settings.update((data) => { delete data.llm; });
           startPi("pi");
+          void service.restart();
         } else {
           added(id);
           signIns.cancel(id);
@@ -531,10 +660,13 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
       if (app.turns?.pending().some((row) => driverOf(row.engine) === "pi")) await initialTools;
       if (!app.inbox.isClosed) await conversations.run();
     },
+    /** 退出前看一眼：在不在回答，是不是停着等人确认 */
+    working: () => ({ busy: app.busy, waiting: app.pendingApprovals.length > 0 }),
     async close() {
       githubLogin?.cancel();
       signIns.close();
       songs.close();
+      service.stop();
       app.shutdown();
       await mcp.close();
       await shutdownTracing();

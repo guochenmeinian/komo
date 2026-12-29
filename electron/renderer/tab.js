@@ -1,7 +1,10 @@
 // 六线谱：一行几小节，一行一个 SVG。只重画变了的行，扒谱过程中不闪。
+import { beams, bendText } from "./rhythm.js";
 const NS = "http://www.w3.org/2000/svg";
-const BAR_WIDTH = 220;
-const GAP = 11, TOP = 30, HEIGHT = TOP + GAP * 5 + 26, PAD = 14;
+const GAP = 11, PAD = 14;
+// 带节奏的谱：弦上方留给推弦箭头，下方留给符干
+const PLAIN = { width:220, top:30, height:30 + GAP * 5 + 26 }, FULL = { width:250, top:44, height:44 + GAP * 5 + 44 };
+const REST = { whole:"\ue4e3", half:"\ue4e4", quarter:"\ue4e5", eighth:"\ue4e6", sixteenth:"\ue4e7", thirty:"\ue4e8" };
 
 const svg = (tag, attrs, text) => {
   const el = document.createElementNS(NS, tag);
@@ -26,6 +29,9 @@ export function beatAt(beats, time) {
 }
 
 export class TabView {
+  /** 视频扒的谱没有时值，用紧凑的版式 */
+  get size() { return this.score?.rhythm ? FULL : PLAIN; }
+
   constructor(root, on) {
     this.root = root; this.on = on; this.lines = []; this.selected = null; this.bars = null;
     // 空 SVG 保持行高和滚动位置。优先填充首屏，其余行靠近视口时再创建音符。
@@ -83,18 +89,22 @@ export class TabView {
     root.addEventListener("click", (e) => {
       if (dragged && e.detail) return;
       const note = e.target.closest("[data-note]"), num = e.target.closest("[data-pick]"), bar = e.target.closest("[data-bar]");
-      if (note) { this.select(Number(note.dataset.note), note); return; }
+      if (note) { this.select(Number(note.dataset.note), note); this.on.note?.(this.selected); return; }
       this.select(null);
       if (num) this.on.pick(Number(num.dataset.pick), e.shiftKey);
       else if (bar) {
-        const box = bar.querySelector(".hit").getBoundingClientRect(), pad = (PAD + 4) * box.width / BAR_WIDTH;
+        const box = bar.querySelector(".hit").getBoundingClientRect(), pad = (PAD + 4) * box.width / this.size.width;
         const part = Math.max(0, Math.min(0.999, (e.clientX - box.left - pad) / (box.width - pad)));
-        this.on.seek(timeAt(this.score.beats, barStart(this.score, Number(bar.dataset.bar)) + part * this.score.beatsPerBar));
+        const beat = barStart(this.score, Number(bar.dataset.bar)) + part * this.score.beatsPerBar;
+        if (this.on.place) {
+          const y = this.size.top - 12 + (e.clientY - box.top) / box.height * (GAP * 5 + 24);
+          this.on.place(beat, Math.max(1, Math.min(6, Math.round((y - this.size.top) / GAP) + 1)));
+        } else this.on.seek(timeAt(this.score.beats, beat));
       }
     });
   }
 
-  layout() { return Math.max(1, Math.min(7, Math.round((this.root.clientWidth - 48) / BAR_WIDTH))); }
+  layout() { return Math.max(1, Math.min(7, Math.round((this.root.clientWidth - 48) / this.size.width))); }
 
   clear() { this.observer.disconnect(); this.activeNote = null; this.byBar = null; this.lastTime = null; this.root.replaceChildren(); this.lines = []; this.score = null; this.selected = null; }
 
@@ -116,10 +126,10 @@ export class TabView {
     }
     for (let i = 0; i < count; i++) {
       const bars = Array.from({ length: perLine }, (_, k) => this.first + i * perLine + k).filter((b) => b <= lastBar(score));
-      const key = JSON.stringify([bars, score.beatsPerBar, score.firstBeat, score.capo, score.tuning, bars.map((b) => byBar.get(b))]);
+      const key = JSON.stringify([bars, score.beatsPerBar, score.firstBeat, score.capo, score.tuning, bars.map((b) => [byBar.get(b), score.rhythm?.get(b)])]);
       if (this.lines[i]?.key === key) continue;
       const previous = this.lines[i]?.el;
-      const el = svg("svg", { viewBox: `0 0 ${BAR_WIDTH * perLine} ${HEIGHT}`, class: "line" });
+      const el = svg("svg", { viewBox: `0 0 ${this.size.width * perLine} ${this.size.height}`, class: "line" });
       this.pending.set(el, bars);
       if (previous) {
         this.observer.unobserve(previous);
@@ -130,6 +140,21 @@ export class TabView {
       else this.observer.observe(el);
     }
     if (this.lastTime != null) this.cursor(this.lastTime, false);
+    this.on.drawn?.();
+  }
+
+  /** 编辑光标：某一拍、某根弦上的小框。返回这个框，好在旁边放按钮 */
+  mark(beat, string) {
+    this.caret?.remove();
+    this.caret = null;
+    if (beat == null || !this.lines.length) return null;
+    const bar = barOf(this.score, beat), line = this.lines[Math.floor((bar - this.first) / this.perLine)];
+    if (!line) return null;
+    this.populate(line.el);
+    const x = (bar - this.first) % this.perLine * this.size.width + PAD + (beat - barStart(this.score, bar)) / this.score.beatsPerBar * (this.size.width - PAD) + 4;
+    this.caret = svg("rect", { x:x - 8, y:this.size.top + (string - 1) * GAP - 7, width:16, height:14, rx:4, class:"caret" });
+    line.el.append(this.caret);
+    return this.caret;
   }
 
   populate(el) {
@@ -137,29 +162,95 @@ export class TabView {
     if (!bars || el.parentNode !== this.root) return;
     this.pending.delete(el);
     this.observer.unobserve(el);
-    const score = this.score, byBar = this.byBar, w = BAR_WIDTH;
+    const score = this.score, byBar = this.byBar, w = this.size.width;
     for (const [i, bar] of bars.entries()) {
       const x = i * w, g = svg("g", { "data-bar": bar, class: "bar" }), at = (beat) => x + PAD + (beat - barStart(score, bar)) / score.beatsPerBar * (w - PAD) + 4;
       if (this.bars && bar >= this.bars.from && bar <= this.bars.to) g.classList.add("picked");
-      g.append(svg("rect", { x, y: TOP - 12, width: w, height: GAP * 5 + 24, class: "hit" }));
-      for (let s = 0; s < 6; s++) g.append(svg("line", { x1: x, x2: x + w, y1: TOP + s * GAP, y2: TOP + s * GAP, class: "string" }));
-      for (const at of [x + 0.5, x + w - 0.5]) g.append(svg("line", { x1: at, x2: at, y1: TOP, y2: TOP + GAP * 5, class: "wall" }));
-      for (let b = 0; b < score.beatsPerBar; b++) g.append(svg("line", { x1: at(barStart(score, bar) + b), x2: at(barStart(score, bar) + b), y1: TOP + GAP * 5 + 5, y2: TOP + GAP * 5 + 9, class: "tick" }));
+      g.append(svg("rect", { x, y: this.size.top - 12, width: w, height: GAP * 5 + 24, class: "hit" }));
+      for (let s = 0; s < 6; s++) g.append(svg("line", { x1: x, x2: x + w, y1: this.size.top + s * GAP, y2: this.size.top + s * GAP, class: "string" }));
+      for (const at of [x + 0.5, x + w - 0.5]) g.append(svg("line", { x1: at, x2: at, y1: this.size.top, y2: this.size.top + GAP * 5, class: "wall" }));
+      const marks = score.rhythm?.get(bar);
+      if (marks) this.rhythm(g, marks, at, bar);
+      else for (let b = 0; b < score.beatsPerBar; b++) g.append(svg("line", { x1: at(barStart(score, bar) + b), x2: at(barStart(score, bar) + b), y1: this.size.top + GAP * 5 + 5, y2: this.size.top + GAP * 5 + 9, class: "tick" }));
       const { notes = [], chords = [] } = byBar.get(bar) ?? {};
       for (const c of chords) g.append(svg("text", { x: at(c.beat) - 4, y: 18, class: "chord" }, c.name));
       for (const n of notes) {
-        const label = String(fretOf(score, n)), cx = at(n.beat), cy = TOP + (n.string - 1) * GAP, half = label.length * 3.6 + 2;
+        const label = n.tech?.includes("dead") ? "×" : n.tech?.includes("harmonic") ? "‹" + fretOf(score, n) + "›" : String(fretOf(score, n)), cx = at(n.beat), cy = this.size.top + (n.string - 1) * GAP, half = label.length * 3.6 + 2;
         const note = svg("g", { "data-note": n.id, class: n.sure < 0.6 ? "note unsure" : "note" });
         note.append(svg("rect", { x: cx - half, y: cy - 5.5, width: half * 2, height: 11, rx: 3 }), svg("text", { x: cx, y: cy + 4, "text-anchor": "middle" }, label));
         if (n.sure < 0.6) note.append(svg("title", {}, "Uncertain note. Check against the recording."));
         if (n.id === this.selected) { this.activeNote = note; note.classList.add("on"); }
         g.append(note);
+        if (n.bend || n.tech) this.technique(g, n, cx, cy, half, at(n.to?.beat ?? n.beat + (n.long ?? 1)), x + w);
       }
       el.append(g);
       const pick = svg("g", { "data-pick": bar, class: "pick" });
-      pick.append(svg("rect", { x, y: TOP + GAP * 5 + 10, width: 34, height: 16 }), svg("text", { x: x + 4, y: TOP + GAP * 5 + 22 }, bar), svg("title", {}, "Select bar. Shift-click to extend the selection."));
+      pick.append(...(score.rhythm ? [svg("rect", { x, y:this.size.top - 26, width:15, height:18 }), svg("text", { x:x + 1, y:this.size.top - 14 }, bar)] : [svg("rect", { x, y: this.size.height - 16, width: 34, height: 16 }), svg("text", { x: x + 4, y: this.size.height - 4 }, bar)]), svg("title", {}, "Select bar. Shift-click to extend the selection."));
       el.append(pick);
     }
+  }
+
+  /** 符干朝下：四分整根，二分半根，八分以下加符杠或符尾 */
+  rhythm(g, marks, at, bar) {
+    const from = barStart(this.score, bar), top = this.size.top + GAP * 5 + 9, foot = top + 17, x = m => at(from + m.beat * (m.scale ?? 1)), line = (x1, y1, x2, y2, cls = "stem") => g.append(svg("line", { x1, y1, x2, y2, class:cls }));
+    for (const group of beams(marks)) {
+      group.forEach((m, i) => {
+        const cx = x(m);
+        if (m.rest) {
+          g.append(svg("text", { x:cx, y:this.size.top + GAP * 2.5 + (m.shape === "whole" ? -4 : 2), "text-anchor":"middle", class:"rest" }, REST[m.shape]));
+          if (m.dot) g.append(svg("circle", { cx:cx + 8, cy:this.size.top + GAP * 2.5 - 2, r:1.4, class:"dot" }));
+          return;
+        }
+        if (m.tie) { const prior = marks[marks.indexOf(m) - 1], a = x(prior); g.append(svg("path", { d:`M${a + 2} ${foot + 4} Q${(a + cx) / 2} ${foot + 9} ${cx - 2} ${foot + 4}`, class:"arc" })); }
+        if (m.shape !== "whole") line(cx, m.shape === "half" ? top + 8 : top, cx, foot);
+        if (m.dot) g.append(svg("circle", { cx:cx + 4.5, cy:foot - (m.beams ? 9 : 2), r:1.4, class:"dot" }));
+        for (let k = 0; k < m.beams; k++) {
+          const y = foot - k * 4.5, next = group[i+1], prior = group[i-1];
+          if (group.length === 1) line(cx, y, cx + 6, y - 5, "flag");
+          else if (next?.beams > k) line(cx, y, x(next), y, "beam");
+          else if (!(prior?.beams > k)) line(cx, y, cx + (prior ? -6 : 6), y, "beam");
+        }
+      });
+    }
+    // 三连音按拍标一次
+    for (const beat of new Set(marks.filter(m => m.triplet).map(m => Math.floor(m.beat + .03)))) {
+      const inside = marks.filter(m => m.triplet && Math.floor(m.beat + .03) === beat);
+      g.append(svg("text", { x:(x(inside[0]) + x(inside.at(-1))) / 2, y:foot + 12, "text-anchor":"middle", class:"triplet" }, "3"));
+    }
+  }
+  /** 推弦、滑音、连线、揉弦。next 是同一根弦上下一个音的位置，edge 是小节右边 */
+  technique(g, n, x, y, half, next, edge) {
+    const has = t => n.tech?.includes(t), top = this.size.top, path = d => g.append(svg("path", { d, class:"tech" })), word = (at, text, row = top - 7) => g.append(svg("text", { x:at, y:row, "text-anchor":"middle", class:"tech-word" }, text));
+    const reach = Math.min(next, edge + PAD + 4);
+    let clear = x - 2;
+    if (n.bend) {
+      const tip = top - 9, right = x + half + 7;
+      path(`M${x + half} ${y} Q${right} ${y} ${right} ${tip}`);
+      g.append(svg("path", { d:`M${right - 3} ${tip + 4} L${right} ${tip - 1} L${right + 3} ${tip + 4} Z`, class:"head" }));
+      word(right, bendText(n.bend), tip - 4);
+      clear = right + 7;
+      if (has("release")) {
+        const back = Math.min(right + 13, Math.max(right + 8, reach - half - 2));
+        path(`M${right} ${tip} Q${back} ${tip} ${back} ${y - 5}`);
+        g.append(svg("path", { d:`M${back - 3} ${y - 8} L${back} ${y - 3} L${back + 3} ${y - 8} Z`, class:"head" }));
+        clear = back + 5;
+      }
+    }
+    if (n.to && has("legato")) {
+      const a = x + 2, b = reach - 2, up = y - 7;
+      path(`M${a} ${up} Q${(a + b) / 2} ${up - 6} ${b} ${up}`);
+      word((a + b) / 2, n.to.up ? "H" : "P");
+    }
+    if (n.to && has("slide")) { const d = n.to.up ? 3.5 : -3.5; path(`M${x + half + 1} ${y + d} L${Math.max(x + half + 5, reach - half - 1)} ${y - d}`); }
+    if (has("slide_in")) path(`M${x - half - 8} ${y + 4} L${x - half - 1} ${y - 1}`);
+    if (has("slide_out")) path(`M${x + half + 1} ${y - 1} L${x + half + 9} ${y + 4}`);
+    if (has("vibrato")) {
+      const wide = Math.max(12, Math.min(reach, edge) - clear - 8);
+      let d = `M${clear} ${top - 8}`;
+      for (let i = 0; i < Math.floor(wide / 6); i++) d += ` q1.5 -4 3 0 t3 0`;
+      path(d);
+    }
+    if (has("palm")) word(x + 4, "P.M.");
   }
 
   select(id, target) {
@@ -182,8 +273,8 @@ export class TabView {
     const beat = position ?? beatAt(this.score.beats, time), bar = Math.max(this.first, Math.min(lastBar(this.score), barOf(this.score, beat)));
     const line = this.lines[Math.floor((bar - this.first) / this.perLine)];
     if (!line) return;
-    this.head ??= svg("line", { class: "playhead", y1: TOP - 10, y2: TOP + GAP * 5 + 8 });
-    const w = BAR_WIDTH, part = Math.max(0, Math.min(1, (beat - barStart(this.score, bar)) / this.score.beatsPerBar));
+    this.head ??= svg("line", { class: "playhead", y1: this.size.top - 10, y2: this.size.top + GAP * 5 + 8 });
+    const w = this.size.width, part = Math.max(0, Math.min(1, (beat - barStart(this.score, bar)) / this.score.beatsPerBar));
     const x = (bar - this.first) % this.perLine * w + PAD + part * (w - PAD) + 4;
     this.head.setAttribute("transform", `translate(${x} 0)`);
     if (this.head.parentNode !== line.el) {

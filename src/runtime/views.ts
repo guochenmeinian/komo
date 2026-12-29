@@ -2,7 +2,7 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { stripContext } from "../harness/context.js";
 import { SUMMARY_HEADER } from "../harness/history.js";
-import type { Conversation } from "../memory/recall.js";
+export interface Conversation { id: string; messages: { id: string; ts: number; role: string; text: string }[] }
 import type { HistoryItem } from "./events.js";
 import type { Session, SessionStore } from "./session.js";
 
@@ -107,7 +107,9 @@ export async function searchSessions(store: SessionStore, query: string, signal?
 export function history(session: Session): HistoryItem[] {
   const out: HistoryItem[] = [];
   const results = new Map<string, { ok: boolean; output: string }>();
-  const msgs: Message[] = session.view().messages;
+  const view = session.view(), replaced = session.replacedTurns();
+  const msgs: Message[] = [...view.messages.slice(0, view.messages.length - view.kept.length),
+    ...view.kept.filter((e) => !e.turnId || !replaced.has(e.turnId)).map((e) => e.message)];
   for (const m of msgs) {
     if (m.role === "toolResult") results.set(m.toolCallId, { ok: !m.isError, output: m.content.map((c) => (c.type === "text" ? c.text : "")).join("") });
   }

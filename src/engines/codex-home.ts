@@ -12,8 +12,8 @@ const CHATS = new Set(["sessions", "archived_sessions", "sqlite", "shell_snapsho
   "session_index.jsonl", "session_index.jsonl.lock", ".sqlite-maintenance.lock"]);
 /** 你自己写给 Codex 的指令，Codex 每轮都会加上；komo 有自己的系统提示词 */
 const USER_INSTRUCTIONS = new Set(["AGENTS.md", "AGENTS.override.md"]);
-const LOCAL = new Set(["log", "memories", "memories.lock", "tmp", ".DS_Store"]);
-const apart = (name: string) => CHATS.has(name) || USER_INSTRUCTIONS.has(name) || LOCAL.has(name) || /\.sqlite(-wal|-shm|-journal)?$/.test(name);
+const LOCAL = new Set(["log", "tmp", ".DS_Store"]);
+const apart = (name: string) => CHATS.has(name) || USER_INSTRUCTIONS.has(name) || LOCAL.has(name) || name.startsWith("memories") || /\.sqlite(-wal|-shm|-journal)?$/.test(name);
 
 export function prepareCodexHome(own: string, shared = process.env.CODEX_HOME || join(homedir(), ".codex")): string {
   mkdirSync(own, { recursive: true, mode: 0o700 });
@@ -21,10 +21,10 @@ export function prepareCodexHome(own: string, shared = process.env.CODEX_HOME ||
   try { names = readdirSync(shared); } catch { return own; }
   if (resolve(own).startsWith(resolve(shared))) return own;
   const linkOf = (path: string) => { try { return readlinkSync(path); } catch { return undefined; } };
-  // 项目放在 iCloud 同步的文件夹里时，反复删了重建会让 iCloud 留下「config 2.toml」这样的副本：对的链接不动，副本清掉
+  // 项目放在 iCloud 同步的文件夹里时，反复删了重建会让 iCloud 留下「config 2.toml」这样的副本：对的链接不动，副本清掉；以前链过、现在要分开的（Codex 的记忆）也断开
   for (const name of readdirSync(own)) {
     const target = linkOf(join(own, name));
-    if (target && dirname(target) === resolve(shared) && basename(target) !== name) unlinkSync(join(own, name));
+    if (target && dirname(target) === resolve(shared) && (basename(target) !== name || apart(name))) unlinkSync(join(own, name));
   }
   for (const name of names) {
     if (apart(name)) continue;

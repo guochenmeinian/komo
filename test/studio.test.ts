@@ -121,7 +121,8 @@ test("<context> 里写着开着的歌和选中的小节；重扒要先问", asyn
   await studio.settled(id);
   assert.match(openSong(studio, "aaaaaaaa")!, /tab done$/); // 加进来就算打开了
   assert.equal(openSong(studio, "bbbbbbbb"), undefined);
-  studio.show("aaaaaaaa", id, { from: 2, to: 3 });
+  studio.show("aaaaaaaa", id, { from: 2, to: 3 }, { seconds: 3.25, rate: 0.83 });
+  assert.match(openSong(studio, "aaaaaaaa")!, /playhead 3\.25s, playback 83%/);
   assert.match(openSong(studio, "aaaaaaaa")!, new RegExp(`^open song: ${id} "in"; 120 BPM.*selected bars 2-3$`));
   studio.remove(id);
   assert.equal(openSong(studio, "aaaaaaaa"), undefined);
@@ -179,12 +180,12 @@ test("打卡跨会话恢复，重复打卡更新位置不加天，清除后不�
   const id = studio.add({ path: source }, "aaaaaaaa");
   await studio.settled(id);
   assert.throws(() => studio.practice(id, { from: 1, to: 999 }, 1, 3));
-  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2, 3));
+  assert.throws(() => studio.practice(id, { from: 1, to: 3 }, 2.01, 3));
   studio.practice(id, { from: 1, to: 3 }, 0.5, 3);
-  studio.practice(id, { from: 5, to: 6 }, 0.75, 4);
+  studio.practice(id, { from: 5, to: 6 }, 0.83, 4);
   const restored = open();
   restored.show("bbbbbbbb", id);
-  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0.75x, this week 1\/4 days/);
+  assert.match(openSong(restored, "bbbbbbbb")!, /bars 5-6, 0\.83x, this week 1\/4 days/);
   assert.match(await caller(restored, "cccccccc")("song_list"), /today logged/);
   restored.practice(id, null);
   assert.equal(open().view(id)?.practice, undefined);

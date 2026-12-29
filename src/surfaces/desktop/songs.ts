@@ -7,7 +7,9 @@ import { Studio, type Bars } from "../../music/studio.js";
 import { openSong, songTools, stopWaiting } from "../../music/tools.js";
 import type { App, AppOptions } from "../../runtime/app.js";
 
-export type SongEvent = { type: "change"; id: string } | { type: "open"; id: string; sessionId: string } | { type: "loop"; id: string; bars: Bars; sessionId: string };
+import { musicDesk, type DeskEvent } from "../../music/desk.js";
+
+export type SongEvent = DeskEvent | { type: "change"; id: string } | { type: "open"; id: string; sessionId: string } | { type: "loop"; id: string; bars: Bars; sessionId: string };
 
 const text = (value: unknown, label: string) => {
   if (typeof value !== "string" || !value.trim()) throw new Error(`缺少${label}`);
@@ -22,15 +24,17 @@ export const isVideo = (path: string) => media.VIDEO_EXTENSIONS.includes(extname
 export function openSongs(userData: string) {
   const codex = new Codex(userData);
   const studio = new Studio(join(userData, "songs"), { ask: codex.ask, media, analyze: analyzeVideo });
-  const music: AppOptions["music"] = { tools: (sessionId) => songTools({ studio, sessionId }), open: (sessionId) => openSong(studio, sessionId), heard: (sessionId) => stopWaiting(studio, sessionId) };
+  const desk = musicDesk();
+  const music: AppOptions["music"] = { tools: (sessionId) => [...songTools({ studio, sessionId }), ...desk.tools(sessionId)], open: (sessionId) => openSong(studio, sessionId), heard: (sessionId) => stopWaiting(studio, sessionId) };
   return {
-    studio, music,
+    studio, music, desk,
     on(listener: (event: SongEvent) => void) {
+      desk.connect(listener);
       studio.on("change", (id: string) => listener({ type: "change", id }));
       studio.on("open", (id: string, sessionId: string) => listener({ type: "open", id, sessionId }));
       studio.on("loop", (id: string, bars: Bars, sessionId: string) => listener({ type: "loop", id, bars, sessionId }));
     },
-    close() { studio.close(); codex.close(); },
+    close() { desk.close(); studio.close(); codex.close(); },
   };
 }
 
@@ -72,6 +76,11 @@ export function songActions(studio: Studio, app: App) {
     songRedo: (id: unknown) => studio.redo(text(id, "歌曲编号")),
     songEditNote: (id: unknown, note: unknown, change: unknown) => studio.editNote(text(id, "歌曲编号"), Number(note), change as { fret?: number; string?: number } | null),
     songUndo: (id: unknown) => studio.undoEdit(text(id, "歌曲编号")),
-    songShown: (sessionId: unknown, id: unknown, bars: unknown) => studio.show(text(sessionId, "会话编号"), id === null ? null : text(id, "歌曲编号"), barsOf(bars)),
+    songShown: (sessionId: unknown, id: unknown, bars: unknown, position?: unknown) => {
+      const { seconds, rate } = (position ?? {}) as Record<string, unknown>;
+      const playback = typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0
+        && typeof rate === "number" && rate >= 0.25 && rate <= 2 ? { seconds, rate } : undefined;
+      studio.show(text(sessionId, "会话编号"), id === null ? null : text(id, "歌曲编号"), barsOf(bars), playback);
+    },
   };
 }

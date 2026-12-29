@@ -1,13 +1,17 @@
+import { progressCard } from "./progress.js";
 import { renderSessionTools } from "./session-tools.js";
 import { chartNode, esc, fileCard, hydrate, inRoot, md, parseCsv, shown, tableOf } from "./render.js";
 import { engineLogo } from "./ai-page.js";
-import { memoryEmptyState, renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
+import { renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus, toolLabel, workspaceFile } from "./activity.js";
 import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 import { renderBrief } from "./brief.js";
 import { transition } from "./drawer.js";
 import { CONTEXT } from "./study-context.js";
 import { readable } from "./reader.js";
+import { createChatTabs } from "./chat-tabs.js";
+import { createRail } from "./rail.js";
+import { bindMusicTools } from "./music-tools.js";
 import { createSongs, isVideoLink } from "./songs.js";
 
 "use strict";
@@ -15,7 +19,7 @@ import { createSongs, isVideoLink } from "./songs.js";
 const desktop = window.komo;
 document.documentElement.dataset.shell = desktop.platform;
 const modifier = desktop.platform === "darwin" ? "⌘" : "Ctrl+";
-document.querySelectorAll("#new, #newThread").forEach((button) => { button.title = `新会话 ${modifier}N`; });
+document.querySelectorAll("#new").forEach((button) => { button.title = `新会话 ${modifier}N`; });
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -73,6 +77,8 @@ const ICONS = {
   server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
+  tuner: '<path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/>',
+  piano: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 13v7m6-7v7"/><path stroke-width="3" d="M9 5v7m6-7v7"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   play: '<path d="m7 4 12 8-12 8z"/>',
   pause: '<path d="M7 5h3v14H7zM14 5h3v14h-3z"/>',
@@ -89,6 +95,11 @@ const ICONS = {
   "server-cog": '<path d="m10.852 14.772-.383.923"/><path d="M13.148 14.772a3 3 0 1 0-2.296-5.544l-.383-.923"/><path d="m13.148 9.228.383-.923"/><path d="m13.53 15.696-.382-.924a3 3 0 1 1-2.296-5.544"/><path d="m14.772 10.852.923-.383"/><path d="m14.772 13.148.923.383"/><path d="M4.5 10H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-1.5"/><path d="M4.5 14H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1h-1.5"/><path d="M6 6h.01"/><path d="M6 18h.01"/><path d="m9.228 10.852-.923-.383"/><path d="m9.228 13.148-.923.383"/>',
   "check-circle": '<path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/>',
   loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  pen: '<path d="M4 20c1.2-3.6 2-5.4 3.2-6.6L16.6 4a2.4 2.4 0 0 1 3.4 3.4l-9.4 9.4C9.4 18 7.6 18.8 4 20Z"/><path d="m14.5 6.2 3.3 3.3"/>',
+  gem: '<path d="M8 3h7l5 6.5L12.5 21 4 10Z"/><path d="M8 3l1.5 7L12.5 21 15 10V3M4 10h5.500L15 10l5-.5"/>',
+  minus: '<path d="M5 12h14"/>',
+  split: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/>',
+  message: '<path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.6A8.4 8.4 0 1 1 21 11.5Z"/>',
 };
 function icon(name, size = 16, cls = "") {
   const ns = "http://www.w3.org/2000/svg";
@@ -116,6 +127,7 @@ let turn = null;         // 正在进行的一轮 {textNode, raw, run, started}
 let lastRun = null;      // 最近一个步骤胶囊；中间夹了文字就开新的
 const queuedBubbles = [];
 const drafts = new Map();
+const preparations = new Set();
 
 // ── 小工具 ─────────────────────────────────────────────────────
 
@@ -157,6 +169,8 @@ jump.onclick = () => {
   scroller.scrollTo({ top: scroller.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   input.focus({ preventScroll: true });
 };
+let unloaded = () => [];
+createRail({ $, el, scroller, log, older: () => unloaded(), load() { pinned = false; while ($("olderMessages")) $("olderMessages").click(); } });
 let presence = null; // "思考中"那一行，始终在最后
 let lastMessageTime = 0;
 const conversationTime = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long", hour: "2-digit", minute: "2-digit" });
@@ -202,6 +216,8 @@ function userBubble(text, queued, timestamp) {
   const [body, listed] = text.split(ATTACH_HEAD);
   const [said, selection] = body.split(CONTEXT);
   const bubble = el("div", "bubble", said);
+  row.raw = text;
+  row.firstSaid = said;
   if (selection) {
     try {
       const sources = [...new Set(JSON.parse(selection).map(x => x.source))].join("、");
@@ -252,7 +268,17 @@ function replyActions(row, text, timestamp) {
       setTimeout(() => copy.replaceChildren(icon("copy", 14)), 1500);
     } catch { toast("复制失败，请选中文字后复制"); }
   };
-  actions.append(copy, el("span", "when", timestamp ? hhmm(new Date(timestamp)) : ""));
+  const save = el("button", "icon-btn sm");
+  save.type = "button";
+  save.title = "摘录到当前笔记";
+  save.setAttribute("aria-label", save.title);
+  save.append(icon("book", 14));
+  save.onclick = () => {
+    const selection = getSelection();
+    const selected = selection?.rangeCount && row.contains(selection.getRangeAt(0).commonAncestorContainer) && selection.toString().trim();
+    songs.workspace.notes.append(selected || text);
+  };
+  actions.append(copy, save, el("span", "when", timestamp ? hhmm(new Date(timestamp)) : ""));
   row.append(actions);
 }
 
@@ -305,7 +331,7 @@ function paintRun(group) {
     : failed ? `${activity.length} 项操作 · ${failed} 项未完成` : `${activity.length} 项操作`;
   const mark = active && !awaiting ? dots() : icon(awaiting ? "shield" : failed ? "x" : "check", 13, failed ? "bad" : active ? "" : "ok");
   group._pill.replaceChildren(mark, el("span", "sum", label), icon("chevron-right", 13, "chev"));
-  if (group._live && !group._touched) openRun(group, true);
+  if (group._live && !group._touched) group.hidden = true;
 }
 
 function openRun(group, open) {
@@ -470,52 +496,55 @@ function skillNote(e) {
   row.append(look, undo);
 }
 
-function memoryNote(m) {
-  if (m.type === "added") sys("mem-add", "plusc", `${m.fact.topic ? `记到「${m.fact.topic}」` : "记住了"} ${m.fact.text}`);
-  else if (m.type === "forgot") sys("mem-forget", "minusc", `${m.reason === "superseded" ? "更新了旧记忆" : "忘掉了"} ${m.fact.text}`);
+const live = { since: 0, steps: 0, timer: null, card: null };
+function toolActivity() {
+  const running = steps.filter(s => s.running);
+  if (running.some(s => s.phase === "approval")) return setActivity("等你确认");
+  const step = running.at(-1);
+  const count = running.length > 1 ? running.length + " 项并行 · " : "";
+  setActivity(step ? count + stepPhrase(step.name, step.args) : "等待回复");
 }
-
-/**
- * 正在做事时的那一行，照 OpenMausBot 的 TurnPresence：
- *   工作中 · 0:12 · 3 步 · 搜索「admit」（流光）· 40 秒没有新动静
- * 计时每秒只改文字；当前这一步换了才换流光那段。侧栏这行的第二行也跟着显示当前这一步。
- */
-const live = { since: 0, steps: 0, lastEvent: 0, timer: null, thought: "" };
-const QUIET_MS = 30_000;
-const elapsed = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-
 function setActivity(text) {
   if (!text && !presence && $("pillWork").hidden) return;
-  if (text && presence && $("pillWork").dataset.step === text) return;
+  if (text && $("pending").querySelector(".ask-card") && text !== "正在停止") text = "等你确认";
+  if (text && presence && $("pillWork").dataset.step === text && live.cardSteps === live.steps) return;
+  live.cardSteps = live.steps;
   $("pillWork").hidden = !text;
   if (text) $("pillWork").dataset.step = text;
   else delete $("pillWork").dataset.step;
   const sub = $("sessions").querySelector(".session-entry.on .row-sub");
   const running = S?.sessions.find((x) => x.id === S.session.id)?.status === "running";
   if (sub && running && text) sub.textContent = text;
-  if (!text) { presence?.remove(); presence = null; clearInterval(live.timer); live.timer = null; return; }
-  if (!presence) {
-    presence = el("div", "presence");
-    const status = el("span", "presence-status");
-    const dot = () => el("span", "p-dot", "·");
-    status.append(el("span", "p-lead", "工作中"), dot(), el("span", "p-time"), dot(), el("span", "p-steps"), dot(), el("span", "shimmer"), dot(), el("span", "p-quiet"));
-    presence.append(el("span", "avatar sm"), status);
-    log.appendChild(presence);
-    if (!live.since) live.since = Date.now();
-    live.timer = setInterval(paintPresence, 1000);
+  if (!text) {
+    presence?.remove();
+    presence = live.card = null;
+    clearInterval(live.timer);
+    live.timer = null;
+    return;
   }
-  const phrase = presence.querySelector(".shimmer");
-  if (phrase.textContent !== text) { phrase.textContent = text; phrase.classList.add("phrase-in"); }
-  paintPresence();
-}
-function paintPresence() {
-  if (!presence) return;
-  const q = (c) => presence.querySelector(c);
-  const show = (node, text) => { node.textContent = text || ""; node.hidden = !text; node.previousElementSibling.hidden = !text; };
-  show(q(".p-time"), live.since ? elapsed(Date.now() - live.since) : "");
-  show(q(".p-steps"), live.steps ? `${live.steps} 步` : "");
-  const quiet = live.lastEvent && Date.now() - live.lastEvent > QUIET_MS;
-  show(q(".p-quiet"), quiet ? `${Math.floor((Date.now() - live.lastEvent) / 1000)} 秒没有新动静` : "");
+  if (!presence) {
+    if (!live.since) live.since = Date.now();
+    const card = live.card = progressCard({
+      el, icon, since: live.since,
+      stop: () => $("stopQuick").click(),
+      confirm: () => {
+        const card = $("pending").querySelector(".ask-card");
+        card?.scrollIntoView({block:"nearest"});
+        card?.querySelector("summary")?.focus();
+      },
+      inspect: step => {
+        follow = !step;
+        openPanel("pc");
+        select(step ? steps.indexOf(step) : steps.length - 1);
+      },
+    });
+    presence = card.root;
+    log.appendChild(presence);
+    live.timer = setInterval(() => card.tick(),1000);
+  }
+  const state = text === "等你确认" ? "approval" : text === "正在停止" ? "stopping" :
+    text === "等待回复" && !live.steps ? "wait" : "active";
+  live.card.update(text, state, live.steps > 0);
 }
 
 /** 一步工具在状态行里的说法：读 app.ts、搜索「admit」、运行 npm test… */
@@ -533,8 +562,6 @@ function stepPhrase(name, args) {
     case "bash": case "command": case "shell": return `运行 ${cut(a.command ?? a.cmd)}`;
     case "web_search": case "websearch": return `搜网页「${cut(a.query, 24)}」`;
     case "web_fetch": case "webfetch": { try { return `读网页 ${new URL(a.url).host}`; } catch { return "读网页"; } }
-    case "memory_update": return "更新记忆";
-    case "session_search": return `翻以前的对话「${cut(a.query, 20)}」`;
     case "trigger": case "check_back": case "wait_until": return "设置自动化";
     default: return `调用 ${cut(name, 30)}`;
   }
@@ -596,11 +623,12 @@ function restoreMessages() {
   log.textContent = "";
   $("pending").textContent = "";
   clearInterval(live.timer); live.timer = null;
-  presence = null; lastRun = null;
+  presence = live.card = null; live.since = live.steps = 0; lastRun = null;
   lastMessageTime = 0;
   steps.length = 0; current = -1; turn = null; queuedBubbles.length = 0;
   const history = S.history;
   let start = Math.max(0, history.length - PAGE_SIZE);
+  unloaded = () => history.slice(0, start);
   if (start) {
     const older = el("button", "btn quiet older-messages");
     older.type = "button";
@@ -654,6 +682,7 @@ function setPanel(open, remember = true) {
   if (remember && !overlay.matches && (!open || !app.classList.contains("has-song"))) store.set("panel", open ? "1" : "0");
 }
 function openPanel(tab) {
+  if (tab === "memory" && S?.hindsight) void ask("refreshHindsight").catch(() => {});
   if (narrow.matches) setSide(false);
   setPanel(true);
   switchTab(tab);
@@ -673,7 +702,6 @@ function setSide(open, remember = true) {
   $("sideToggle").title = open ? "收起侧栏" : "展开侧栏";
   $("sideToggle").setAttribute("aria-label", $("sideToggle").title);
   $("sideToggle").setAttribute("aria-expanded", open);
-  $("sidebarLabel").textContent = $("sideToggle").title;
 }
 function restoreSide() {
   const covered = app.classList.contains("has-song") && innerWidth < 1200;
@@ -753,6 +781,9 @@ function select(i) {
 function renderComputerPreview() {
   const last = steps.at(-1);
   const output = $("computerOutput");
+  output.closest(".computer-preview").hidden = !last;
+  $("activityTitle").textContent = last ? "最近操作" : "本次对话还没有调用工具";
+  document.querySelector(".computer-action").hidden = !last;
   $("computerStep").textContent = last ? toolLabel(last.name, last.args) : "等待工具运行";
   $("computerStepState").textContent = last ? stepStatus(last) : "";
   output.hidden = !last;
@@ -871,7 +902,7 @@ $("previewClose").onclick = () => {
   void loadFiles();
 };
 
-const panelTitles = { home: "Komo 的电脑", pc: "工具记录", tasks: "自动化", memory: "记忆", files: "工作区文件", tools: "应用与工具" };
+const panelTitles = { home: "会话活动", pc: "工具记录", tasks: "自动化", memory: "记忆", files: "工作区文件", tools: "应用与工具" };
 let tabNow = "home";
 function switchTab(name) {
   tabNow = name;
@@ -900,6 +931,23 @@ $("renameSession").onclick = () => {
   $("renameInput").value = renameTarget.title || "";
   $("renameDialog").showModal();
   $("renameInput").select();
+};
+$("pillThread").ondblclick = () => {
+  renameTarget = S.sessions.find(s => s.id === S.session.id);
+  if (renameTarget) $("renameSession").click();
+};
+$("renameByAi").onclick = () => { $("renameSession").click(); $("suggestName").click(); };
+$("suggestName").onclick = async () => {
+  const target = renameTarget, button = $("suggestName"), label = button.querySelector("span");
+  button.disabled = true;
+  label.textContent = "起名中…";
+  try {
+    const name = await ask("suggestTitle", target.id);
+    // 等的时候可能已经关掉，或换成给另一段对话改名
+    if ($("renameDialog").open && renameTarget === target) { $("renameInput").value = name; $("renameInput").select(); }
+  } catch (error) { toast(error.message); }
+  button.disabled = false;
+  label.textContent = "AI 起名";
 };
 $("cancelRename").onclick = () => $("renameDialog").close();
 $("renameForm").onsubmit = async event => {
@@ -948,7 +996,8 @@ function renderSessions() {
     if (s.status !== "idle") b.append(el("span", `row-dot ${s.status}`));
     b.onclick = () => {
       showConversation();
-      if (!on) command("openSession", s.id).catch(() => {});
+      if (on) songs.workspace.home();
+      else command("openSession", s.id).catch(() => {});
     };
     const remove = el("button", "session-trash");
     remove.type = "button";
@@ -960,6 +1009,7 @@ function renderSessions() {
       remove.disabled = true;
       try {
         await command("trashSession", s.id);
+        chatTabs.forget(s.id);
         if (search.value.trim()) filterSidebar();
         toast(`已删除「${(s.title || "新会话").slice(0, 24)}」`, { label: "撤销", run: () => command("restoreSession", s.id).catch(() => {}) });
       } catch {}
@@ -1010,11 +1060,21 @@ function currentModelInfo() {
   const id = S.engineChoice?.model;
   return list.find((m) => (id ? m.id === id : m.isDefault)) ?? null;
 }
+/** 换 AI 要从新对话开始 */
+async function startWith(engine) {
+  try {
+    const id = await command("newSession");
+    await command("setEngine", engine.id, id);
+    showConversation();
+    input.focus();
+    toast(`已用 ${engine.label} 开了新对话`);
+  } catch {}
+}
 function renderModelMenu() {
   const menu = $("modelMenu");
   menu.replaceChildren();
   const current = S.engines.find((engine) => engine.id === S.engine);
-  const locked = S.busy || S.queued.length > 0;
+  const locked = S.busy || S.queued.length > 0, started = S.session.messages > 0;
   if (modelPage === "main") {
     const pi = S.driver === "pi";
     const meta = el("span", `mm-meta${current && needsUser(current) ? " warn" : ""}`, current && needsUser(current) ? engineMeta(current) : "");
@@ -1050,20 +1110,22 @@ function renderModelMenu() {
       const on = engine.id === S.engine;
       const text = el("span", "mm-text");
       text.append(el("span", "mm-name", engine.label), el("span", `mm-sub${needsUser(engine) ? " warn" : ""}`, engineMeta(engine)));
-      const end = on ? icon("check", 15, "mm-tick") : needsUser(engine) ? icon("chevron-right", 14, "mm-chev") : el("span", "mm-gap");
+      const end = on ? icon("check", 15, "mm-tick") : started && !needsUser(engine) ? el("span", "mm-new", "新对话") : needsUser(engine) ? icon("chevron-right", 14, "mm-chev") : el("span", "mm-gap");
       const r = menuRow(on ? "on" : "", [engineMark(engine), text, end], () => {
         if (on) { closeMenus(); return; }
         if (needsUser(engine)) { setupFor = engine.id; modelPage = "setup"; renderModelMenu(); return; }
+        if (started) { closeMenus(); void startWith(engine); return; }
         if (locked) return;
         closeMenus();
         command("setEngine", engine.id, S.session.id).then(() => toast(`当前会话改用 ${engine.label}`)).catch(() => {});
       });
       r.setAttribute("role", "menuitemradio");
       r.setAttribute("aria-checked", String(on));
-      if (!on && !needsUser(engine) && locked) { r.disabled = true; r.title = "回复结束后可切换账户"; }
+      if (!on && !needsUser(engine) && locked && !started) { r.disabled = true; r.title = "回复结束后可切换账户"; }
       menu.append(r);
     }
-    if (locked) menu.append(el("div", "mm-hint", "回复结束后可切换账户"));
+    if (started) menu.append(el("div", "mm-hint", "对话开始后 AI 不能换，选别的会新开一个对话"));
+    else if (locked) menu.append(el("div", "mm-hint", "回复结束后可切换账户"));
     menu.append(el("div", "mm-sep"));
     menu.append(menuRow("foot", [icon("settings", 15, "mm-gear"), el("span", null, "管理 AI 账户"), icon("chevron-right", 14, "mm-chev")], () => { closeMenus(); settings.open("ai"); }));
   } else if (modelPage === "models") {
@@ -1178,7 +1240,7 @@ function setupPane(engine, compact = false) {
   }
   if (!compact && engine.state !== "checking") {
     const other = S.engines.find((e) => e.available && e.id !== engine.id);
-    if (other) actions.prepend(btn(`改用 ${other.label}`, "quiet", () => command("setEngine", other.id, S.session.id).catch(() => {})));
+    if (other) actions.prepend(S.session.messages ? btn(`用 ${other.label} 开新对话`, "quiet", () => startWith(other)) : btn(`改用 ${other.label}`, "quiet", () => command("setEngine", other.id, S.session.id).catch(() => {})));
   }
   pane.append(actions);
   return pane;
@@ -1195,14 +1257,15 @@ function changedPanel(name, data) {
 function renderSide() {
   const current = S.engines.find((engine) => engine.id === S.engine);
   $("model").textContent = S.driver === "pi" ? S.model : current?.label ?? "已移除的 AI";
-  $("model").title = `${current?.label ?? S.engine} · ${S.model}`;
+  $("modelButton").title = `${current?.label ?? S.engine} · ${S.model}`;
+  $("modelButton").setAttribute("aria-label", `AI 和模型：${$("modelButton").title}`);
   $("modelButton").querySelector(".model-mark").className = `model-mark ${S.driver}`;
   $("modelDot").hidden = !current || !needsUser(current);
   if (!$("modelMenu").hidden) renderModelMenu();
   const cur = S.sessions.find((s) => s.id === S.session.id);
   const title = $("pillThread");
   title.textContent = cur?.title || "Komo";
-  title.title = title.textContent;
+  title.title = cur ? title.textContent + "\n点一下切换对话，双击重命名" : "点一下切换对话";
   $("sessionId").hidden = !S.session.id;
   if (!cur) delete title.closest(".head-title").querySelector(".avatar").dataset.tone;
   if (changedPanel("sessions", [S.session.id, S.sessions])) renderSessions();
@@ -1236,19 +1299,9 @@ function renderSide() {
   $("workspaceName").textContent = /[\\/]workspaces[\\/][a-f0-9]{8}$/.test(S.root) ? "会话文件夹" : S.root.split(/[\\/]/).filter(Boolean).at(-1) || S.root;
   $("workspaceButton").title = S.root;
   $("workspaceButton").onclick = () => { closeMenus(); command("chooseWorkspace", S.session.id, false).catch(() => {}); };
-  const meta = $("meta");
-  meta.textContent = `上下文 ${fmtTokens(S.session.context)} / ${fmtTokens(S.session.contextLimit)}${S.session.compacted ? " · 已折叠" : ""} · `;
-  const folder = el("button", "meta-folder");
-  folder.type = "button";
-  folder.append(icon("folder", 12), el("span", null, S.root.split(/[\\/]/).at(-1)));
-  folder.title = `工作目录：${S.root}\n点一下换一个文件夹`;
-  folder.onclick = () => command("chooseWorkspace", S.session.id, false).catch(() => {});
-  meta.append(folder);
   const sid = $("sessionId"), key = `${S.channel}:${S.session.id}`;
   if (sid.dataset.copied !== key) sid.textContent = S.session.id;
   sid.title = `会话编号 ${S.session.id}\nLangfuse 里的 session：${key}\n点一下复制会话编号`;
-  $("copySession").querySelector("span").textContent = "复制会话 ID · " + S.session.id;
-  $("copySession").onclick = () => { closeMenus(); sid.click(); };
   sid.onclick = () => navigator.clipboard.writeText(S.session.id).then(() => {
     toast("已复制会话 ID");
     if (key !== S.channel + ":" + S.session.id) return;
@@ -1266,12 +1319,12 @@ function renderSide() {
   if (briefChanged) renderBrief($("brief"), S.brief, { el, icon, stamp, call: command, draft: fillInput, openSettings: () => settings.open("brief"), toast });
   if (changedPanel("plan", [S.tasks, S.brief?.enabled]) || briefChanged) songs.updatePlan(S.tasks, S.brief?.enabled);
   $("skillCount").textContent = S.skills.list.length || "";
-  if (settings.isOpen && changedPanel("settings", [S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id])) settings.render();
+  if (settings.isOpen && changedPanel("settings", [S.profile,S.memory,S.memoryProvider,S.hindsight,S.brief, S.skills, S.engine, S.engines, S.mcp, S.root, S.session.id])) settings.render();
   if (!settings.isOpen) panelKeys.delete("settings");
   const nextTask = S.tasks.filter((t) => t.enabled && t.next).reduce((next, task) => !next || task.next < next.next ? task : next, null);
   $("computerNextTask").textContent = nextTask ? `${stamp(nextTask.next)} · ${nextTask.name}` : "暂无自动化";
   if (changedPanel("tasks", [S.tasks, S.waits])) drawTasks();
-  if (changedPanel("memory", [S.memory, S.memoryStatus])) drawMemory();
+  if (changedPanel("memory", [S.memory, S.hindsight])) drawMemory();
   if (changedPanel("tools", [S.session.id, S.sessionTools])) drawTools();
 }
 
@@ -1302,11 +1355,14 @@ function drawTasks() {
 function drawMemory() {
   const mem = $("memory");
   mem.textContent = "";
-  if (!S.memory.length) emptyPane(mem, ...memoryEmptyState(S.memoryStatus));
+  const manage = el("button","item","个人资料与记忆  ↗");
+  manage.onclick = () => settings.open("personal");
+  mem.append(manage);
+  if (!S.memory.length) emptyPane(mem, "暂无记忆", S.hindsight || "记忆已关闭");
   for (const f of S.memory) {
     const row = el("div", "item");
     const g = el("div", "grow");
-    g.append(el("div", null, f.text), el("div", "sub", [f.topic, f.date, f.until && `${f.until} 后失效`].filter(Boolean).join(" · ")));
+    g.append(el("div", null, f.text), el("div", "sub", [f.topic, f.date].filter(Boolean).join(" · ")));
     row.append(icon("brain", 16, "lead"), g);
     mem.appendChild(row);
   }
@@ -1325,7 +1381,7 @@ function renderBusy() {
   input.disabled = !available;
   syncSend();
   for (const starter of $("starters").children) starter.disabled = !available;
-  input.placeholder = available ? songs.workspace.hasScreenshot() ? "关于这张截图…" : app.classList.contains("has-doc") ? "关于这份资料…" : app.classList.contains("has-song") ? "关于这首曲子…" : "发消息或粘贴链接…" : "先把 AI 接上";
+  input.placeholder = available ? songs.workspace.hasScreenshot() ? "关于这张截图…" : app.classList.contains("has-doc") ? "关于这份资料…" : app.classList.contains("has-song") ? "关于这首曲子…" : "发消息、粘贴链接或 @ 引用…" : "先把 AI 接上";
   const key = available ? "" : `${engine?.id}:${engine?.state}:${!!engine?.signIn}`;
   if (key !== setupShown) {
     setupShown = key;
@@ -1338,9 +1394,6 @@ function renderBusy() {
   send.title = queued ? "排队发送" : S.busy ? "补充消息，无法插话时排队" : "发送（Enter）";
   send.setAttribute("aria-label", send.title);
   $("stopQuick").hidden = !S.busy;
-  $("compact").disabled = S.workerBusy;
-  $("compact").hidden = S.driver !== "pi";
-  $("stopTurn").hidden = !S.busy;
   $("modeControl").hidden = S.driver !== "pi";
 }
 
@@ -1348,8 +1401,22 @@ function renderBusy() {
 
 function onSnapshot(snap) {
   const switched = sessionShown !== snap.session.id;
+  // 离开一段什么都没有的新对话，就不留空标签
+  const blank = switched && sessionShown && S && !S.session.messages && !S.busy && !S.queued.length && !input.value.trim()
+    && !attachments.get(sessionShown)?.length && !songs.workspace.peek(sessionShown).length && sessionShown;
+  $("preparing").hidden = !preparations.has(snap.session.id);
   if (switched && sessionShown) drafts.set(sessionShown, input.value);
   S = snap;
+  chatTabs.update(snap.session.id, [...matches, ...snap.sessions]);
+  if (blank) chatTabs.forget(blank);
+  const launch = $("launch");
+  if (launch) {
+    launch.remove();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      app.animate([{opacity:.55},{opacity:1}], {duration:210,easing:"ease-out"});
+    }
+  }
+  $("profileHint").hidden = !S.profile || Object.values(S.profile).some(v => String(v || "").trim()) || !!localStorage.getItem("komo.profileDismissed");
   renderSide();
   if (switched) {
     if (sessionShown) { closeMenus(); setPanel(false, false); }
@@ -1361,7 +1428,10 @@ function onSnapshot(snap) {
     grow();
   }
   renderQueue();
-  if (!S.busy) setActivity(null);
+  if (!S.busy) {
+    for (const group of log.querySelectorAll(".run[hidden]")) group.hidden = false;
+    setActivity(null);
+  }
 }
 
 function renderQueue() {
@@ -1369,6 +1439,18 @@ function renderQueue() {
     state: S, log, rows: queuedBubbles, el, append, userBubble,
     open: (id) => command("openSession", id),
     cancel: (sendId, sessionId) => command("cancelSend", sendId, sessionId),
+    retry: async (turnId, sessionId) => {
+      const said = S.reviews.find(r => r.turnId === turnId)?.text;
+      await command("retry", turnId, sessionId);
+      if (sessionId !== S.session.id) return;
+      // 重试会重新显示这条提问，旧的那一轮收掉
+      let row = [...log.querySelectorAll(".msg.me:not(.queued)")].findLast(r => r.raw === said && !r.dataset.send);
+      while (row) {
+        const next = row.nextElementSibling;
+        row.remove();
+        row = next && !next.matches(".msg.me, .turn-review, .presence, .conversation-time") ? next : null;
+      }
+    },
     review: (turnId, sessionId) => command("review", turnId, sessionId),
     draft: (text) => { input.value = [input.value, text].filter(Boolean).join("\n"); grow(); input.focus(); },
   });
@@ -1396,16 +1478,18 @@ let paintPending = false;
 function paintText() {
   if (paintPending) return;
   paintPending = true;
-  requestAnimationFrame(() => {
+  const owner = turn;
+  const draw = () => requestAnimationFrame(() => {
     paintPending = false;
+    if (owner !== turn) { if (turn?.textNode) paintText(); return; }
     if (!turn || !turn.textNode) return;
     renderStreamText();
   });
+  if (owner.raw.length > 2500) setTimeout(draw, 65); else draw();
 }
 
 function onEvent(e, replay = false) {
   if (!replay && e.sessionId !== S?.session.id) return;
-  if (!replay) live.lastEvent = Date.now();
   switch (e.type) {
     case "input": {
       // 发送时先显示排队状态；收件箱取出消息时解除标记。
@@ -1415,15 +1499,13 @@ function onEvent(e, replay = false) {
       if (e.merged > 1) sys("", "merge", `合并了排队的 ${e.merged} 条消息，作为一轮处理`);
       return;
     }
-    case "thinking": {
-      live.thought = (live.thought + e.delta).slice(-512);
-      const heads = [...live.thought.matchAll(/\*\*([^*\n]{2,60})\*\*/g)];
-      const line = heads.length ? heads.at(-1)[1] : live.thought.split(/\n/).filter(Boolean).at(-1) ?? "";
-      if (line) setActivity(`思考 · ${line.trim().slice(0, 48)}`);
+    case "thinking":
+      if (steps.some(s => s.running)) toolActivity();
+      else if (e.delta) setActivity("正在思考");
       return;
-    }
     case "turn_start":
-      live.since = Date.now(); live.steps = 0; live.thought = "";
+
+      live.since = Date.now(); live.steps = 0;
       if (e.kind === "task" && e.due) {
         sys("task", "zap", `${e.due.task.id.startsWith("w") ? "等待" : "自动化"} ${e.due.task.id} · ${e.due.task.name ?? e.due.task.prompt}${e.due.late >= 2 ? ` · 晚了 ${e.due.late} 分钟` : ""}`);
       } else if (e.kind === "task" && e.note) sys("task", "zap", `${e.note} · ${e.user.split("\n")[1] ?? e.user}`.slice(0, 200));
@@ -1435,16 +1517,16 @@ function onEvent(e, replay = false) {
       if (!turn) turn = { textNode: null, raw: "" };
       ensureTurnText();
       turn.raw = (e.replace ? "" : turn.raw) + e.delta;
-      setActivity(null);
+      if (steps.some(s => s.running)) toolActivity();
+      else setActivity(null);
       paintText();
       return;
     case "tool_start": {
       closeText();
-      live.thought = "";
-      const s = { id: e.id, name: e.name, args: e.args, ok: true, output: "", running: true, phase: "preparing" };
+      const s = { startedAt: replay ? null : Date.now(), id: e.id, name: e.name, args: e.args, ok: true, output: "", running: true, phase: "preparing" };
       steps.push(s); toolNode(s, true);
       live.steps++;
-      setActivity(stepPhrase(e.name, e.args));
+      toolActivity();
       if (follow) select(steps.length - 1); else select(current);
       return;
     }
@@ -1453,6 +1535,7 @@ function onEvent(e, replay = false) {
       if (step) {
         step.phase = "running";
         paintTool(step);
+        toolActivity();
         if (steps[current] === step) select(current);
       }
       return;
@@ -1463,14 +1546,15 @@ function onEvent(e, replay = false) {
       Object.assign(s, { ok: e.ok, output: e.output, running: false });
       paintTool(s);
       showFile(s);
+      live.card?.add(s, stepPhrase(s.name, s.args));
       if (steps[current] === s) select(current); else $("screen").querySelector(".live-dot").hidden = !steps.some((x) => x.running);
-      setActivity("等待回复");
+      toolActivity();
       const f = fileOf(s.args);
       if (f && !replay && tabNow === "files") { loadFiles(); if (previewing === f) preview(f); }
       return;
     }
     case "approval": {
-      if (!replay) songs.drawer.show(true, false);
+      if (!replay) { songs.workspace.notes.close(); songs.drawer.show(true, false); }
       closeText();
       const card = approvalCard(e);
       if (card._step) {
@@ -1481,9 +1565,14 @@ function onEvent(e, replay = false) {
       setActivity("等你确认");
       return;
     }
-    case "approval_done": approvalDone(e.id, e.answer); setActivity("等待回复"); return;
+    case "approval_done": approvalDone(e.id, e.answer); toolActivity(); return;
     case "turn_end":
-      for (const group of log.querySelectorAll(".run")) if (group._live && !group._touched) { group._live = false; openRun(group, false); }
+      for (const step of steps.filter(s => s.running)) {
+        Object.assign(step, {running:false, ok:false, phase:"ended", output:e.error || "执行已结束，未收到结果"});
+        paintTool(step);
+      }
+      $("screen").querySelector(".live-dot").hidden = true;
+      for (const group of log.querySelectorAll(".run")) if (group._live && !group._touched) { group._live = false; group.hidden = false; openRun(group, false); }
       closeText();
       setActivity(null);
       live.since = 0; live.steps = 0;
@@ -1493,12 +1582,8 @@ function onEvent(e, replay = false) {
       turn = null;
       return;
     case "compact":
-      if (e.force || e.result.status === "done" || e.result.reason !== "under threshold") {
-        const r = e.result;
-        sys("", "fold", r.status === "done" ? `折叠了 ${r.summarized} 条消息，保留 ${r.kept} 条原文 · ${fmtTokens(r.tokensBefore)} → ${fmtTokens(r.tokensAfter)}` : `没折叠：${r.reason}`);
-      }
+      if (e.result.status === "done") sys("", "fold", "已自动压缩较早的对话");
       return;
-    case "memory": memoryNote(e.event); return;
     case "skill": skillNote(e); return;
     case "error": sys("err", "alert", e.message); return;
   }
@@ -1528,6 +1613,7 @@ $("composer").addEventListener("submit", async (e) => {
   const typed = input.value.trim();
   if ((!typed && !files.length && !songs.workspace.hasScreenshot()) || !S || input.disabled) return;
   const sessionId = S.session.id;
+  if (preparations.has(sessionId)) return toast("正在准备上一条消息");
   let refs;
   try { refs = typed.startsWith("/") || isVideoLink(typed) ? [] : songs.workspace.capture(); }
   catch (error) { toast(error.message); return; }
@@ -1537,11 +1623,16 @@ $("composer").addEventListener("submit", async (e) => {
   input.value = ""; grow();
   // 几个和命令行一样的斜杠命令
   if (typed === "/new") return command("newSession").catch(() => {});
-  if (typed === "/compact") return command("compact", S.session.id).catch(() => {});
   if (typed.startsWith("/mode ")) return command("setMode", typed.slice(6).trim(), S.session.id).catch(() => {});
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
   if (isVideoLink(typed)) songs.link(typed, sessionId).catch((error) => toast(error.message));
   try {
+    if (refs.length) {
+      preparations.add(sessionId);
+      $("preparing").hidden = S.session.id !== sessionId;
+      $("preparing").textContent = refs.some(r => r.pages) ? "正在渲染谱面…" : "正在整理引用…";
+    }
+    if (songs.workspace.active()?.song) await songs.report();
     const context = await songs.workspace.prepare(refs, sessionId, typed);
     const paths = [...context.files, ...files.map(f => f.path)];
     const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
@@ -1560,6 +1651,9 @@ $("composer").addEventListener("submit", async (e) => {
       input.value = original;
       grow();
     }
+  } finally {
+    preparations.delete(sessionId);
+    $("preparing").hidden = !preparations.has(S.session.id);
   }
 });
 
@@ -1607,12 +1701,58 @@ function toggleMenu(id, button) {
   menu.hidden = !open;
   button.setAttribute("aria-expanded", open);
 }
-$("more").onclick = (e) => { e.stopPropagation(); toggleMenu("moreMenu", e.currentTarget); };
 $("modelButton").onclick = (e) => {
   e.stopPropagation();
   modelPage = "main";
   if ($("modelMenu").hidden && S) renderModelMenu();
   toggleMenu("modelMenu", e.currentTarget);
+};
+/** 分屏里换对话，保留旁边的资料。草稿仍属于原对话。 */
+async function pickSession(id) {
+  closeMenus();
+  const from = S.session.id;
+  if (id === from) return;
+  try {
+    await songs.workspace.converse(id);
+    input.focus();
+  } catch (error) { toast(error.message); }
+}
+function renderSessionPicker() {
+  const menu = $("sessionPicker"), query = el("input", "pick-search"), list = el("div", "pick-list");
+  query.type = "search";
+  query.placeholder = "搜索对话";
+  query.setAttribute("aria-label", "搜索对话");
+  const draw = () => {
+    const q = query.value.trim().toLowerCase();
+    const shown = S.sessions.filter(s => !q || (s.title || "").toLowerCase().includes(q) || s.id.includes(q));
+    list.replaceChildren(...shown.map(s => {
+      const on = s.id === S.session.id;
+      const row = menuRow("", [el("span", "pick-name", s.title || "新会话"),
+        on ? icon("check", 14, "mm-tick") : el("span", "menu-n", sessionStatus[s.status] || stamp(s.mtime).split(" ").at(-1))], () => void pickSession(s.id));
+      row.title = [s.title, s.excerpt].filter(Boolean).join("\n");
+      if (on) row.setAttribute("aria-current", "true");
+      return row;
+    }));
+    if (!shown.length) list.append(el("div", "mention-none", q ? "没有找到" : "还没有别的对话"));
+  };
+  query.oninput = draw;
+  menu.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === "Enter" && event.target === query) { event.preventDefault(); list.querySelector("button")?.click(); return; }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    const items = [query, ...menu.querySelectorAll("button")];
+    items[(items.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+  };
+  draw();
+  menu.replaceChildren(query, menuRow("", [icon("square-pen", 15), el("span", null, "新对话")], () => void pickSession()), el("div", "menu-sep"), list);
+}
+$("sessionPick").onclick = $("pillThread").onclick = (e) => {
+  e.stopPropagation();
+  if (!S) return;
+  if ($("sessionPicker").hidden) renderSessionPicker();
+  toggleMenu("sessionPicker", $("sessionPick"));
+  $("sessionPicker").querySelector("input")?.focus();
 };
 $("sessionTools").onclick = () => { closeMenus(); openPanel("tools"); };
 $("modeBtn").onclick = (e) => { e.stopPropagation(); toggleMenu("modeMenu", e.currentTarget); };
@@ -1626,10 +1766,17 @@ const newSession = async () => {
     input.focus();
   } catch {}
 };
-$("new").onclick = newSession;
-$("newThread").onclick = () => { closeMenus(); void newSession(); };
-$("stopQuick").onclick = $("stopTurn").onclick = () => { closeMenus(); if (S) command("stop", S.session.id, S.activeTurnId).catch(() => {}); };
-$("compact").onclick = () => { closeMenus(); void command("compact", S.session.id).catch(() => {}); };
+$("new").onclick = $("tabAdd").onclick = newSession;
+$("stopQuick").onclick = async () => {
+  closeMenus();
+  if (!S?.busy || $("stopQuick").disabled) return;
+  const id = S.session.id;
+  $("stopQuick").disabled = true;
+  setActivity("正在停止");
+  try { await command("stop", id, S.activeTurnId); }
+  catch { if (id === S.session.id && S.busy) toolActivity(); }
+  finally { $("stopQuick").disabled = false; }
+};
 let notifications = false;
 async function setNotifications(enabled) {
   notifications = await command("setNotifications", enabled);
@@ -1644,17 +1791,29 @@ function toggleComputer(event) {
   if (!app.classList.contains("panel-closed")) return closePanel();
   panelOpener = event.currentTarget;
   openPanel("home");
-  document.querySelector(".computer-action").focus();
+  renderComputerPreview();
+  document.querySelector(steps.length ? ".computer-action" : ".computer-link").focus();
 }
 $("screen").onclick = toggleComputer;
+$("profileOpen").onclick = () => settings.open("personal");
+$("profileDismiss").onclick = () => {
+  localStorage.setItem("komo.profileDismissed","1");
+  $("profileHint").hidden = true;
+};
+$("homeNotes").onclick = () => songs.workspace.notes.toggle();
+$("mentionBtn").onclick = () => {
+  input.focus();
+  input.setRangeText("@", input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input"));
+};
 $("panelClose").onclick = closePanel;
 $("panelBack").onclick = () => {
   switchTab("home");
-  document.querySelector(".computer-action").focus();
+  renderComputerPreview();
+  document.querySelector(steps.length ? ".computer-action" : ".computer-link").focus();
 };
 $("libraryToggle").onclick = () => transition(() => $("sideToggle").click());
 $("sideToggle").onclick = () => setSide(app.classList.contains("side-closed"));
-$("toggleSidebar").onclick = () => { closeMenus(); setSide(app.classList.contains("side-closed")); $("more").focus(); };
 const search = $("search");
 let matches = [], searchState = "", searchTimer, generation = 0;
 function filterSidebar() {
@@ -1720,6 +1879,12 @@ document.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key === ",") { e.preventDefault(); settings.isOpen ? settings.close() : settings.open(); return; }
   if (settings.isOpen) return;
+  if (e.isComposing || (e.key === "Escape" && document.querySelector(":popover-open"))) return;
+  if (!$("notesPane").hidden && (e.key === "Escape" || (mod && (e.key.toLowerCase() === "w" || (e.key.toLowerCase() === "e" && !app.classList.contains("has-song")))))) {
+    e.preventDefault();
+    songs.workspace.notes.close();
+    return;
+  }
   if (mod && e.shiftKey && e.code === "KeyS") { e.preventDefault(); $("captureArea").click(); return; }
   if (!$("panel").hidden && (e.key === "Escape" || (mod && ["w","e"].includes(e.key.toLowerCase())))) {
     e.preventDefault();
@@ -1730,8 +1895,13 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "e" && app.classList.contains("has-song")) {
     e.preventDefault(); songs.drawer.toggle(); return;
   }
+  if (mod && e.shiftKey && e.code === "KeyT") { e.preventDefault(); void songs.workspace.reopen(); return; }
   if (mod && ["o","t"].includes(e.key.toLowerCase())) { e.preventDefault(); $("openStudy").click(); }
-  else if (mod && e.key.toLowerCase() === "w" && songs.workspace.active()) { e.preventDefault(); songs.workspace.close(); }
+  else if (mod && e.key.toLowerCase() === "w") {
+    e.preventDefault();
+    if (songs.workspace.active()) songs.workspace.close();
+    else void chatTabs.close();
+  }
   else if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); newSession(); }
   else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setSide(true); $("search").focus(); }
   else if (mod && e.key === "\\") { e.preventDefault(); setSide(app.classList.contains("side-closed")); }
@@ -1783,6 +1953,7 @@ let setupShown = null;
 const settings = createSettings({
   desktop, icon, el, toast, platform: desktop.platform,
   snapshot: () => S, stamp, draft: fillInput,
+  openSource: id => { showConversation(); command("openSession",id).catch(() => {}); },
   hydrate: hydrateIcons,
   appearance: { get: () => store.get("skin", "daylight"), set: setAppearance },
   notifications: { get: () => notifications, set: (on) => setNotifications(on).catch(() => {}) },
@@ -1808,7 +1979,22 @@ function renderAttachments() {
     const chip = el("span", "attach-chip");
     const x = el("button", "attach-x"); x.type = "button"; x.title = "移除"; x.setAttribute("aria-label", `移除 ${f.name}`); x.append(icon("x", 12));
     x.onclick = () => { attachments.set(S.session.id, files.filter((g) => g !== f)); renderAttachments(); };
-    chip.append(icon("file", 14), el("span", "attach-name", f.name), el("span", "attach-size", kb(f.size)), x);
+    chip.append(icon("file", 14), el("span", "attach-name", f.name), el("span", "attach-size", kb(f.size)));
+    if (S.session.messages) {
+      const move = el("button", "attach-x"); move.type = "button"; move.title = "用它开新对话"; move.setAttribute("aria-label", `用 ${f.name} 开新对话`); move.append(icon("square-pen", 12));
+      move.onclick = async () => {
+        const from = S.session.id;
+        try {
+          const id = await songs.workspace.room(true);
+          attachments.set(from, (attachments.get(from) ?? []).filter((g) => g !== f));
+          attachments.set(id, [f]);
+          renderAttachments();
+          input.focus();
+        } catch (error) { toast(error.message); }
+      };
+      chip.append(move);
+    }
+    chip.append(x);
     list.append(chip);
   }
 }
@@ -1827,14 +2013,25 @@ function addAttachments(added, id, action) {
 }
 $("homeScore").onclick = () => $("openStudy").click();
 $("homeVideo").onclick = () => $("addSong").click();
-$("openStudy").onclick = () => attach("chooseStudy");
+$("openStudy").onclick = async () => { try { await bring(await command("chooseStudy")); } catch {} };
+/** 打开资料：当前对话还空着就用它，否则新开一个 */
+async function bring(paths) {
+  if (!paths.length) return;
+  await songs.workspace.room();
+  showConversation();
+  attach("attach", paths);
+}
 $("addSong").onclick = () => attach("chooseVideo");
 $("attachBtn").onclick = () => attach("chooseFiles");
 app.addEventListener("dragover", e => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
 app.addEventListener("drop", e => {
   if (e.defaultPrevented) return;
   const paths = [...e.dataTransfer.files].map(f => desktop.pathForFile(f)).filter(Boolean);
-  if (paths.length) { e.preventDefault(); attach("attach", paths); }
+  if (!paths.length) return;
+  e.preventDefault();
+  // 拖到输入框是附加到这段对话，拖到别处是打开资料
+  if (!e.target.closest("#dock") && paths.some(readable)) bring(paths).catch(error => toast(error.message));
+  else attach("attach", paths);
 });
 const dock = $("dock");
 dock.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); dock.classList.add("dropping"); } });
@@ -1885,7 +2082,7 @@ function renderContextPanel() {
   const bar = el("div", "ctx-bar");
   for (const p of c.parts) if (p.tokens > 0) { const seg = el("span"); seg.style.width = pct(p.tokens); seg.style.background = CTX_PARTS[p.id]; bar.append(seg); }
   const mark = el("span", "ctx-mark"); mark.style.left = pct(c.compactAt); mark.title = `到 ${fmtTokens(c.compactAt)} 自动压缩`; bar.append(mark);
-  panel.append(head, bar, el("div", "ctx-note", `用到 ${fmtTokens(c.compactAt)} 时会自动压缩：较早的消息由模型写成一段摘要，替换掉原文，最近的几轮保留原样。这样对话能一直聊下去，代价是早期细节只剩摘要。${c.compacted ? "这个会话已经压缩过。" : ""}`));
+  panel.append(head, bar, el("div", "ctx-note", `用到 ${fmtTokens(c.compactAt)} 时会自动压缩较早的消息，保留最近几轮原文。${c.compacted ? "本次对话已压缩过。" : ""}`));
   const rows = el("div", "ctx-rows");
   const row = (color, label, tokens, extra) => {
     const r = el("div", "ctx-row");
@@ -1901,12 +2098,9 @@ function renderContextPanel() {
   if (S.sessionTools.listed.includes("find_tool")) panel.append(el("div", "ctx-note", "应用工具按需查找。这里只计算 find_tool 和 use_tool 的用量。"));
   if (c.estimated) panel.append(el("div", "ctx-note", c.engine === "pi" ? "还没有模型回复过，数字是估的。" : "这个引擎自己管上下文，这里按 Komo 送过去的内容估算。"));
   const foot = el("div", "ctx-foot");
-  const fold = el("button", "s-btn secondary", "现在压缩"); fold.type = "button"; fold.title = "不等自动，现在就把较早的消息压成摘要，比如换话题之前";
-  fold.disabled = c.engine !== "pi" || !S.session.messages || S.busy;
-  fold.onclick = () => { panel.hidden = true; $("ctxRing").setAttribute("aria-expanded", "false"); command("compact", S.session.id).catch(() => {}); };
   const seen = el("button", "s-btn secondary", "模型看到的内容"); seen.type = "button";
   seen.onclick = () => renderPromptView().catch(() => {});
-  foot.append(seen, fold);
+  foot.append(seen);
   panel.append(foot);
 }
 
@@ -1947,16 +2141,42 @@ $("ctxPanel").addEventListener("click", (e) => e.stopPropagation());
 
 
 /** 谱面、曲谱列表；打开一首歌时把工具面板收起来，窗口不够宽就连侧栏一起收 */
+const chatTabs = createChatTabs({
+  $, el, icon, home: () => songs.workspace.talk(), closed: (id, title) => songs.workspace.closed(id, title), materials: id => songs.workspace.peek(id),
+  unused: id => !drafts.get(id)?.trim() && !attachments.get(id)?.length && !preparations.has(id) && !S?.sessions.some(s => s.id === id),
+  async switchTo(id) {
+    if (id) await ask("openSession",id);
+    else await ask("newSession");
+    showConversation();
+  },
+  onError: error => toast(error.message),
+});
 const songs = createSongs({
   $, el, icon, toast, ask, draft: fillInput, sessionId: () => S?.session.id,
   makeRoom: () => { setPanel(false, false); if (innerWidth < 1200) setSide(false, false); },
   restoreRoom: () => { setSide(!narrow.matches && store.get("side", "1") === "1", false); restorePanel(); },
   contextChanged: renderBusy,
+  conversation: { document: chatTabs.document, arrange: chatTabs.arrange, started: () => S.busy || S.session.messages > 0 || S.queued.length > 0, exists: id => S.sessions.some(s => s.id === id) },
 });
 
+const openLibrary = bindMusicTools({ $, el, ask, songs, bring, toast });
+
+async function handleDesk({sessionId,request,action,args}) {
+  try {
+    // 做谱不看当前资料，切到别的对话也照样存进原来那段
+    if (action==="create") return void await ask("deskReply",request,JSON.stringify(await songs.workspace.make(args,sessionId)));
+    if (S?.session.id!==sessionId) throw Error("请切回发起请求的对话");
+    const result = action==="library" ? await openLibrary(args.query) : await songs.workspace.inspect(action,args);
+    if (!result || S?.session.id!==sessionId) throw Error("当前资料不可用或会话已切换");
+    await ask("deskReply",request,action==="lines" ? result : JSON.stringify(result));
+  } catch(e) { await ask("deskReply",request,null,e.message); }
+}
+
 desktop.connect((update) => {
+  if (update.stopTuner) return $("tunerDialog").close();
   if (update.readerZoom) return $(update.readerZoom).click();
-  if (update.openFiles) return void songs.ready.then(() => attach("attach", update.openFiles));
+  if (update.openFiles) return void songs.ready.then(() => bring(update.openFiles).catch(error => toast(error.message)));
+  if (update.song?.type==="desk") return void handleDesk(update.song).catch(e=>toast(e.message));
   if (update.song) return void songs.onEvent(update.song);
   if (update.snapshot) onSnapshot(update.snapshot);
   else onEvent(update.event);

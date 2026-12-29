@@ -25,7 +25,7 @@
  引擎     Pi（自己写的循环）   codex app-server      Claude Code
                   └──────────────────┼──────────────────┘
                                      ▼
- 工具     agents 服务：记忆 · 定时 · 委派 · 用户的 MCP（每个会话一个 token，只在运行时有效）
+ 工具     agents 服务：定时 · 委派 · 用户的 MCP（每个会话一个 token，只在运行时有效）
 ```
 
 ```text
@@ -34,7 +34,7 @@ src/
 ├─ runtime/    一轮的前后：队列、会话、审批、引擎选择、委派、定时
 ├─ engines/    三个引擎的适配和登录
 ├─ music/      扒谱：下载、听音分析、识别、乐谱、给助手的工具和两篇技能
-├─ memory/     存储、召回、工具、自动整理
+├─ memory/     技能库；长期记忆由 runtime/hindsight.ts 管理
 ├─ harness/    Pi 的循环、上下文、压缩；prompts/ 放三段长提示词
 ├─ mcp/        连接外部 MCP；agents/ 把 Komo 的工具交给每个引擎
 ├─ tools/      工具定义、文件、bash、联网、权限
@@ -45,7 +45,9 @@ src/
 
 | 想改什么 | 从哪里开始 |
 |---|---|
-| 一轮怎么跑 | [`runtime/app.ts`](../src/runtime/app.ts) 的 `turn()` |
+| 一轮怎么跑 | [`runtime/app.ts`](../src/runtime/app.ts) 的 `turn()` 负责队列和会话提交，[TurnOrchestrator](../src/runtime/turn-orchestrator.ts) 管理引擎订阅、流式事件、打断和收尾 |
+| 每轮输入与记忆 | [ContextManager](../src/runtime/context-manager.ts) 组装谱面图片、技能、资料和动态上下文。[MemoryCoordinator](../src/runtime/memory-coordinator.ts) 负责查询改写、召回和成功回合的异步写入 |
+| 读谱与练习 | [music/desk.ts](../src/music/desk.ts) 在当前会话发起请求，桌面按请求编号回传结果，取消或超时后忽略迟到回复。见[练习流程](practice-workflow.md) |
 | 加一个引擎 | 实现 [`engines/contract.ts`](../src/engines/contract.ts)，在 [`engines/index.ts`](../src/engines/index.ts) 和 [`shared/engine-id.ts`](../src/shared/engine-id.ts) 登记 |
 | Agent 循环与压缩 | [`harness/loop.ts`](../src/harness/loop.ts)、[`harness/compact.ts`](../src/harness/compact.ts) |
 | 提示词 | [`harness/prompts/`](../src/harness/prompts)；工具说明写在各工具旁边 |

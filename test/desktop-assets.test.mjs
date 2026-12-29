@@ -9,6 +9,7 @@ test("桌面资源清单包含阅读器及全部界面模块，不暴露预加�
   for (const name of readdirSync(new URL("../electron/renderer/", import.meta.url))) {
     if (/\.(js|css)$/.test(name)) assert.ok(assets.has("/" + name), name);
   }
+  for (const name of ["decode/jbig2_nowasm_fallback.js", "decode/openjpeg_nowasm_fallback.js", "cmaps/UniGB-UTF16-H.bcmap", "fonts/LiberationSans-Regular.ttf"]) assert.ok(assets.has("/pdf/" + name), name);
   assert.equal(assets.has("/preload.cjs"), false);
   assert.equal(assets.has("/main.mjs"), false);
 });
@@ -37,4 +38,12 @@ test("跨标签的选区和文本只占一张图，PDF 使用剩余配额，附�
   const records = JSON.parse(result.suffix.slice(CONTEXT.length));
   assert.deepEqual(records.map(r => r.image), [undefined, 1, 2, 3, 4]);
   assert.deepEqual(records.slice(2).map(r => r.excerpt), ["1", "6", "7"]);
+});
+
+test("长笔记不能挤掉另一份资料，图片可以没有文本", async () => {
+  const refs = [{label:"笔记",text:"字".repeat(16000)},{label:"选区",text:"第 8 小节"}];
+  const {suffix} = await prepareStudy(refs, "test", "", () => assert.fail());
+  const parts = JSON.parse(suffix.slice(CONTEXT.length));
+  assert.ok(parts[0].excerpt.endsWith("（节选）"));
+  assert.equal(parts[1].excerpt,"第 8 小节");
 });
