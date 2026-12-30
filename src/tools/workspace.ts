@@ -131,7 +131,7 @@ export function workspaceTools(ws: Workspace): ToolDef[] {
       if (!slice.length) return `(no lines at offset ${start + 1}; the file has ${lines.length})`;
       const body = slice.map((line, i) => `${String(start + i + 1).padStart(6)}\t${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line}`).join("\n");
       const more = start + slice.length < lines.length ? `\n… ${lines.length - start - slice.length} more lines; read on with offset ${start + slice.length + 1}` : "";
-      return clip(body) + more;
+      return body + more;
     },
   });
 
@@ -237,7 +237,7 @@ export function workspaceTools(ws: Workspace): ToolDef[] {
       const lines = shorten(ws, out).split("\n").filter(Boolean);
       const cap = limit ?? 200;
       if (!lines.length) return "No matches.";
-      return clip(lines.slice(0, cap).join("\n")) + (lines.length > cap ? `\n… ${lines.length - cap} more lines; narrow with path, glob or a tighter pattern` : "");
+      return lines.slice(0, cap).join("\n") + (lines.length > cap ? `\n… ${lines.length - cap} more lines; narrow with path, glob or a tighter pattern` : "");
     },
   });
 

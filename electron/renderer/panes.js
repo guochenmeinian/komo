@@ -1,4 +1,5 @@
 // 资料、对话、笔记三块面板的排列：顺序、宽度、拖动换位、拖到标签栏关掉。
+import { move } from "./motion.js";
 // 面板是否打开由各自的模块决定，这里只看页面上哪些在，再排好它们。
 const KEY = "komo.panes.v1", NAMES = ["doc", "chat", "notes"];
 const DEFAULTS = { chat:1, "chat+doc":[.34,.66], "chat+notes":[.57,.43], "doc+notes":[.57,.43], "chat+doc+notes":[.3,.42,.28] };
@@ -30,8 +31,21 @@ export function createPanes({ $, el, app, close }) {
     const key = setKey(names), sorted = [...names].sort(), saved = sizes[key], base = [].concat(DEFAULTS[key] ?? 1);
     return Object.fromEntries(sorted.map((name, i) => [name, saved?.[name] > 0 ? saved[name] : base[i] ?? 1]));
   }
+  // 上一次排好的位置。面板开合或换位时，留下的从原处滑到新位置，变宽的部分用裁切露出来，不逐帧重排里面的内容
+  let settled = new Map(), arranged;
+  const record = () => { settled = new Map(open().map(name => { const n = node(name); return [name, { left:n.offsetLeft, width:n.offsetWidth }]; })); };
+  function glide(names) {
+    names.forEach((name, i) => {
+      const pane = node(name), old = settled.get(name), left = pane.offsetLeft, width = pane.offsetWidth;
+      if (pane.classList.contains("lifted")) return;
+      if (!old) return move(pane, [{ opacity:0, transform:`translateX(${i ? 32 : -32}px)` }, { opacity:1, transform:"none" }]);
+      if (Math.abs(old.left - left) < 1 && Math.abs(old.width - width) < 1) return;
+      const cut = grow => ({ clipPath:`inset(-40px ${grow}px -40px -40px)` });
+      move(pane, [{ transform:`translateX(${old.left - left}px)`, ...cut(Math.max(-40, width - old.width)) }, { transform:"none", ...cut(-40) }]);
+    });
+  }
   function apply() {
-    const names = open(), share = weights(names);
+    const names = open(), share = weights(names), now = names.join();
     NAMES.forEach(name => { for (const n of nodes[name]) { n.classList.add("dock-pane"); n.style.order = order.indexOf(name) * 2; n.style.flexGrow = share[name] ?? 1; } });
     grips.forEach((grip, i) => {
       const left = names[i], right = names[i + 1];
@@ -42,6 +56,9 @@ export function createPanes({ $, el, app, close }) {
       grip.setAttribute("aria-valuenow", Math.round(share[left] / total * 100));
     });
     box.classList.toggle("many", names.length > 1);
+    if (arranged !== undefined && arranged !== now) glide(names);
+    arranged = now;
+    record();
   }
   /** 分隔条只改它两边的面板 */
   function resize(i, delta) {
@@ -96,8 +113,10 @@ export function createPanes({ $, el, app, close }) {
       if (!start) return;
       const { moved, before } = start, away = pane.classList.contains("leaving");
       start = undefined;
+      const held = pane.style.transform;
       pane.classList.remove("lifted", "leaving");
       pane.style.transform = "";
+      if (moved && !(keep && away)) move(pane, [{ transform:held }, { transform:"none" }]);
       app.classList.remove("moving-pane");
       if (!keep) { order = before; apply(); }
       else if (moved && away) { order = before; apply(); close(name); }
@@ -135,6 +154,7 @@ export function createPanes({ $, el, app, close }) {
     };
     window.addEventListener("keydown", e => { if (e.key === "Escape" && start) { e.preventDefault(); e.stopImmediatePropagation(); finish(false); } }, true);
   }
+  new ResizeObserver(record).observe(box);
   const watch = new MutationObserver(apply);
   watch.observe(app, { attributes:true, attributeFilter:["class"] });
   for (const n of [$("reader"), $("stage"), $("notesPane")]) watch.observe(n, { attributes:true, attributeFilter:["hidden"] });

@@ -1,7 +1,7 @@
 /* Keep both tools available when opening a score collapses the sidebar. */
 .practice-tools { display:grid; gap:1px; padding:0 8px; }
 .practice-tools .library-link { border-radius:9px; color:var(--ink-2); }
-.compact-tools button { display:flex; gap:7px; align-items:center; justify-content:center; height:29px; border-radius:8px; color:var(--ink-2); font-size:12.5px; font-weight:500; }
+.compact-tools button { display:flex; gap:7px; align-items:center; justify-content:center; height:29px; border-radius:8px; color:var(--ink-2); font-size:var(--text-small); font-weight:500; }
 .compact-tools { display:none; }
 .side-closed .compact-tools { display:flex; margin-left:auto; }
 .side-closed .compact-tools + #splitButton { margin-left:3px; }
@@ -14,9 +14,9 @@
 .music-dialog header { margin-bottom:20px; }
 .music-dialog header > svg { color:var(--brand); }
 .music-dialog h2 { font-size:16px; font-weight:600; margin:0 auto 0 0; }
-.music-dialog h3 { margin:0; font-size:14px; font-weight:550; }
+.music-dialog h3 { margin:0; font-size:var(--text-lead); font-weight:550; }
 .music-dialog section { border-top:1px solid var(--edge); margin-top:18px; padding-top:18px; }
-.music-dialog p { margin:8px 0 13px; font-size:12.5px; line-height:1.65; color:var(--ink-2); overflow-wrap:anywhere; }
+.music-dialog p { margin:8px 0 13px; font-size:var(--text-small); line-height:1.65; color:var(--ink-2); overflow-wrap:anywhere; }
 .music-dialog :is(input,select,.solid),#irealImport,#tunerAuto { border-radius:9px; padding:0 11px; min-height:34px; color:inherit; font:inherit; border:1px solid var(--edge); background:var(--panel); min-width:0; }
 .music-dialog input,#irealExport select { flex:1; }
 .music-dialog .solid,#tunerAuto[aria-pressed=true] { background:var(--brand-fill); color:var(--on-fill); border:none; font-weight:500; white-space:nowrap; flex:none; }
@@ -48,7 +48,7 @@
 #irealSearch button:hover,#irealRefresh:hover,.ireal-row:hover,.ireal-row:focus-visible,.ireal-more:hover { background:var(--ink-a6); }
 #irealShelf { margin:14px 0 6px; }
 #irealPlaylist { max-width:70%; padding:0 6px; min-height:28px; border:0; background:transparent; font-weight:550; }
-#irealCount,#irealDialog footer { color:var(--ink-3); font-size:12px; }
+#irealCount,#irealDialog footer { color:var(--ink-3); font-size:var(--text-small); }
 #irealCount { margin-left:auto; }
 #irealResults { max-height:clamp(144px,34vh,320px); overflow:auto; overscroll-behavior:contain; }
 #irealResults p { padding:18px 12px; text-align:center; }
@@ -58,7 +58,7 @@
 .ireal-row :is(b,small) { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .ireal-row b { font-weight:550; font-size:14px; }
 .ireal-row small { font-size:12px; color:var(--ink-3); }
-.ireal-key { font:13px var(--font-mono); color:var(--brand); }
+.ireal-key { font:var(--text-code) var(--font-mono); color:var(--brand); }
 #irealDialog footer { margin-top:14px; border-top:1px solid var(--edge); padding-top:14px; justify-content:space-between; }
 
 /* 和弦谱：照 iReal Pro 的谱纸。1em = 根音字高，跟着谱纸宽度走，一行 16 格 */
@@ -121,19 +121,22 @@
 
 /* 吉他谱：和视频扒谱同一套六线谱和指板 */
 #chartTab { flex:1; min-height:0; display:flex; flex-direction:column; container-type:inline-size; }
-.tab-now { display:flex; align-items:center; gap:8px; padding:12px 16px 0 20px; }
-/* 现在的和弦和下一个：上面和弦名，下面级数，各占一格，换和弦时位置不动 */
-.now-chord { display:grid; grid-template-columns:auto; align-content:start; min-width:clamp(76px,15cqw,120px); white-space:nowrap; } .now-chord[hidden] { display:none; }
-.now-chord strong { font-size:clamp(21px,3.4cqw,30px); line-height:1.15; font-weight:650; } .now-chord span { font-size:13px; line-height:18px; min-height:18px; font-weight:600; color:var(--brand); }
-.now-chord.next { grid-template-columns:auto 1fr; column-gap:12px; margin-right:auto; color:var(--ink-3); } .now-chord.next svg { align-self:center; } .now-chord.next strong { font-size:clamp(16px,2.4cqw,21px); line-height:clamp(24px,3.9cqw,34.5px); font-weight:550; color:var(--ink-2); } .now-chord.next span { grid-column:2; color:var(--ink-3); }
+.tab-now { display:flex; align-items:flex-start; gap:8px; padding:12px 24px 0 24px; }
+/* 现在的和弦和后面几个，两种谱共用。每格等宽，换和弦时位置不跳 */
+.chord-strip { flex:1; display:grid; grid-template-columns:repeat(var(--count,4),minmax(0,1fr)); min-width:0; min-height:52px; overflow:hidden; }
+.chord-strip span { display:grid; align-content:start; min-width:0; padding-right:8px; color:var(--ink-3); }
+.chord-strip strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(17px,2.9cqw,25px); line-height:1.3; font-weight:600; transition:color .2s; }
+.chord-strip small { font-size:13px; line-height:18px; min-height:18px; font-weight:600; color:var(--ink-3); transition:color .2s; }
+.chord-strip .on strong { color:var(--ink); } .chord-strip .on small { color:var(--brand); }
 .line .chord .level { font-size:11px; font-weight:550; fill:var(--ink-3); }
 .tab-now > .icon-btn { width:28px; height:28px; border-radius:8px; align-self:center; } .tab-now > .icon-btn:disabled { opacity:.35; }
-.tab-neck { padding:40px 24px 30px 32px; border-bottom:1px solid var(--edge); }
+.tab-neck { padding:40px 24px 30px 30px; border-bottom:1px solid var(--edge); }
 /* 手绘指板：浅色是枫木，深色是玫瑰木 */
-#chartNeck { --dot:clamp(14px,2.5cqw,25px); --root:#c4502b; --wood:#f7ead0; --wood-2:#efdcb8; --grain:#b98a4c; --pencil:#4b3a28; --wire:#a8a6a0; --shine:#fbfaf5; --cord:#6f6a62; --pearl:#fffaf0; --bone:#fdf7e6;
-  position:relative; cursor:pointer; touch-action:none; height:clamp(100px,18.5cqw,150px); max-width:800px; color:var(--ink-3); }
-[data-skin=midnight] #chartNeck { --root:#ff9a6b; --wood:#4d372c; --wood-2:#412d24; --grain:#1f1410; --pencil:#14100d; --wire:#b9b6ae; --shine:#f2efe6; --cord:#d3cdc0; --pearl:#d9d2c2; --bone:#e8dfca; }
-#chartNeck > * { position:absolute; }
+.fretboard { --dot:clamp(14px,2.45cqw,28px); --root:#c4502b; --tone:#3d3128; --wood:#f7ead0; --wood-2:#efdcb8; --grain:#b98a4c; --pencil:#4b3a28; --wire:#a8a6a0; --shine:#fbfaf5; --cord:#6f6a62; --pearl:#fffaf0; --bone:#fdf7e6;
+  position:relative; height:clamp(100px,16cqw,190px); color:var(--ink-3); }
+[data-skin=midnight] .fretboard { --root:#e2703f; --tone:#f0e6d2; --tone-ink:#3a2a20; --wood:#4d372c; --wood-2:#412d24; --grain:#1f1410; --pencil:#14100d; --wire:#b9b6ae; --shine:#f2efe6; --cord:#d3cdc0; --pearl:#d9d2c2; --bone:#e8dfca; }
+#chartNeck { cursor:pointer; touch-action:none; }
+.fretboard > * { position:absolute; }
 .fb-neck { inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; fill:none; stroke-linecap:round; stroke-linejoin:round; }
 .fb-wood { fill:var(--wood); } .fb-head { fill:var(--wood-2); stroke:var(--pencil); stroke-width:1; stroke-opacity:.55; }
 .fb-grain { stroke:var(--grain); stroke-width:1; opacity:.2; } .fb-hatch { stroke:var(--pencil); stroke-width:.9; opacity:.16; }
@@ -144,13 +147,12 @@
 .fb-outline { stroke:var(--pencil); stroke-width:1.5; } .fb-outline.faint { stroke-width:.8; opacity:.4; }
 .fb-name,.fb-number { font:clamp(10px,1.55cqw,13px)/1 "Bradley Hand","Noteworthy","Segoe Print",var(--font-sans); font-weight:700; }
 .fb-name { right:calc(100% + 13px); transform:translateY(-50%); color:var(--ink-2); }
-.fb-number { bottom:calc(100% + 17px); transform:translateX(-50%); } .fb-number.inlay { color:var(--ink); font-size:clamp(10.5px,1.8cqw,15px); }
-.fb-dot { z-index:1; opacity:0; pointer-events:none; transition:opacity .16s,background-color .16s,box-shadow .12s; display:grid; place-items:center; width:var(--dot); height:var(--dot); border-radius:52% 48% 47% 53% / 48% 53% 47% 52%; transform:translate(-50%,-50%); background:var(--brand-fill); color:var(--on-fill); font:600 clamp(9.5px,1.65cqw,13px)/1 var(--font-sans); letter-spacing:-.03em; }
-.fb-dot:nth-child(3n) { border-radius:47% 53% 52% 48% / 53% 48% 52% 47%; } .fb-dot:nth-child(3n+1) { border-radius:50% 50% 46% 54% / 46% 51% 49% 54%; }
+.fb-number { bottom:calc(100% + 17px); transform:translateX(-50%); } .fb-number.inlay { color:var(--ink); }
+.fb-dot { z-index:1; opacity:0; pointer-events:none; transition:opacity .16s,background-color .16s,box-shadow .12s; display:grid; place-items:center; width:var(--dot); height:var(--dot); border-radius:50%; transform:translate(-50%,-50%); background:var(--tone); color:var(--tone-ink,#fffaf0); box-shadow:0 1px 2px rgb(40 24 10 / .3); font:600 clamp(9.5px,1.65cqw,13px)/1 var(--font-sans); letter-spacing:-.03em; }
 .fb-dot.long { font-size:clamp(8px,1.3cqw,10.5px); }
-.fb-dot.root { background:var(--root); }
+.fb-dot.root { background:var(--root); color:#fffaf0; }
 .fb-dot.passing { background:var(--app); color:var(--ink); box-shadow:inset 0 0 0 1.5px var(--ink-2); }
-.fb-dot.on { opacity:1; } .fb-dot.on.far { opacity:.2; } [data-skin=midnight] .fb-dot.on.far { opacity:.26; }
+.fb-dot.on { opacity:1; } .fb-dot.on.far { opacity:.34; }
 .fb-dot.sounding,.fb-dot.passing.sounding { z-index:2; box-shadow:0 0 0 1.5px var(--app),0 0 0 3.5px var(--ink); }
 #chartNotes { position:relative; }
 #chartNotes .caret { fill:color-mix(in srgb,var(--brand) 10%,transparent); stroke:var(--brand); stroke-width:1.4; pointer-events:none; }
@@ -158,27 +160,17 @@
 #noteTools span { display:flex; gap:1px; }
 #noteTools button { flex:1; display:flex; align-items:center; justify-content:center; gap:2px; min-width:26px; height:25px; padding:0 3px; border-radius:8px; color:var(--ink-2); } #noteTools button:hover { background:var(--ink-a6); color:var(--ink); }
 #noteTools button[aria-pressed=true] { background:color-mix(in srgb,var(--brand) 18%,transparent); color:var(--brand); }
-#noteTools b { font-size:10px; font-weight:650; } #noteTools small { font-size:10px; } #noteTools small:empty { display:none; }
+#noteTools b { font-size:var(--text-tiny); font-weight:650; } #noteTools small { font-size:var(--text-tiny); } #noteTools small:empty { display:none; }
 .note-glyph { font:400 17px/1 Bravura; transform:translateY(5px); height:17px; }
 .line .stem { stroke:var(--ink-2); stroke-width:1.1; } .line .beam { stroke:var(--ink-2); stroke-width:2.6; } .line .flag { stroke:var(--ink-2); stroke-width:1.6; }
 .line .dot { fill:var(--ink-2); } .line .rest { font:400 25px/1 Bravura; fill:var(--ink-2); } .line .triplet { font:italic 600 10px var(--font-sans); fill:var(--ink-2); }
 .line .tech,.line .arc { fill:none; stroke:var(--ink); stroke-width:1.2; stroke-linecap:round; } .line .arc { stroke:var(--ink-2); } .line .head { fill:var(--ink); }
 .line .tech-word { font:600 9.5px var(--font-sans); fill:var(--ink); } .line :is(.stem,.beam,.flag,.dot,.rest,.triplet,.tech,.arc,.head,.tech-word) { pointer-events:none; }
-#chartAsk { align-self:center; flex:none; display:flex; align-items:center; gap:5px; height:28px; padding:0 12px; border-radius:14px; background:var(--brand-fill); color:var(--on-fill); font-size:12.5px; font-weight:550; white-space:nowrap; }
-#chartAsk:hover { opacity:.88; }
-#soloBrief { position:fixed; inset:auto; margin:0; width:360px; box-sizing:border-box; padding:14px; border:0; border-radius:18px; background:var(--menu); color:var(--ink); box-shadow:0 0 0 1px var(--ink-a8),0 18px 44px -12px rgb(var(--shade-rgb) / .38); }
-#soloForm { display:grid; gap:7px; font-size:12.5px; } #soloForm > b { font-weight:550; color:var(--ink-2); } #soloForm > .chips { margin-bottom:6px; }
-#soloForm .chips { display:flex; flex-wrap:wrap; gap:5px; }
-#soloForm .chips button { padding:5px 11px; border-radius:13px; background:var(--ink-a6); color:var(--ink); } #soloForm .chips button:hover { background:var(--ink-a10); }
-#soloForm .chips button[aria-pressed=true] { background:color-mix(in srgb,var(--brand) 18%,transparent); color:var(--brand); font-weight:550; }
-#soloRange:not([hidden]) { justify-self:start; padding:3px 10px; border-radius:11px; background:color-mix(in srgb,var(--brand) 13%,transparent); color:var(--brand); font-weight:550; margin-bottom:4px; }
-.solo-send { display:flex; gap:7px; } .solo-send input { flex:1; min-width:0; height:32px; padding:0 11px; border:0; border-radius:16px; background:var(--ink-a6); color:var(--ink); font:inherit; }
-.solo-send button { height:32px; padding:0 18px; border-radius:16px; background:var(--brand-fill); color:var(--on-fill); font-weight:550; }
 
-.read-tools .note-modes button,#tabLayers button { height:24px; min-width:0; padding:0 11px; border-radius:7px; font-size:12.5px; color:var(--ink-2); }
-:is(#chartViews,#tabLayers) button[aria-pressed=true] { background:var(--card); color:var(--ink); font-weight:550; box-shadow:0 1px 2px rgb(var(--shade-rgb) / .12); }
-#chartViews[hidden] { display:none; } #tabLayers { align-self:center; flex:none; } #tabLayers button { width:50px; padding:0; }
-#band:not([hidden]) { container-type:inline-size; display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding:9px 14px; border-top:1px solid var(--edge); background:var(--app); font-size:12.5px; }
+.read-tools .note-modes button { height:24px; min-width:0; padding:0 11px; border-radius:7px; font-size:var(--text-small); color:var(--ink-2); }
+#chartViews button[aria-pressed=true] { background:var(--card); color:var(--ink); font-weight:550; box-shadow:0 1px 2px rgb(var(--shade-rgb) / .12); }
+#chartViews[hidden] { display:none; }
+#band:not([hidden]) { container-type:inline-size; display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; padding:9px 14px; border-top:1px solid var(--edge); background:var(--app); font-size:var(--text-small); }
 #bandPlay { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:var(--brand-fill); color:var(--on-fill); transition:transform .18s var(--spring,ease-out); }
 #bandPlay:hover { transform:scale(1.06); } #bandPlay:active { transform:scale(.94); }
 #bandPlay svg { grid-area:1/1; fill:currentColor; } #bandPlay svg:last-child,#bandPlay.on svg:first-child { display:none; } #bandPlay.on svg:last-child { display:block; }
@@ -191,9 +183,13 @@
 #bandMix [hidden] { display:none; }
 #bandMix button:hover,#band .tempo button:hover { background:var(--ink-a10); }
 #band :is(select,.tempo) { height:28px; border:0; border-radius:8px; background:var(--ink-a6); color:var(--ink); font:inherit; }
+#bandVersion { max-width:9em; }
 #band select { padding:0 6px; field-sizing:content; min-width:0; text-overflow:ellipsis; }
-#bandDegrees { height:28px; padding:0 6px; border:0; border-radius:8px; background:none; color:var(--ink-2); font:inherit; font-size:12.5px; field-sizing:content; min-width:0; text-overflow:ellipsis; } #bandDegrees:hover { background:var(--ink-a6); } #chartViews[hidden] + #bandDegrees { display:none; }
+#bandDegrees { height:28px; padding:0 6px; border:0; border-radius:8px; background:none; color:var(--ink-2); font:inherit; font-size:var(--text-small); field-sizing:content; min-width:0; text-overflow:ellipsis; } #bandDegrees:hover { background:var(--ink-a6); } #chartViews[hidden] + #bandDegrees { display:none; }
 @container (max-width: 580px) { #bandMix { margin-left:auto; } #bandSet { flex:1 0 100%; } #bandSet select { flex:1 1 0; } }
 #band .tempo { display:flex; align-items:center; } #band .tempo button { display:grid; place-items:center; width:21px; height:28px; border-radius:8px; color:var(--ink-2); }
 #bandBpm { width:34px; border:0; background:none; color:inherit; font:inherit; text-align:center; font-variant-numeric:tabular-nums; appearance:textfield; }
 #bandBpm::-webkit-inner-spin-button { display:none; }
+/* 窄栏里指板：只写有标记的品，圆点小一点，免得挤在一起 */
+@container (max-width: 620px) { .tab-neck .fb-number:not(.inlay) { opacity:0; } }
+@container (max-width: 480px) { .fretboard { --dot:12px; } .tab-neck .fb-dot { font-size:8px; } .tab-neck .fb-dot.long { font-size:7px; } }

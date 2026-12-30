@@ -14,16 +14,16 @@ const library = (t: { after(fn: () => void): void }) => {
   return new Skills(dir);
 };
 
-test("只带两篇音乐技能，删掉的不恢复，用户改过的不覆盖", t => {
+test("随附编配和读谱技能，删掉的不恢复，用户改过的不覆盖", t => {
   const skills = library(t);
   addMusicSkills(skills);
-  assert.deepEqual(skills.list().map(s => s.name),["score-to-chart","write-solo"]);
-  assert.match(skills.get("write-solo").body,/定结构/);
-  skills.note("write-solo","句尾多用九音");
+  assert.deepEqual(skills.list().map(s => s.name),["interactive-arrangement","score-to-chart"]);
+  skills.note("score-to-chart","前奏不用写");
+  addMusicSkills(skills);
+  assert.match(skills.get("score-to-chart").body,/前奏不用写/);
   skills.remove("score-to-chart");
   addMusicSkills(skills);
   assert.equal(skills.rev("score-to-chart"),"");
-  assert.match(skills.get("write-solo").body,/句尾多用九音/);
 });
 
 test("以前带的技能：用户改过的留下", t => {

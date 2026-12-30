@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { dataDir } from "../shared/paths.js";
 import { driverOf, ENGINE_LABELS, type EngineId } from "../shared/engine-id.js";
@@ -15,10 +16,18 @@ const binaries: Record<NativeDriver, { bin: string; env: string }> = {
 export type EnginePaths = Partial<Record<NativeDriver, string>>;
 export const nativeDrivers = Object.keys(binaries) as NativeDriver[];
 
+/** 项目自带的 Codex。服务端按版本给模型列表，全局装的那个旧了就看不到新模型，扒谱也用这一份 */
+function bundledCodex() {
+  try { return executable(createRequire(import.meta.url).resolve("@openai/codex/bin/codex.js")); } catch { return undefined; }
+}
+
 /** 一个驱动的所有实例用同一个程序，账号不同只是登录目录不同 */
 export function nativeEnginePath(driver: NativeDriver, overrides: EnginePaths = {}) {
   const { bin, env } = binaries[driver];
-  return executable(overrides[driver] || process.env[env] || bin);
+  const chosen = overrides[driver] || process.env[env];
+  if (chosen) return executable(chosen);
+  const installed = executable(bin);
+  return installed && driver === "codex" ? bundledCodex() ?? installed : installed;
 }
 
 export function nativeEngine(id: EngineId, command: string, config?: InstanceConfig): ProviderInstance {

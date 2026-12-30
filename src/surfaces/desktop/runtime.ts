@@ -281,7 +281,11 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   }
   void app.prepare();
   const conversations = new Conversations(app);
-  const base = desktopActions(app, conversations, () => settings.data.folder);
+  const localNotes = join(app.dataDir, "workspaces", "notes");
+  mkdirSync(localNotes, { recursive:true });
+  const currentFolder = () => settings.data.folder || localNotes;
+  const base = desktopActions(app, conversations, currentFolder);
+  app.notesFolder = () => existsSync(currentFolder()) ? folderRoot(currentFolder()) : undefined;
   // 这次运行打开过的工作区：换文件夹时，上一个里没存完的笔记还能写回去
   const roots = new Set<string>();
   const trashed = new Map<string, Trashed>();
@@ -383,27 +387,31 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
       openFolder,
       vaults: () => obsidianVaults(),
       async folder() {
-        const { folder } = settings.data;
-        if (!folder) return null;
+        const folder = currentFolder();
         if (!existsSync(folder)) throw new Error("找不到上次打开的文件夹：" + basename(folder));
         // 只读不写设置：刷新旧文件夹时用户可能正好选了新的，不能把它盖回去
         const root = folderRoot(folder), view = await viewFolder(root);
         roots.add(root);
-        return view;
+        return folder === localNotes ? { ...view, local:true, name:"Komo 笔记" } : view;
       },
       async openVault(path: unknown) {
         if (!(await obsidianVaults()).some((v) => v.path === path)) throw new Error("Obsidian 里没有这个库");
         return openFolder(path);
       },
-      closeFolder() { settings.update((data) => { delete data.folder; }); return null; },
+      async closeFolder() {
+        settings.update((data) => { delete data.folder; });
+        const root = folderRoot(localNotes);
+        roots.add(root);
+        return { ...await viewFolder(root), local:true, name:"Komo 笔记" };
+      },
       readNote: (root: unknown, path: unknown) => readNote(opened(root), string(path, "笔记")),
       writeNote(root: unknown, path: unknown, text: unknown, original: unknown) {
         if (typeof text !== "string" || typeof original !== "string") throw new Error("无效的笔记内容");
         return writeNote(opened(root), string(path, "笔记"), text, original);
       },
-      createNote: (title: unknown, dir: unknown = "") => {
+      createNote: (title: unknown, dir: unknown = "", root: unknown = folderRoot(currentFolder())) => {
         if (typeof dir !== "string") throw new Error("无效的文件夹");
-        return createNote(opened(settings.data.folder), string(title, "笔记名"), dir);
+        return createNote(opened(root), string(title, "笔记名"), dir);
       },
       moveFile(root: unknown, path: unknown, dir: unknown) {
         if (typeof dir !== "string") throw new Error("无效的文件夹");
@@ -421,7 +429,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
         trashed.delete(id);
       },
       noteIcons: namedIcons,
-      workInFolder: (sessionId: unknown) => base.setWorkspace(opened(settings.data.folder), sessionId),
+      workInFolder: (sessionId: unknown) => base.setWorkspace(opened(folderRoot(currentFolder())), sessionId),
       enableHindsight: service.enable,
       async setMemoryProvider(value: unknown) {
         if (process.env.KOMO_HINDSIGHT === "1" || (value !== "api" && value !== "codex")) throw Error("无效的记忆来源");

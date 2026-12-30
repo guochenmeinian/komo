@@ -46,9 +46,10 @@ test("逐音录音：指板上每个音离录音不超过两个半音，三档�
   assert.equal(four[0], four[3]);
   assert.notEqual(takes.pick(60, .9), takes.pick(60, .5));
 });
-test("品距按十二平均律变窄，点哪格就是哪品", () => {
+test("品距越往上越窄但不挤，点哪格就是哪品", () => {
   const gap = f => fretAt(f) - fretAt(f - 1);
-  for (let f = 2; f <= FRETS; f++) assert.ok(Math.abs(gap(f) / gap(f - 1) - 2 ** (-1 / 12)) < 1e-9);
+  for (let f = 2; f <= FRETS; f++) assert.ok(gap(f) < gap(f - 1));
+  assert.ok(gap(FRETS) / gap(1) > .6, "高把位不能挤");
   for (let f = 1; f <= FRETS; f++) assert.equal(fretFrom((fretAt(f - 1) + fretAt(f)) / 2), f);
   assert.equal(fretFrom(.01), 0);
 });

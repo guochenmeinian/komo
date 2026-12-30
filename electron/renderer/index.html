@@ -120,15 +120,13 @@
         <span class="tool-group"><button id="zoomOut" aria-label="缩小" title="缩小谱面 (⌘−)"><i data-icon="minus" data-size="15"></i></button><button id="zoomLevel" title="适应宽度 (⌘0)">100%</button><button id="zoomIn" aria-label="放大" title="放大谱面 (⌘+)"><i data-icon="plus" data-size="15"></i></button></span>
         <span id="chartViews" class="note-modes" hidden><button type="button" value="chart">和弦谱</button><button type="button" value="tab">吉他谱</button></span>
         <select id="bandDegrees" aria-label="级数" title="和弦下面标几级"></select>
-        <button id="readerChart" type="button" title="读这份谱的和弦，做成能播放、能写 solo 的和弦谱" hidden><i data-icon="music" data-size="14"></i>做成伴奏</button>
+        <button id="readerChart" type="button" title="读这份谱的和弦，做成能播放的和弦谱" hidden><i data-icon="music" data-size="14"></i>做成伴奏</button>
         <button id="readerAsk" title="打开对话 (⌘E)"><i data-icon="message" data-size="14"></i>问 Komo</button>
         <button id="readerClose" title="收起资料（标签还在）" aria-label="收起资料"><i data-icon="x" data-size="16"></i></button>
       </header>
       <div id="paper" tabindex="0"></div>
       <div id="chartTab" hidden>
-        <div class="tab-now"><div class="now-chord"><strong id="chartNow"></strong><span id="chartDegree"></span></div><div id="chartNext" class="now-chord next" aria-label="下一个和弦"><i data-icon="arrow-right" data-size="16"></i><strong></strong><span></span></div>
-          <button id="chartAsk" type="button" popovertarget="soloBrief"><i data-icon="sparkle" data-size="13"></i>写 solo</button>
-          <span id="tabLayers" class="note-modes"><button type="button" value="chords">和弦</button><button type="button" value="solo">Solo</button></span>
+        <div class="tab-now"><div id="chartNow" aria-label="现在和后面的和弦"></div>
           <button id="tabUndo" class="icon-btn" type="button" title="撤销上一次改谱" aria-label="撤销上一次改谱"><i data-icon="undo" data-size="15"></i></button>
           <button id="tabClear" class="icon-btn" type="button" title="清空写好的谱" aria-label="清空写好的谱"><i data-icon="trash" data-size="15"></i></button></div>
         <div class="tab-neck"><div id="chartNeck"></div></div>
@@ -138,36 +136,30 @@
           <span><button type="button" value="bend" title="推弦（B），再按换幅度" aria-label="推弦（B），再按换幅度"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13q7 0 7-9M7 6.200l2.500-3 2.500 3"/></svg><small></small></button><button type="button" value="release" title="推弦后放回（R）" aria-label="推弦后放回（R）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.500 13q4 0 4-9.500q6 0 6 8M9 9.500l2.500 3 2.500-3"/></svg></button><button type="button" value="vibrato" title="揉弦（V）" aria-label="揉弦（V）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.500 9q1.600-4 3.200 0t3.200 0 3.200 0 3.200 0"/></svg></button><button type="button" value="legato" title="击勾弦，连到下一个音（H）" aria-label="击勾弦，连到下一个音（H）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10.500q6-7 12 0"/></svg></button><button type="button" value="slide" title="滑到下一个音（S）" aria-label="滑到下一个音（S）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.500l10-9"/></svg></button><button type="button" value="dead" title="闷音（X）" aria-label="闷音（X）"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button><button type="button" value="palm" title="手掌闷音" aria-label="手掌闷音"><b>P.M.</b></button></span>
           <span><button type="button" value="earlier" title="提前（⌥←）" aria-label="提前"><i data-icon="chevron-left" data-size="14"></i></button><button type="button" value="later" title="推后（⌥→）" aria-label="推后"><i data-icon="chevron-right" data-size="14"></i></button><button type="button" value="lower" title="低一品（−）" aria-label="低一品"><i data-icon="minus" data-size="14"></i></button><button type="button" value="higher" title="高一品（+）" aria-label="高一品"><i data-icon="plus" data-size="14"></i></button><button type="button" value="remove" title="删除（⌫）" aria-label="删除"><i data-icon="trash" data-size="14"></i></button></span>
         </div>
-        <div id="soloBrief" popover aria-label="写 solo">
-          <form id="soloForm"><div id="soloRange" hidden></div><b>风格</b><div id="soloStyle" class="chips"></div><b>难度</b><div id="soloLevel" class="chips"></div>
-            <div class="solo-send"><input id="soloExtra" maxlength="300" placeholder="写哪里、想要什么感觉" aria-label="补充要求"><button type="submit">写</button></div></form>
-        </div>
       </div>
       <div id="band" hidden>
         <button id="bandPlay" type="button" title="播放伴奏（空格）" aria-label="播放伴奏"><i data-icon="play" data-size="16"></i><i data-icon="square" data-size="14"></i></button>
         <span id="bandWhere"></span><button id="bandLoop" type="button" title="循环这几小节，点一下取消" hidden> <i data-icon="x" data-size="12"></i></button>
-        <span id="bandMix" role="group" aria-label="声部"><button type="button" value="drums">鼓</button><button type="button" value="bass">贝斯</button><button type="button" value="comp">和弦</button><button type="button" value="solo" hidden>Solo</button></span>
-        <span id="bandSet"><select id="soloTone" aria-label="solo 音色" title="solo 音色" hidden></select>
-        <select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
+        <span id="bandMix" role="group" aria-label="声部"><button type="button" value="drums">鼓</button><button type="button" value="bass">贝斯</button><button type="button" value="comp">和弦</button></span>
+        <span id="bandSet"><select id="bandVersion" aria-label="编配版本" title="切换编配试听，星号为采用的版本" hidden></select><select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
         <span class="tempo"><button id="bandSlower" type="button" aria-label="慢 5 拍"><i data-icon="minus" data-size="13"></i></button><input id="bandBpm" type="number" min="30" max="300" aria-label="速度 BPM" title="速度 BPM"><button id="bandFaster" type="button" aria-label="快 5 拍"><i data-icon="plus" data-size="13"></i></button></span>
         <select id="bandKey" aria-label="调" title="移调"></select></span>
       </div>
     </section>
-    <section id="stage" lang="en" class="stage" aria-label="Score" hidden>
+    <section id="stage" class="stage" aria-label="扒谱" hidden>
       <header class="stage-head">
-        <button id="libraryToggle" type="button" class="icon-btn" aria-label="Toggle library" title="Toggle library"><i data-icon="rail" data-size="16"></i></button>
+        <button id="libraryToggle" type="button" class="icon-btn" aria-label="资料库" title="资料库"><i data-icon="rail" data-size="16"></i></button>
         <div class="score-info"><h2 id="songTitle"></h2><span id="songFacts" class="facts"></span></div>
         <span class="icon-btns">
-          <button id="songCopy" class="icon-btn" type="button" title="Copy tab" aria-label="Copy tab"><i data-icon="copy" data-size="15"></i></button>
-          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="Hide chat (⌘E)"><img class="buddy" src="./komo.svg" alt=""> Ask Komo</button>
-          <button id="songClose" class="icon-btn" type="button" title="Close score" aria-label="Close score"><i data-icon="x" data-size="17"></i></button>
+          <button id="songCopy" class="icon-btn" type="button" title="复制吉他谱" aria-label="复制吉他谱"><i data-icon="copy" data-size="15"></i></button>
+          <button type="button" id="askKomo" aria-expanded="true" aria-controls="chat" title="收起对话 (⌘E)"><img class="buddy" src="./komo.svg" alt=""> 问 Komo</button>
+          <button id="songClose" class="icon-btn" type="button" title="关闭" aria-label="关闭"><i data-icon="x" data-size="17"></i></button>
         </span>
       </header>
       <div class="watch"><video id="video" preload="auto" playsinline></video><div class="partner">
-          <div class="now" id="chordRow"></div>
+          <div id="chordRow" aria-label="现在和后面的和弦"></div>
           <div id="board" hidden>
             <div id="neck"></div>
-            <div class="key"><span>● Now</span><span>◌ Next</span><strong id="fingerName"></strong></div>
           </div>
         </div>
       </div>
@@ -175,26 +167,26 @@
       <div id="jobs" class="jobs" aria-live="polite" hidden></div>
       <div class="controls">
         <button id="play" type="button"></button>
-        <input id="seek" type="range" min="0" max="10000" value="0" aria-label="Playback position">
+        <input id="seek" type="range" min="0" max="10000" value="0" aria-label="播放位置">
         <span id="clock"></span>
-        <button id="speed" type="button" value="1" popovertarget="rateMenu" title="Playback speed">100%</button>
+        <button id="speed" type="button" value="1" popovertarget="rateMenu" title="播放速度">100%</button>
       </div>
       <div id="practice" class="practice" hidden>
         <div class="switcher" id="views" hidden>
-          <button id="follow" type="button">Follow</button><button id="sheet" type="button">Full tab</button>
+          <button id="follow" type="button">跟弹</button><button id="sheet" type="button">整页谱</button>
         </div>
-        <div id="picked" role="group" aria-label="Selected bars" hidden>
+        <div id="picked" role="group" aria-label="选中的小节" hidden>
           <b id="pickedBars"></b>
-          <button id="loopBars" type="button" aria-pressed="false" title="Loop these bars"><i data-icon="repeat" data-size="13"></i>Loop</button>
-          <button id="rehearBars" type="button" title="Ask Komo to listen to these bars again">Re-analyze</button>
-          <button id="clearBars" type="button" aria-label="Clear selection" title="Clear selection (Esc)"><i data-icon="x" data-size="13"></i></button>
+          <button id="loopBars" type="button" aria-pressed="false" title="循环这几小节"><i data-icon="repeat" data-size="13"></i>循环</button>
+          <button id="rehearBars" type="button" title="让 Komo 再听一遍这几小节">重听</button>
+          <button id="clearBars" type="button" aria-label="取消选中" title="取消选中 (Esc)"><i data-icon="x" data-size="13"></i></button>
         </div>
       </div>
-      <div id="lane" tabindex="0" aria-label="Following tab. Click to seek or drag to select bars." hidden>
+      <div id="lane" tabindex="0" aria-label="跟弹谱，点一下跳到那里，拖过几小节选中" hidden>
         <div id="liveBar"></div>
         <div class="staff"><div id="belt"></div><div class="needle"></div></div>
       </div>
-      <div id="tab" class="tab" tabindex="0" aria-label="Guitar tab"></div>
+      <div id="tab" class="tab" tabindex="0" aria-label="吉他谱"></div>
     </section>
 
     <div id="chatGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调节面板宽度" title="拖动调整宽度，双击还原"></div>
@@ -389,12 +381,12 @@
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="./app.js"></script>
-  <div id="rateMenu" popover lang="en">
-    <div><span>Playback speed</span><button id="rateReset">Reset</button></div>
-    <div><button id="rateDown" aria-label="Slow down by 1%">−</button>
-      <label><input id="rateNumber" type="number" min="25" max="200" step="1" aria-label="Speed in percent">%</label>
-      <button id="rateUp" aria-label="Speed up by 1%">+</button></div>
-    <input id="rateSlider" type="range" min="25" max="200" step="1" aria-label="Playback speed">
+  <div id="rateMenu" popover aria-label="播放速度">
+    <div><span>播放速度</span><button id="rateReset">还原</button></div>
+    <div><button id="rateDown" aria-label="慢 1%">−</button>
+      <label><input id="rateNumber" type="number" min="25" max="200" step="1" aria-label="速度百分比">%</label>
+      <button id="rateUp" aria-label="快 1%">+</button></div>
+    <input id="rateSlider" type="range" min="25" max="200" step="1" aria-label="播放速度">
   </div>
   <dialog id="tunerDialog" class="music-dialog" aria-labelledby="tunerTitle" closedby="any">
     <header><i data-icon="tuner" data-size="19"></i><h2 id="tunerTitle">吉他调音器</h2><button class="icon-btn" aria-label="关闭调音器" data-close><i data-icon="x"></i></button></header>

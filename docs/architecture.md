@@ -34,7 +34,7 @@ src/
 ├─ runtime/    一轮的前后：队列、会话、审批、引擎选择、委派、定时
 ├─ engines/    三个引擎的适配和登录
 ├─ music/      扒谱：下载、听音分析、识别、乐谱、给助手的工具
-├─ memory/     技能库（随应用提供的两篇在仓库根目录 skills/）；长期记忆由 runtime/hindsight.ts 管理
+├─ memory/     技能库（随应用提供的在仓库根目录 skills/）；长期记忆由 runtime/hindsight.ts 管理
 ├─ harness/    Pi 的循环、上下文、压缩；prompts/ 放三段长提示词
 ├─ mcp/        连接外部 MCP；agents/ 把 Komo 的工具交给每个引擎
 ├─ tools/      工具定义、文件、bash、联网、权限
@@ -79,3 +79,33 @@ node_modules/.bin/electron --user-data-dir="$(mktemp -d /private/tmp/komo-test-X
 ```sh
 node_modules/.bin/electron --user-data-dir="$(mktemp -d /private/tmp/komo-test-XXXXXXXX)" test/desktop-scrub.mjs
 ```
+
+## 一轮桌面对话如何选择工具
+
+```mermaid
+flowchart TD
+  A[输入与引用] --> B[会话调度与引擎选择]
+  B --> C[系统提示词及条件性选区指令]
+  B --> D[历史或摘要及本轮 context]
+  B --> E[引擎工具与会话可用工具]
+  C --> F[模型]
+  D --> F
+  E --> F
+  F -->|直接回复| G[显示并保存]
+  F -->|工具调用| H[校验参数与权限]
+  H --> I[执行或返回拒绝原因]
+  I -->|工具结果| F
+  I -->|技能正文或工具定义| F
+```
+
+[系统提示词](../src/harness/prompts/system.ts)按配置生成。桌面用户消息包含选区资料时（仅有当前笔记路径除外），[ContextManager](../src/runtime/context-manager.ts)追加[阅读指令](../src/runtime/study.ts)。每轮的时间、笔记库、打开的歌曲、个人资料与记忆按可用性注入。技能目录首次、变化或重置后出现，正文由 `skill_read` 按需读取。历史可以经过压缩。桌面「上下文 → 模型看到的内容」预览当前设置，不能复原历史请求。
+
+[App](../src/runtime/app.ts) 先按服务状态和会话设置过滤工具。Pi 加上工作目录、网络和可用的 shell 工具。其他引擎有自己的原生工具。[原生工具目录](../src/tools/catalog.ts)按八类能力分组。基础、文件与网络、展示和读谱直接提供。自动化、视频扒谱、和弦伴奏和技能维护按需提供。工具本身仍由原模块注册，省下的是模型输入中的定义。启用的 MCP 定义达到 20,000 字符时也按需提供。
+
+[工具桥](../src/mcp/agents/bridge.ts)提供分类索引。模型用 `find_tool` 搜中文关键词、类别或确切工具名，每次最多取 5 个定义。再用 `use_tool` 传入工具名和参数。[执行端](../src/mcp/agents/host.ts)解包后，按会话可用清单查找，使用原工具的 schema 校验和权限检查。搜索不授予额外权限。Pi 原生工具与共享工具的直接文本结果上限为 16,000 个 UTF-16 代码单元。超过上限时，[ToolResults](../src/tools/results.ts) 把工具交回的文本缓存在应用数据目录，每轮最多 64 份、合计 32 MiB。模型收到 JSON 预览和本轮有效的句柄，用 `read_result` 按偏移量续读或用 `search_result` 查字面量。命令输出预览保留首尾。正常结束或取消时清理临时文件。工具自身仍可设置文件大小、行数等限制。
+
+动态上下文用 XML 分区，工作区和资料用 JSON 表达，外部文本统一转义。历史记录仍按外层 context 标签剥离。Pi 在生成请求时才附加工具返回的页图，单轮最多八张工具页图。工具历史和追踪只保留文字。
+
+例如，发送「把 1645 加到当前笔记」前，界面保存文件，附上 `kind: note`、标题、路径和 `active: true`。仅路径不会触发读谱提示。Pi 可按绝对路径 `read`，再用 `edit` 精确替换末尾一段并读回核对。空文件可用 `write`。搜索多篇笔记用 `grep`。查询本机 iReal Pro 库则用 `find_tool({query:"ireal_search"})` 获取定义，经 `use_tool` 查询 SQLite 并在界面选曲。
+
+运行 `node --import tsx scripts/tool-workflow.mjs` 可重新生成 `output/komo-workflow.html`，查看示例配置的分类、工具定义与提示词。

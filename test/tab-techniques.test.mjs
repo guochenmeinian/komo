@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { notate } from "../electron/renderer/rhythm.js";
-import { drawNote } from "../electron/renderer/tab.js";
+import { drawNote, fitBars } from "../electron/renderer/tab.js";
 
 test("重听后绘出推弦回落和滑线，缺少同弦落点时保留滑弦提示", () => {
   const score = notate({ firstBeat:0, beatsPerBar:4, capo:0, tuning:[64,59,55,50,45,40], notes:[
@@ -26,4 +26,11 @@ test("重听后绘出推弦回落和滑线，缺少同弦落点时保留滑弦�
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
   }
+});
+
+test("六线谱每行几小节：窄栏放两小节，字不放大", () => {
+  assert.deepEqual(fitBars(346, 250, 165), { count:2, width:173 });
+  assert.deepEqual(fitBars(346, 250, 240), { count:1, width:346 });
+  assert.deepEqual(fitBars(747, 250, 165), { count:3, width:250 });
+  assert.deepEqual(fitBars(900, 250, 165).count, 4);
 });

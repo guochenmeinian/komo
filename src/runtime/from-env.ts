@@ -21,10 +21,11 @@ export async function appFromEnv(channel: Channel, o: {
   skipMcp?: boolean;
   music?: AppOptions["music"];
 } = {}) {
-  const defaultEngine = engineId(process.env.KOMO_ENGINE || "pi");
+  const engines = createEngines(o.enginePaths);
+  // 没指定就用 Codex，没装 Codex 才用 Pi
+  const defaultEngine = engineId(process.env.KOMO_ENGINE || (engines.codex ? "codex" : "pi"));
   const piConfigured = process.env.LLM_BASE_URL && process.env.LLM_API_KEY && (process.env.KOMO_MODEL || process.env.LLM_MODEL);
   const brain = o.brain ?? (piConfigured || (defaultEngine === "pi" && channel !== "desktop") ? brainFromEnv() : undefined);
-  const engines = createEngines(o.enginePaths);
   if (!engines[defaultEngine as keyof typeof engines] && !(defaultEngine === "pi" && brain) && channel !== "desktop") throw new Error(`${ENGINE_LABELS[driverOf(defaultEngine)!]} 未安装或找不到命令`);
   const root = fsRoot();
   const configured = o.skipMcp ? { servers: [], errors: [] } : configuredMcpServers();

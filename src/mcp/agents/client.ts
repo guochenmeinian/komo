@@ -22,7 +22,8 @@ export function agentsClient(mount: Pick<AgentsMount, "url" | "token">) {
         risk: riskFromAnnotations(tool.annotations),
         run: async (args, ctx) => {
           const result = await post<AgentsCallResult>(AGENTS_PATHS.call, { name: tool.name, arguments: args, ...(ctx.callId && { itemId: ctx.callId }) }, ctx.signal);
-          const text = result.content.map((c) => c.text).join("\n");
+          const text = result.content.flatMap(c=>c.type==="text"?[c.text]:[]).join("\n");
+          for(const c of result.content) if(c.type==="image") ctx.image?.(c.data);
           if (result.isError) throw new Error(text);
           return text;
         },

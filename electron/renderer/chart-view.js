@@ -7,12 +7,12 @@ export function chordParts(name) {
   const m = /^([A-G])([#b]?)([^/]*)(?:\/([A-G])([#b]?))?$/.exec(name);
   if (!m) return { root:name, acc:"", quality:"", bass:"" };
   const sign = s => s ? s === "#" ? "♯" : "♭" : "";
-  const quality = m[3].replace(/^m7b5/,"ø7").replace(/^dim/,"°").replace(/^m(?!aj)/,"–").replace(/maj/,"△").replace(/^aug/,"+").replace(/b(?=\d)/g,"♭").replace(/#(?=\d)/g,"♯");
+  const quality = m[3].replace(/^m7b5/,"ø7").replace(/^dim/,"°").replace(/maj/,"△").replace(/^aug/,"+").replace(/b(?=\d)/g,"♭").replace(/#(?=\d)/g,"♯");
   return { root:m[1], acc:sign(m[2]), quality, bass:m[4] ? m[4] + sign(m[5]) : "" };
 }
 export const pretty = name => { const p = chordParts(name); return p.root + p.acc + p.quality + (p.bass && "/" + p.bass); };
 // 以根音字高为 1 的大致宽度，太挤的和弦按它缩小
-const wide = p => .62 + (p.acc ? .3 : 0) + p.quality.length * .33 + (p.bass ? .2 + p.bass.length * .36 : 0);
+const wide = p => .62 + (p.acc ? .3 : 0) + p.quality.length * .33 + (p.quality.includes("m") ? .18 : 0) + (p.bass ? .2 + p.bass.length * .36 : 0);
 
 /** 排行：每项 { index, col, span }，一行最多 16 格 */
 export function layout(blocks) {

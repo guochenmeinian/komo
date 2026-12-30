@@ -1,10 +1,11 @@
 // One tab per visited conversation. Drafts and conversations outside the recent
 // list may be absent from a snapshot, so only explicitly closed/deleted tabs leave.
+import { collapse } from "./motion.js";
 export function createChatTabs({ $, el, icon, switchTo, home, onError, materials = () => [], unused = () => false, closed = () => {} }) {
   const host = $("chatTabs"), strip = $("openTabs");
   const tabs = new Map();
   let selected, documentOpen = false, closing = false;
-  /** 一段对话一个标签：开着资料时，资料就放在它自己的标签里。还没聊过的对话用资料名当标签名 */
+  /** 一段对话一个标签，当前对话的资料排在它后面，都一样宽。别的对话只留一个标签。还没聊过的对话用资料名当标签名 */
   function dress() {
     const shelf = $("resourceTabs");
     const keys = id => materials(id).map(d => d.key).sort().join("\n"), here = keys(selected);
@@ -14,6 +15,7 @@ export function createChatTabs({ $, el, icon, switchTo, home, onError, materials
       if (!current && here && keys(id) === here && unused(id)) { forget(id); continue; }
       tab.wrap.classList.toggle("grouped", current && docs.length > 0);
       tab.wrap.classList.toggle("with-doc", !current && docs.length > 0);
+      tab.wrap.style.setProperty("--n", current ? docs.length + 1 : 1);
       // 位置没变就不动它，免得打断正在进行的拖动
       if (current && shelf && shelf.parentElement !== tab.wrap) tab.wrap.append(shelf);
       const name = docs.length && !current && tab.title === "新对话" ? docs[0].name + (docs.length > 1 ? " +" + (docs.length - 1) : "") : tab.title;
@@ -32,7 +34,7 @@ export function createChatTabs({ $, el, icon, switchTo, home, onError, materials
   function forget(id) {
     const shelf = $("resourceTabs");
     if (shelf && id === selected) host.append(shelf);
-    tabs.get(id)?.wrap.remove();
+    if (tabs.has(id)) collapse(tabs.get(id).wrap);
     tabs.delete(id);
   }
   async function close(id = selected) {
@@ -49,7 +51,7 @@ export function createChatTabs({ $, el, icon, switchTo, home, onError, materials
     finally { closing = false; }
   }
   function append(id) {
-    const wrap = el("div","resource-tab chat-tab"), button = el("button","chat-label");
+    const wrap = el("div","chat-tab fresh"), head = el("div","resource-tab thread-tab"), button = el("button","chat-label");
     const label = el("span"), x = el("button","tab-x");
     wrap.dataset.session = id;
     wrap.draggable = true;
@@ -60,8 +62,9 @@ export function createChatTabs({ $, el, icon, switchTo, home, onError, materials
     };
     x.append(icon("x",13));
     x.onclick = () => void close(id);
-    wrap.onauxclick = event => { if (event.button === 1) void close(id); };
-    wrap.append(button,x);
+    head.onauxclick = event => { if (event.button === 1) void close(id); };
+    head.append(button,x);
+    wrap.append(head);
     host.append(wrap);
     tabs.set(id,{wrap,button,label,x,title:"新对话"});
   }

@@ -205,7 +205,7 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
         menu.hidePopover();
         try { await ask("workInFolder", session()); toast("Komo 的工作目录已设为「" + view.name + "」"); } catch (error) { toast(error.message); }
       }),
-      button("x", "关闭笔记库", "不会删除文件", () => pick("closeFolder")));
+      ...view.local ? [] : [button("x", "返回 Komo 笔记", "不会删除文件", () => pick("closeFolder"))]);
     menu.replaceChildren(...rows);
     const r = anchor.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 268)) + "px";
@@ -220,7 +220,7 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
   return {
     ready, reload, choose: () => pick("chooseFolder"), menu: () => show(toggle), mark, base, parent,
     search(next) { if (next === query) return; query = next; panel.force(!!next && !!view); draw(true); },
-    root: () => view?.root, name: () => view?.name, notes: () => view?.notes ?? [], has: path => !!view?.notes.includes(path),
+    local: () => !!view?.local, root: () => view?.root, name: () => view?.name, notes: () => view?.notes ?? [], has: path => !!view?.notes.includes(path),
     /** [[双链]]：先按路径，再按文件名找 */
     find(link) {
       const want = link.split("#")[0].trim().replace(/\.md$/i, "").toLowerCase(), bare = p => p.replace(/\.(md|markdown)$/i, "").toLowerCase();

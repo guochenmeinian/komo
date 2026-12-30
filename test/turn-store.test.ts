@@ -298,8 +298,10 @@ test("恢复时默认引擎和权限已变化，仍然用收到消息时的 Pi �
     engines: {
       codex: fakeEngine("codex", async (input, turn) => { executed.push("codex"); return engine(input, turn); }),
       pi: fakeEngine("pi", async (input, turn) => {
-        const tool = (await agentsClient(input.agents!).tools()).find((t) => t.name === "trigger")!;
-        const result = await Promise.resolve(tool.run({ action: "create", name: "发版", instructions: "记录发版", schedule: { type: "once", at: "2099-01-01 09:00" } }, { now: () => new Date() })).then(() => "allowed", (e: Error) => e.message);
+        const tools = await agentsClient(input.agents!).tools();
+        assert.ok(!tools.some(t=>t.name==="trigger"));
+        const tool = tools.find(t=>t.name==="use_tool")!;
+        const result = await Promise.resolve(tool.run({ name:"trigger", arguments:{ action: "create", name: "发版", instructions: "记录发版", schedule: { type: "once", at: "2099-01-01 09:00" } } }, { now: () => new Date() })).then(() => "allowed", (e: Error) => e.message);
         executed.push("pi:" + (/denied/.test(result) ? "denied" : result));
         return engine(input, turn);
       }),
@@ -329,7 +331,7 @@ test("会话选择先于工具桥生效，关闭的应用无法被搜索、直�
     lists.push(tools.map((t) => t.name));
     const ctx = { now: () => new Date() };
     const find = tools.find((t) => t.name === "find_tool");
-    if (find) {
+    if (find && lists.length === 1) {
       results.push(await find.run({ query: "notion__edit" }, ctx));
       const use = tools.find((t) => t.name === "use_tool")!;
       for (const name of ["notion__edit", "github__create", "github__read"]) {
@@ -364,7 +366,8 @@ test("会话选择先于工具桥生效，关闭的应用无法被搜索、直�
     actions.setSessionTools("none", other);
     app.setExtraTools([...extra, { ...extra[0], name: "notion__read" }]);
     assert.equal(view.snapshot().sessionTools.catalog.some((t) => t.enabled), false);
-    assert.doesNotMatch(app.systemFor(app.getSession(other)), /find_tool/);
+    assert.match(app.systemFor(app.getSession(other)), /find_tool/);
+    assert.doesNotMatch(JSON.stringify(app.promptView(app.getSession(other))), /notion__|github__/);
     assert.equal(view.snapshot().sessionTools.listed.includes("delegate"), true);
     actions.openSession(id);
     assert.deepEqual(view.snapshot().sessionTools.catalog.filter((t) => t.enabled).map((t) => t.name), ["github__read"]);
@@ -372,7 +375,7 @@ test("会话选择先于工具桥生效，关闭的应用无法被搜索、直�
     actions.setSessionTools({ source: "mcp:github", name: "github__create", enabled: true }, id);
     await app.turn("看一下可用工具", "user", 1);
     assert.ok(lists[1].includes("github__create"));
-    assert.ok(!lists[1].includes("find_tool") && !lists[1].includes("notion__edit"));
+    assert.ok(lists[1].includes("find_tool") && !lists[1].includes("notion__edit"));
     actions.send("下一轮", id, "tools-queued");
     assert.throws(() => actions.setSessionTools("follow", id), /回复完/);
   } finally {

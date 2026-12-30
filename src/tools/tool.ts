@@ -13,6 +13,7 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** 这次调用在模型那边的编号，和界面上的工具条目对得上 */
   callId?: string;
+  image?: (pngBase64:string) => void;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

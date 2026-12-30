@@ -55,7 +55,7 @@ const compound = ([n, d]) => d === 8 && n % 3 === 0 && n > 3;
 export const beatsOf = meter => compound(meter) ? meter[0] / 3 : meter[0] * 4 / meter[1];
 
 /** 补齐每小节的拍数、实际要弹的和弦，以及给对话看的文字 */
-function finish(chart) {
+export function finish(chart) {
   let meter = [4,4], held = "N.C.";
   chart.blocks.forEach((b, i, all) => {
     if (b.meter) meter = b.meter;
@@ -250,3 +250,18 @@ export function route(blocks) {
   }
   return order;
 }
+
+/** 谱上的段落：[{ name, from, to }]，开头没标记的算到第一个标记之前 */
+export function sections(blocks) {
+  const out = [];
+  blocks.forEach((b, i) => {
+    if (b.section || !out.length) out.push({ name:b.section === "In" ? "前奏" : b.section ? /^[A-Z]$/.test(b.section) ? b.section + " 段" : b.section : "开头", from:i + 1, to:i + 1 });
+    else out.at(-1).to = i + 1;
+  });
+  return out;
+}
+
+/** "E major"、"C# minor" 这样的调名：主音，和显示用的写法 */
+const keyParts = key => /^([A-G])([#b♯♭]?)\s*(m(?!aj)\w*)?/.exec(key ?? "");
+export const chordHome = key => { const m = keyParts(key); return m ? pitchOf(m[1] + m[2]) : undefined; };
+export const keyName = key => { const m = keyParts(key); return m ? m[1] + m[2].replace("#","♯").replace("b","♭") + (m[3] ? " 小调" : " 大调") : key ?? ""; };

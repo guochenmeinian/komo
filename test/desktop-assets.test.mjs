@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { assets } from "../electron/assets.mjs";
-import { CONTEXT, prepareStudy, selectPages } from "../electron/renderer/study-context.js";
+import { sourceInfo, CONTEXT, prepareStudy, selectPages } from "../electron/renderer/study-context.js";
 
 test("桌面资源清单包含阅读器及全部界面模块，不暴露预加载脚本", () => {
   for (const [url, [file]] of assets) assert.ok(existsSync(file), url);
@@ -46,4 +46,27 @@ test("长笔记不能挤掉另一份资料，图片可以没有文本", async ()
   const parts = JSON.parse(suffix.slice(CONTEXT.length));
   assert.ok(parts[0].excerpt.endsWith("（节选）"));
   assert.equal(parts[1].excerpt,"第 8 小节");
+});
+
+test("旧引用拆分类型和标题，新引用保留文件路径与范围", async () => {
+  assert.deepEqual(sourceInfo({source:"练习 · 和弦谱 · 全曲"}), {kind:"chart",title:"练习",range:undefined});
+  assert.equal(sourceInfo({source:"笔记 · 本次对话"}).title,"本次对话");
+  const {suffix} = await prepareStudy([{label:"练习",kind:"chart",range:"第 5–8 小节",text:"F"},
+    {label:"练习",kind:"note",path:"/notes/练习.md",active:true}], "chat","",()=>assert.fail());
+  const [chart,note] = JSON.parse(suffix.slice(CONTEXT.length));
+  assert.deepEqual(sourceInfo(chart), {kind:"chart",title:"练习",range:"第 5–8 小节"});
+  assert.deepEqual(note,{kind:"note",source:"练习",path:"/notes/练习.md",active:true});
+});
+
+test("PDF 检索可继续翻页，扫描页和越界裁剪有明确反馈",async()=>{
+  const {inspectPdf}=await import("../electron/renderer/study-context.js");
+  const doc={numPages:25,getPage:async n=>({getTextContent:async()=>({items:n===8?[]:[{str:n===23?"Jazz harmony":"练习"}]})})};
+  const args={action:"search",query:"jazz"};
+  const first=await inspectPdf(doc,args);
+  assert.deepEqual(first.no_text_layer,[8]);
+  assert.equal(first.next_page,21);
+  const last=await inspectPdf(doc,{...args,page:first.next_page});
+  assert.equal(last.matches[0].page,23);
+  assert.equal(last.next_page,null);
+  await assert.rejects(inspectPdf(doc,{action:"view",crop:{x:.7,y:0,width:.4,height:1}}),/截图/);
 });

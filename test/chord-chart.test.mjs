@@ -106,15 +106,22 @@ test("指板标出 18 品内的全部和弦音，写音程", () => {
   assert.deepEqual(names("A/B"), ["R","3","5","9"]);
 });
 
-test("写 solo：划线的范围直接用，没说就先问", async () => {
-  const { request, sections } = await import("../electron/renderer/solo-brief.js");
+test("段落、调名和后面几个和弦的级数", async () => {
+  const { chordHome, degreeName, keyName, sections } = await import("../electron/renderer/chord-sheet.js");
   const blocks = Array.from({ length:20 }, (_, i) => ({ section:{ 0:"In", 4:"A", 12:"B" }[i] }));
   assert.deepEqual(sections(blocks).map(s => [s.name, s.from, s.to]), [["前奏",1,4],["A 段",5,12],["B 段",13,20]]);
-  const ask = (range, extra = "") => request({ range, extra, style:"mine", level:"easy" });
-  assert.match(ask({ from:5, to:8 }), /第 5–8 小节.*记忆/);
-  assert.doesNotMatch(ask({ from:5, to:8 }), /先问/);
-  assert.match(ask(null, "B 段，多留白"), /B 段，多留白.*先问/);
-  assert.match(ask({ from:5, to:5 }), /第 5 小节.*先问/);
+  assert.deepEqual(["E major","C# minor","Bb major","F#m","G"].map(keyName), ["E 大调","C♯ 小调","B♭ 大调","F♯ 小调","G 大调"]);
+  assert.deepEqual(["C#m7","F#7","A/B","E6"].map(c => degreeName(c, chordHome("E major"))), ["VIm","II","IV/V","I"]);
+  assert.equal(chordHome(""), undefined);
+});
+
+test("播放位置匀着走，跳转时直接跟过去", async () => {
+  const { steadyClock } = await import("../electron/renderer/motion.js");
+  // 声卡每 20 毫秒才更新一次，画面 60 帧
+  const clock = steadyClock(), shown = Array.from({ length:60 }, (_, i) => clock(Math.floor(i * 16 / 20) * .02, 1, i * 16));
+  const steps = shown.slice(20).map((t, i) => t - shown[i + 19]);
+  assert.ok(Math.min(...steps) > .012 && Math.max(...steps) < .02, steps.join());
+  assert.equal(clock(5, 1, 976), 5);
 });
 
 test("时值：切分、附点、三连音、休止和 12/8", async () => {
@@ -182,4 +189,20 @@ test("级数：同一个和弦在大调和关系小调里各是几级", () => {
   const row = (names, tonic) => names.map(n => degreeName(n, tonic));
   assert.deepEqual(row(["F","Dm7","Gm7","C7","A","Bbm6","C/E","Bm7b5"],5), ["I","VIm","IIm","V","III","IVm","V/VII","♯IVø"]);
   assert.deepEqual(row(["Dm7","F","A7","Bb","N.C."],2), ["Im","♭III","V","♭VI",""]);
+});
+
+test("编配按显示调改写、保护手改和反复，失败时原稿不变",async()=>{
+  const {patchArrangement,arrangementDiff}=await import("../electron/renderer/backing.js");
+  const original=chart("[C   |F   |x   |G   Z").blocks;
+  const base={harmony:{},chords:{4:{hand:true,notes:[],key:0}}};
+  const change=bar=>({bar,harmony:[{beat:1,name:"Dmaj7"}]});
+  assert.throws(()=>patchArrangement(original,base,[change(1),change(4)],2,false),/手动/);
+  assert.throws(()=>patchArrangement(original,base,[change(2)],2,false),/反复/);
+  assert.throws(()=>patchArrangement(original,base,[{bar:1,grips:[{beat:1,frets:"x12399"}]}],2,false),/跨度|跨了/);
+  assert.deepEqual(base.harmony,{});
+  const next=patchArrangement(original,base,[change(1)],2,false);
+  assert.equal(next.harmony[1][0].name,"Cmaj7");
+  const diff=arrangementDiff(original,base,next,2);
+  assert.deepEqual(diff.map(d=>d.bar),[1]);
+  assert.equal(diff[0].after.harmony[0].name,"Dmaj7");
 });

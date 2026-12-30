@@ -1,10 +1,3 @@
-// Snapshot discrete layout changes only. Continuous resizing and scrubbing
-// stay on the live renderer, without an extra transition per frame.
-export function transition(change) {
-  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
-  document.startViewTransition(change);
-}
-
 // The score stays mounted while the conversation opens or closes. Widths live in panes.js.
 export function bindDrawer({ $, app }) {
   const toggle = $("askKomo");
@@ -14,14 +7,14 @@ export function bindDrawer({ $, app }) {
     app.classList.toggle("score-focus", !open);
     if (open) drawer.opened();
     toggle.setAttribute("aria-expanded", open);
-    toggle.title = open ? "Hide chat (⌘E)" : "Ask about this score (⌘E)";
+    toggle.title = open ? "收起对话 (⌘E)" : "问 Komo (⌘E)";
     if (focus) {
       const score = !$("reader").hidden ? $("paper") : $("lane").hidden ? $("tab") : $("lane");
       (open ? $("input") : score).focus({ preventScroll: true });
     }
   }
   toggle.onclick = () => {
-    transition(() => show(app.classList.contains("score-focus")));
+    show(app.classList.contains("score-focus"));
   };
   return drawer;
 }

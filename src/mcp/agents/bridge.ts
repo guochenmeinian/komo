@@ -1,14 +1,11 @@
-/**
- * 工具桥，照 OpenMausBot server/drivers/agents-bridge.ts：MCP 工具的定义太大时（Notion 一家 65 个、约 4 万 token），
- * 每轮只列 komo 自己的工具加 find_tool / use_tool，用到哪个 MCP 工具再查它的说明和参数，用 use_tool 跑。
- * use_tool 在 host 里拆成真正的工具名，权限、校验和直接调用完全一样。
- */
+// 先过滤会话可用工具，再按目录延迟提供低频原生工具和大型 MCP 目录的定义。
+import { groupOf, searchHints } from "../../tools/catalog.js";
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ToolDef } from "../../tools/tool.js";
+import { MAX_TOOL_CHARS, defineTool, type ToolDef } from "../../tools/tool.js";
 import { terms } from "../../shared/terms.js";
 
 export const FIND_TOOL = "find_tool", USE_TOOL = "use_tool";
-const BRIDGE_CHARS = 20_000, FIND_MATCHES = 5, FIND_CHARS = 24_000, NAMES_CHARS = 1_500;
+const BRIDGE_CHARS = 20_000, FIND_MATCHES = 5, FIND_CHARS = MAX_TOOL_CHARS - 800, NAMES_CHARS = 1_500;
 
 const size = (t: ToolDef) => JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }).length;
 
@@ -24,20 +21,27 @@ function namesList(names: string[]) {
 /** 藏起来的工具（MCP 的）定义加起来不到 2 万字符时什么都不变 */
 export function hiddenTools(tools: readonly ToolDef[]): ToolDef[] {
   const mcp = tools.filter((t) => t.source?.startsWith("mcp:"));
-  return mcp.reduce((n, t) => n + size(t), 0) < BRIDGE_CHARS ? [] : mcp;
+  const large = mcp.reduce((n, t) => n + size(t), 0) >= BRIDGE_CHARS;
+  return tools.filter(t => groupOf(t)?.lazy || (large && t.source?.startsWith("mcp:")));
 }
 
 export function listedTools(tools: readonly ToolDef[]): ToolDef[] {
   const hidden = new Set(hiddenTools(tools));
   if (!hidden.size) return [...tools];
-  const names = namesList([...hidden].map((t) => t.name));
+  const categories = new Map<string,string[]>();
+  for (const t of hidden) {
+    const group = groupOf(t)?.title ?? "MCP";
+    if (!categories.has(group)) categories.set(group, []);
+    categories.get(group)!.push(t.name);
+  }
+  const names = [...categories].map(([group, names]) => group + " " + namesList(names)).join(" / ");
   return [
     ...tools.filter((t) => !hidden.has(t)),
     defineTool({
       name: FIND_TOOL, risk: "read",
       description: `Find a tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with ${USE_TOOL}. Tools reached this way: ${names}`,
       parameters: Type.Object({ query: Type.String({ description: "What you want to do, in a few words, or a tool's exact name." }) }),
-      run: ({ query }) => findTools(hiddenTools(tools), query, tools.filter((t) => !hidden.has(t))),
+      run: ({ query }) => findTools([...hidden], query, tools.filter((t) => !hidden.has(t))),
     }),
     defineTool({
       name: USE_TOOL,
@@ -56,27 +60,32 @@ export function findTools(hidden: readonly ToolDef[], query: string, own: readon
   const q = query.trim();
   // 问的是 Komo 自己的工具：有的引擎把工具表收起来，模型会来这里找
   const asked = own.filter((t) => q.split(/[^\w-]+/).includes(t.name));
-  if (asked.length) return JSON.stringify({ matches: asked.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })), next: `These are Komo's own tools and already available: call them directly by name, not through ${USE_TOOL}.` });
   const exact = hidden.find((t) => t.name === q);
   const words = terms(q.replace(/[_-]+/g, " "));
-  const ranked = exact ? [exact] : hidden
+  const ranked = asked.length ? asked : exact ? [exact] : hidden
     .map((t) => {
-      const name = t.name.toLowerCase().replace(/[_-]+/g, " "), description = t.description.toLowerCase();
-      return { t, score: words.reduce((n, w) => n + (name.includes(w) ? 3 : description.includes(w) ? 1 : 0), 0) };
+      const name = t.name.toLowerCase().replace(/[_-]+/g, " "), description = t.description.toLowerCase() + " " + searchHints(t);
+      return { t, score: groupOf(t)?.title === q ? 10 : words.reduce((n, w) => n + (name.includes(w) ? 3 : description.includes(w) ? 1 : 0), 0) };
     })
     .filter((x) => x.score > 0).sort((a, b) => b.score - a.score).map((x) => x.t);
+  // Budget for the serialized result, including schema, instructions and omitted names.
   const matches: { name: string; description: string; inputSchema: unknown }[] = [], notShown: string[] = [];
-  let chars = 0;
+  const result = () => JSON.stringify({
+    matches, ...(notShown.length && { alsoMatched:notShown }),
+    next: asked.length ? "Call Komo tools directly by name, not through use_tool."
+      : matches.length ? "Use use_tool with the exact name and arguments matching inputSchema. Look up omitted names separately."
+      : notShown.length ? "Schemas too large. Try a narrower tool."
+      : "Nothing matched. Try other words, or one of these names: " + namesList(hidden.map(t => t.name))
+  });
   for (const t of ranked.slice(0, FIND_MATCHES)) {
-    const match = { name: t.name, description: t.description, inputSchema: t.parameters };
-    const n = JSON.stringify(match).length;
-    if (matches.length && chars + n > FIND_CHARS) { notShown.push(t.name); continue; }
+    const match = { name:t.name, description:t.description, inputSchema:t.parameters };
     matches.push(match);
-    chars += n;
+    if (result().length > FIND_CHARS) {
+      match.description = t.description.slice(0, 240) + "…";
+      if (result().length > FIND_CHARS) { matches.pop(); notShown.push(t.name.slice(0, 100)); }
+    }
   }
-  return JSON.stringify(matches.length
-    ? { matches, ...(notShown.length && { alsoMatched: notShown }), next: `Run one with ${USE_TOOL}({ "name": "...", "arguments": { ... } }), with arguments that fit its inputSchema.${notShown.length ? ` alsoMatched were too large to show here: call ${FIND_TOOL} with one's exact name for its schema.` : ""}` }
-    : { matches, next: `Nothing matched. Try other words, or one of these names: ${namesList(hidden.map((t) => t.name))}` });
+  return result();
 }
 
 /** use_tool 拆成真正要跑的工具名和参数；别的调用原样返回 */

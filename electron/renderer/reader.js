@@ -1,5 +1,5 @@
 import { createBacking } from "./backing.js";
-import { documentPages, IMAGE_LIMIT } from "./study-context.js";
+import { inspectPdf, documentPages, IMAGE_LIMIT } from "./study-context.js";
 import { chordSheet, libraryChart } from "./chord-sheet.js";
 import { engrave } from "./engrave.js";
 const PAGE_BARS = 18;
@@ -264,7 +264,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     const label = item.bar ? "第 " + item.bar + (item.to ? "–" + item.to : "") + " 小节" : chart ? "全曲" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
     const excerpt = chart ? backing.text(item.bar || 1, item.to || item.bar || blocks.length) : item.bar ? blocks[item.bar-1].tab : item.rect ? "" : selectedText || text;
     const track = chart ? "和弦谱" : blocks && tracks.selectedOptions[0]?.text;
-    const result = { label: [item.name, track, label, selectedText && "选中内容"].filter(Boolean).join(" · "), text: excerpt.slice(0, 6000) };
+    const result = { ...(chart && whole && {chart:backing.about()}), label:item.name, kind:chart ? "chart" : "file", range:chart ? (item.bar ? label : undefined) : [track,label,selectedText && "选中内容"].filter(Boolean).join(" · "), text: excerpt.slice(0, 6000) };
     if (canvas) {
       const [x,y,w,h] = item.rect || [0,0,1,1];
       const width = canvas.width*w, height = canvas.height*h, factor = Math.min(1, 1800 / Math.max(width,height));
@@ -334,6 +334,17 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
   }
   async function inspect(action,args) {
     if (!item) throw Error("请先在当前会话打开谱面");
+    if (action==="document") {
+      if (!pdf) throw Error("请打开 PDF");
+      const doc=pdf, source=item.name;
+      const result=await inspectPdf(doc,args);
+      if (doc!==pdf) throw Error("资料已切换");
+      return {source,...result};
+    }
+    if (action==="arrangement") {
+      if (!chart) throw Error("编配需要打开 iReal 或 MusicXML 和弦谱");
+      return backing.arrangement(args);
+    }
     if (action==="practice") {
       if (!chart) throw Error("伴奏需要打开本机 iReal Pro 或带和弦的 MusicXML");
       return backing.prepare(args);
@@ -346,13 +357,14 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     const source=item.name;
     if (!Number.isInteger(page) || page<1) throw Error("无效页码");
     if (blocks) {
+      if (chart && args.detail==="overview") return {source,...backing.about(),totalBars:blocks.length};
       const size=PAGE_BARS;
       const first=from ?? (args.page ? undefined : item.bar) ?? (page-1)*size+1;
       const last=to ?? (chart && !from && item.to ? Math.min(item.to,first+15) : Math.min(first+15,blocks.length));
       if (![first,last].every(Number.isInteger) || first<1 || last<first || last>blocks.length || last-first>=16)
         throw Error("请指定有效的 1–16 个小节，共 "+blocks.length+" 小节");
       if (chart) return {source,...backing.about(),totalBars:blocks.length,selected:item.bar ? {from:item.bar,to:item.to || item.bar} : null,
-        bars:Array.from({length:last-first+1},(_,i)=>backing.describe(first+i))};
+        bars:Array.from({length:last-first+1},(_,i)=>backing.describe(first+i,args.detail))};
       return {source,totalBars:blocks.length,selected:item.bar,bars:blocks.slice(first-1,last).map((b,i)=>({bar:first+i,text:b.tab.slice(0,600)}))};
     }
     if (from || to) throw Error("PDF 和文本请按页码读取");
@@ -366,7 +378,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     if (lines && page<=Math.ceil(lines.length/60)) return {source,page,excerpt:lines.slice((page-1)*60,page*60).join("\n").slice(0,7800)};
     throw Error("页码超出范围或文档尚未加载");
   }
-  // 页图一次最多发四页，长的谱先做前四页，剩下的由用户接着说
-  $("readerChart").onclick = () => { if (pdf) send(pdf.numPages > 4 ? "把这份谱的第 1 页、第 2 页、第 3 页、第 4 页做成能播放的和弦谱。" : "把这份谱做成能播放的和弦谱。"); };
+  // 附件先发连续的前几页，模型可在创建曲谱前按需读取余页。
+  $("readerChart").onclick = () => { if (pdf) send(pdf.numPages > 4 ? "把整份 PDF 做成能播放的和弦谱。先看第 1 页、第 2 页、第 3 页、第 4 页，再按顺序读取余页。" : "把这份谱做成能播放的和弦谱。"); };
   return { open, hush:backing.hush, context, locate, inspect, chart:() => chart && item && { title:chart.title || item.name, composer:chart.composer, key:chart.key, blocks:chart.blocks, range:item.bar ? { from:item.bar, to:item.to || item.bar } : null } };
 }

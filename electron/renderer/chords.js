@@ -39,7 +39,7 @@ export function parseChord(name) {
   return { root, bass:m[3] ? pitchOf(m[3]) : root, tones:[...tones], third:tones.has(4) ? 4 : tones.has(3) ? 3 : sus ? 5 : undefined };
 }
 export const chordTones = c => new Set([...c.tones.map(t => (c.root + t) % 12), c.bass]);
-/** 一个音在和弦里是几度：写 solo 后拿来自查 */
+/** 一个音在和弦里是几度：写完按法后拿来自查 */
 export const degree = (midi, c) => { const n = ((midi - c.root) % 12 + 12) % 12; return n === 3 && c.tones.includes(4) ? "♯9" : DEGREES[n]; };
 /** 指板上写的音程：根音是 R，按和弦的写法叫（C6 的 A 是 6，Csus4 的 F 是 4，Cdim7 的 A 是 ♭♭7） */
 export function interval(midi, c) {

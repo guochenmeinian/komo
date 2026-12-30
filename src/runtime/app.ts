@@ -32,6 +32,7 @@ import { MODES, type Answer, type Mode } from "../tools/permission.js";
 import { bashTool } from "../tools/shell.js";
 import { workspacePath, workspaceTools } from "../tools/workspace.js";
 import { showTools } from "../tools/show.js";
+import { ToolResults } from "../tools/results.js";
 import { BUILTIN_TOOLS, toTool, type ToolDef } from "../tools/tool.js";
 import { searchProvider, webTools } from "../tools/web.js";
 import { admit, type AdmissionDecision, type FollowUp } from "./admission.js";
@@ -67,7 +68,7 @@ export interface AppOptions {
   /** 新会话的工作目录（对应 OpenMausBot bot 的 working folder）；null 表示每个会话用自己的目录；不给就是 root */
   workspace?: string | null;
   /** 扒谱（桌面）：给每个引擎的工具，每轮告诉模型的「现在开着哪首歌」，以及用户插话时通知一声，别让等扒谱的工具挡着 */
-  music?: { tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | undefined; heard?: (sessionId: string) => void };
+  music?: { tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | Record<string, unknown> | undefined; heard?: (sessionId: string) => void };
   /** 测试用：额外给 Pi 的工具 */
   piTools?: ToolDef[];
   hindsight?: Hindsight;
@@ -91,6 +92,8 @@ export class App {
   private readonly registry: EngineRegistry;
   readonly agents: AgentsHost;
   readonly defaultEngine: EngineId;
+  /** 桌面版打开的笔记库，没打开就没有 */
+  notesFolder?: () => string | undefined;
   readonly root: string;
   readonly channel: Channel;
   readonly scheduler: Scheduler;
@@ -138,6 +141,7 @@ export class App {
   private readonly draftSessions: boolean;
   private activeAbort?: AbortController;
   /** 正在跑的这一轮在 agents 服务里的编号，和它所在委派树的根 */
+  private results?: ToolResults;
   private liveTurnId?: string;
   private liveRoot?: string;
   /** 一次性延时任务从消息入队算起，包括排队、模型响应和审批时间。 */
@@ -271,7 +275,8 @@ export class App {
   private piToolsFor(cwd: string): ToolDef[] {
     const ws = { cwd, dataDir: this.dataDir };
     const bash = this.hasBash ? bashTool(ws) : null;
-    return [...workspaceTools(ws), ...(bash ? [bash] : []), ...webTools(), ...this.piExtra];
+    const native = [...workspaceTools(ws), ...(bash ? [bash] : []), ...webTools(), ...this.piExtra];
+    return this.results?.wrap(native) ?? native;
   }
 
   /** 全局连接只决定上限。在进入工具桥之前过滤，列出、搜索和调用共用这份清单。 */
@@ -285,7 +290,9 @@ export class App {
 
   private sharedTools(session: Session, turn?: AgentsTurn) {
     const tools = this.selectedTools(session);
-    return this.delegation ? [...tools, this.delegation.tool(turn)] : tools;
+    const shared = this.delegation ? [...tools, this.delegation.tool(turn)] : tools;
+    if (turn && this.results && turn.turnId === this.liveTurnId) return [...this.results.wrap(shared), ...this.results.tools()];
+    return [...shared, ...new ToolResults(join(this.dataDir,"tool-results")).tools()];
   }
 
   /** 界面可以列出所有已连接的应用，包括在这段对话里关掉的工具。 */
@@ -742,6 +749,7 @@ export class App {
       const agentsTurn = this.agentsTurn(session.id, turnId, engineId, mode, origin);
       const mount = this.agents.mint(agentsTurn);
       token = mount.token;
+      this.results = new ToolResults(join(this.dataDir,"tool-results"));
       this.liveTurnId = turnId;
       this.liveRoot = agentsTurn.rootId;
       const study = this.contexts.isStudy(this.channel === "desktop" && kind === "user",user);
@@ -762,7 +770,7 @@ export class App {
         ? "Long-term memory unavailable this turn. Skip memory calls, including in skills. Do not infer past preferences." : undefined);
       const {done,stop,fold,cursor,messages} = await new TurnOrchestrator().run(adapter, driverOf(engineId)!, {
         ...(images.length && { images }),
-        threadId: session.id, text: user, ...this.contexts.build(this.systemFor(session,engineId),study,this.profile,open,memoryContext), ...choice, history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, ...this.contexts.build(this.systemFor(session,engineId),study,this.profile,open,memoryContext,this.notesFolder?.(),user), ...choice, history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
         traceSession: this.sessionKey,
         metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel, ...(due ? { task: due.task.id } : {}) },
@@ -803,6 +811,8 @@ export class App {
     } finally {
       this.live = undefined;
       if (token) this.agents.revoke(token);
+      try { this.results?.close(); } catch { this.emit({type:"error",message:"未能清理本轮工具结果缓存"}); }
+      this.results = undefined;
       this.liveTurnId = undefined;
       this.messageTime = undefined;
       this.liveRoot = undefined;

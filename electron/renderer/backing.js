@@ -1,19 +1,19 @@
 // 和弦谱的伴奏、吉他谱和播放条。谱面由 reader.js 打开，这里管声音、TAB 和每首歌自己的设置。
 import { arrange, chordTab, levels, strike, STYLES, styleOf } from "./band.js";
 import { chordTones, degree, noteName, parseChord, pitchOf, TUNING } from "./chords.js";
-import { beatsOf, degreeName, moveKey, moveName, route, usesFlats } from "./chord-sheet.js";
+import { finish, beatsOf, degreeName, moveKey, moveName, route, sections, usesFlats } from "./chord-sheet.js";
+import { createStrip } from "./chord-strip.js";
 import { drawChart, pretty } from "./chart-view.js";
 import { createFretboard } from "./fretboard.js";
 import { bendText, connect, rhythm, TECHNIQUES } from "./rhythm.js";
-import { createSoloBrief, sections } from "./solo-brief.js";
-import { review } from "./solo-check.js";
+import { enter, steadyClock } from "./motion.js";
 import { readTakes } from "./takes.js";
 import { createSynth, readBank } from "./synth.js";
 import { TabView } from "./tab.js";
-import { createTone, toneOf, TONES } from "./tones.js";
+import { createTone } from "./tones.js";
 
-// 吉他谱里的和弦和伴奏的和弦是同一个声部，写好的 solo 单独一个
-const PARTS = ["drums", "bass", "comp", "solo"];
+// 吉他谱里的和弦和伴奏的和弦是同一个声部。写 solo 先停用（docs/practice-workflow.md 的待办），以前写的还存在 store.solo 里
+const PARTS = ["drums", "bass", "comp"];
 const KEYS = ["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
 const KEYED = { b:"bend", r:"release", v:"vibrato", h:"legato", s:"slide", x:"dead", ".":"dot" };
 const round = n => Math.round(n * 1000) / 1000;
@@ -76,6 +76,66 @@ export function explain(notes, play) {
   return { degrees:text, outside };
 }
 
+// A version stores only replacements for written bars, in the original key.
+// Rebuild from the source every time so switching back also restores repeats.
+export function arrangedBlocks(original, harmony) {
+  const blocks=structuredClone(original);
+  for (const [n,events] of Object.entries(harmony)) {
+    const b=blocks[n-1];
+    if (!b) throw Error("原谱小节已变化，请重新打开");
+    b.again=0;
+    b.cells=events.map(c=>({...c,slot:c.beat*b.span/b.beats}));
+  }
+  return finish({blocks}).blocks;
+}
+
+export function patchArrangement(original, version, bars, key, flats) {
+  if (!bars?.length) throw Error("请指定修改的小节");
+  const next=structuredClone(version), seen=new Set();
+  for (const {bar:n,harmony,grips} of bars) {
+    const block=original[n-1];
+    if (!block || seen.has(n) || (!harmony && !grips)) throw Error("无效、重复或空白的小节修改："+n);
+    seen.add(n);
+    if (next.chords[n]?.hand) throw Error("第 "+n+" 小节有手动修改，已保留");
+    if (harmony) {
+      if (!harmony.length || harmony[0].beat!==1) throw Error("请从第一拍开始写和弦");
+      next.harmony[n]=harmony.map(({beat,name},i)=>{
+        if (!parseChord(name) || beat<1 || beat>=block.beats+1 || (i && beat<=harmony[i-1].beat))
+          throw Error("第 "+n+" 小节的和弦或拍位无效");
+        return {beat:beat-1,name:moveName(name,-key,flats)};
+      });
+    }
+    if (grips) {
+      const raw=grips.flatMap(g=>readFrets(g.frets).flatMap((fret,i)=>fret===null?[]:[{beat:g.beat,string:i+1,fret}]));
+      if(grips.length && !raw.length) throw Error("没有可发声的按法");
+      if(raw.length) next.chords[n]={key,notes:checkBar(n,block.beats,raw)};
+      else delete next.chords[n];
+    }
+  }
+  const before=arrangedBlocks(original,version.harmony), after=arrangedBlocks(original,next.harmony);
+  for(let i=0;i<after.length;i++) {
+    if(!seen.has(i+1) && JSON.stringify(before[i].play)!==JSON.stringify(after[i].play))
+      throw Error("改动会影响延音或反复的第 "+(i+1)+" 小节，请明确指定范围");
+  }
+  return next;
+}
+
+export function arrangementDiff(original,base,target,key) {
+  const a=arrangedBlocks(original,base.harmony), b=arrangedBlocks(original,target.harmony);
+  const describe=(blocks,v,n)=>{
+    const written=v.chords[n];
+    return {harmony:blocks[n-1].play.map(c=>({beat:c.beat+1,name:moveName(c.name,key,false)})),
+      ...(written && {writtenKeyOffset:written.key,notes:written.notes.map(x=>({...x,beat:x.beat+1}))})};
+  };
+  const changes=[];
+  for(let n=1;n<=a.length;n++) {
+    const before=describe(a,base,n), after=describe(b,target,n);
+    if(JSON.stringify(before)===JSON.stringify(after)) continue;
+    changes.push({bar:n,before,after});
+  }
+  return changes;
+}
+
 export function createBacking({ $, el, ask, changed, send, now, back }) {
   const bar = $("band"), sheetBox = $("paper"), tabBox = $("chartTab");
   let chart, item, store, view, context, synth, bank, takes, run, frame, timer, guitar, prepared, loading;
@@ -96,9 +156,93 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     },
     drawn:() => mark(),
   });
-  const neck = createFretboard($("chartNeck"), el, onNeck);
+  const neck = createFretboard($("chartNeck"), el, onNeck), strip = createStrip($("chartNow"), el), clock = steadyClock();
 
-  const save = () => { try { localStorage.setItem("komo.chart.v1." + item.path, JSON.stringify(store)); } catch { /* 存不下时这次照常用 */ } };
+  let original, revision, lastSaved;
+  const versionMenu=$("bandVersion");
+  function menu() {
+    versionMenu.hidden=store.versions.length<2;
+    versionMenu.replaceChildren(...store.versions.map(v=>new Option((v.id===store.preferred?"★ ":"")+v.name,v.id)));
+    versionMenu.value=store.active;
+  }
+  const storageKey=()=>"komo.chart.v1."+item.path;
+  function persist(next) {
+    if (localStorage.getItem(storageKey())!==lastSaved) throw Error("其他窗口已改谱，请重新打开");
+    const {chords,undo,...saved}=next;
+    const raw=JSON.stringify(saved);
+    localStorage.setItem(storageKey(),raw);
+    lastSaved=raw;
+    revision=crypto.randomUUID();
+  }
+  function save() {
+    const active=store.versions.find(v=>v.id===store.active);
+    active.chords=store.chords;
+    active.undo=store.undo;
+    try { persist(store); } catch (e) { console.warn("无法保存编配",e); }
+  }
+  function summary() {
+    return {revision,active:store.active,preferred:store.preferred,
+      versions:store.versions.map(({id,name})=>({id,name}))};
+  }
+  function arrangement({action,version,base,name,bars,revision:expected}) {
+    if(action==="list") return {...about(),totalBars:chart.blocks.length,selection:item.bar ? [item.bar,item.to || item.bar] : null};
+    if(expected!==revision && !["diff","validate"].includes(action)) throw Error("请重新读取当前谱面的 revision");
+    const next=structuredClone(store);
+    const get=id=>{
+      const v=next.versions.find(v=>v.id===id);
+      if(!v) throw Error("编配版本不存在，请重新读取");
+      return v;
+    };
+    if (["patch","preview","apply"].includes(action) && !version) throw Error("请指定目标编配版本");
+    const target=get(action==="revert"?"original":version ?? next.active);
+    const parent=get(base ?? "original");
+    if(action==="diff" || action==="validate") {
+      const changes=arrangementDiff(original,parent,target,next.key);
+      const warnings=[];
+      for(const {bar,after} of changes) {
+        if(!after.notes) continue;
+        const checked=checkBar(bar,original[bar-1].beats,after.notes);
+        const harmony=after.harmony.map(c=>({...c,beat:c.beat-1}));
+        if(after.writtenKeyOffset!==next.key) warnings.push({bar,reason:"已移调，请在预览中核对实际按法"});
+        else {
+          const {outside}=explain(checked,harmony);
+          if(outside) warnings.push({bar,outside});
+        }
+      }
+      return {revision,changes,warnings};
+    }
+    let created;
+    if(action==="fork") {
+      if(!name?.trim() || next.versions.some(v=>v.name===name.trim())) throw Error("请使用不重复的版本名");
+      created=crypto.randomUUID();
+      next.versions.push({...structuredClone(target),id:created,name:name.trim(),undo:[]});
+    } else if(action==="patch") {
+      if(target.id==="original" || target.id===next.preferred) throw Error("请先 fork 到新版本再修改");
+      const patch=patchArrangement(original,target,bars,next.key,usesFlats(chart.key || "C"));
+      if(bars.some(b=>next.versions[0].chords[b.bar]?.hand)) throw Error("原版包含手动修改，请保留");
+      Object.assign(target,patch,{undo:[]});
+    } else if(["preview","apply","revert"].includes(action)) {
+      next.active=target.id;
+      if(action!=="preview") next.preferred=target.id;
+    } else throw Error("未知编配操作");
+    const active=get(next.active);
+    next.chords=active.chords;
+    next.undo=active.undo;
+    const blocks=arrangedBlocks(original,active.harmony);
+    persist(next);
+    if(live()) stop();
+    store=next;
+    chart.blocks=blocks;
+    caret=null;
+    menu();
+    changed("paint");
+    return {...summary(),created};
+  }
+  versionMenu.onchange=()=>{
+    try { arrangement({action:"preview",version:versionMenu.value,revision}); }
+    catch(e) { menu(); window.alert(e.message); }
+  };
+
   const main = () => chart.blocks[0].beats;
   const flats = (c = chart, s = store) => usesFlats(moveKey(c.key || "C", s.key));
   const names = (b, c = chart, s = store) => b.play.map(x => ({ beat:x.beat, name:x.name === "N.C." ? x.name : moveName(x.name, s.key, flats(c, s)) }));
@@ -106,31 +250,30 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   const live = () => run && run.chart === chart ? run : undefined;
 
   /** 写好的谱记着当时的调；换调后整条平移，按不到就高八度 */
-  function written(layer) {
-    const bars = store[layer] ?? {}, list = Object.entries(bars), shift = b => ((store.key - b.key + 6) % 12 + 12) % 12 - 6;
+  function written() {
+    const bars = store.chords ?? {}, list = Object.entries(bars), shift = b => ((store.key - b.key + 6) % 12 + 12) % 12 - 6;
     const up = list.some(([, b]) => b.notes.some(n => n.fret + shift(b) < 0)) ? 12 : 0;
     return new Map(list.map(([n, b]) => [Number(n), b.notes.map(x => ({ ...x, fret:x.fret + shift(b) + up }))]));
   }
   /** 每小节吉他要弹的音，谱面和声音共用 */
   function arrangeGuitar() {
-    const own = written("chords"), state = { at:3 }, solo = written("solo");
+    const own = written(), state = { at:3 };
     const auto = chart.blocks.map((b, i) => {
       if (!own.has(i + 1)) return chordTab(store.style, names(b), b.beats, b.compound, state);
       const top = own.get(i + 1).map(n => n.fret).filter(Boolean);
       if (top.length) state.at = Math.min(...top);
       return own.get(i + 1);
     });
-    prepared = { own, solo, auto };
+    prepared = { own, auto };
     if (live()) run.prepared = prepared;
-    $("bandMix").lastElementChild.hidden = $("soloTone").hidden = !solo.size;
   }
 
   function drawTab() {
     if (tabBox.hidden) return;
-    const n = main(), solo = store.layer === "solo", spb = 60 / store.bpm;
-    const notes = chart.blocks.flatMap((b, i) => (solo ? prepared.solo.get(i + 1) ?? [] : prepared.auto[i]).map(x => ({ ...(x.bend ? { bend:x.bend } : {}), ...(x.tech ? { tech:x.tech } : {}), long:(x.length ?? 1) * n / b.beats, id:i * 1e6 + Math.round(x.beat * 1000) * 10 + x.string, beat:i * n + x.beat * n / b.beats, string:x.string, midi:TUNING[x.string-1] + x.fret, sure:1 })));
+    const n = main(), spb = 60 / store.bpm;
+    const notes = chart.blocks.flatMap((b, i) => prepared.auto[i].map(x => ({ ...(x.bend ? { bend:x.bend } : {}), ...(x.tech ? { tech:x.tech } : {}), long:(x.length ?? 1) * n / b.beats, id:i * 1e6 + Math.round(x.beat * 1000) * 10 + x.string, beat:i * n + x.beat * n / b.beats, string:x.string, midi:TUNING[x.string-1] + x.fret, sure:1 })));
     connect(notes, n);
-    const beatsOn = new Map(chart.blocks.map((b, i) => [i + 1, rhythm(solo ? prepared.solo.get(i + 1) ?? [] : prepared.auto[i], b.beats, b.compound).map(m => n === b.beats ? m : { ...m, scale:n / b.beats })]).filter(([, m]) => m.length));
+    const beatsOn = new Map(chart.blocks.map((b, i) => [i + 1, rhythm(prepared.auto[i], b.beats, b.compound).map(m => n === b.beats ? m : { ...m, scale:n / b.beats })]).filter(([, m]) => m.length));
     guitar = { rhythm:beatsOn, bpm:store.bpm, beats:Array.from({ length:chart.blocks.length * n + 1 }, (_, i) => i * spb), beatsPerBar:n, firstBeat:0, key:"", capo:0, tuning:TUNING, notes,
       chords:chart.blocks.flatMap((b, i) => b.again ? [] : names(b).map((c, k, all) => {
         // 只换低音时只写低音，三个和弦挤在一小节里也看得清
@@ -141,12 +284,12 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     tab.range(item.bar ? { from:item.bar, to:item.to || item.bar } : null);
     show();
     $("tabUndo").disabled = !store.undo.length;
-    $("tabClear").disabled = !Object.keys(store[store.layer] ?? {}).length;
+    $("tabClear").disabled = !Object.keys(store.chords ?? {}).length;
   }
 
   // ---- 手改谱 ----
   const step = bar => chart.blocks[bar-1].compound ? 1/3 : .5;
-  const shown = bar => (store.layer === "solo" ? prepared.solo.get(bar) : prepared.auto[bar-1]) ?? [];
+  const shown = bar => prepared.auto[bar-1] ?? [];
   const under = () => caret && shown(caret.bar).find(n => n.string === caret.string && Math.abs(n.beat - caret.beat) < .02);
   /** 把光标、选中的音和旁边的按钮画到现在的位置 */
   function mark() {
@@ -176,25 +319,25 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     if (!live()) { show(); scope(); }
   }
   /** 整层换算到现在的调再改，免得别的小节移调时把手改的音也带跑 */
-  const rebased = layer => Object.fromEntries([...written(layer)].map(([n, notes]) => [n, { ...store[layer][n], key:store.key, notes }]));
+  const rebased = () => Object.fromEntries([...written()].map(([n, notes]) => [n, { ...store.chords[n], key:store.key, notes }]));
   /** 换掉光标所在小节的音。同一拍跨几品由人自己决定，只拦按不出来的 */
   function edit(notes, next = caret) {
     if (notes.some(n => n.fret < 0 || n.fret > 22 || n.string < 1 || n.string > 6)) return;
     remember();
-    const { bar } = caret, layer = store.layer;
-    store[layer] = rebased(layer);
-    if (notes.length) store[layer][bar] = { key:store.key, hand:true, notes:notes.map(n => ({ ...n, beat:round(n.beat) })).sort((a, b) => a.beat - b.beat || a.string - b.string) };
-    else delete store[layer][bar];
+    const { bar } = caret;
+    store.chords = rebased();
+    if (notes.length) store.chords[bar] = { key:store.key, hand:true, notes:notes.map(n => ({ ...n, beat:round(n.beat) })).sort((a, b) => a.beat - b.beat || a.string - b.string) };
+    else delete store.chords[bar];
     caret = next;
     refresh();
   }
   function put(string, fret) {
     const old = under(), same = n => Math.abs(n.beat - caret.beat) < .02;
-    // 和弦层点别的弦是加一个音，solo 层是把这个音挪过去
-    const rest = shown(caret.bar).filter(n => n !== old || (store.layer === "chords" && string !== old.string)).filter(n => !(same(n) && n.string === string));
+    // 点别的弦是加一个音
+    const rest = shown(caret.bar).filter(n => n !== old || string !== old.string).filter(n => !(same(n) && n.string === string));
     const { bend, tech, length } = old ?? {}, kept = old && old.string === string ? { bend, tech } : {};
     if (!fret) delete kept.bend;
-    edit([...rest, tidy({ beat:caret.beat, string, fret, length:length ?? (store.layer === "solo" ? step(caret.bar) : undefined), ...kept })], { ...caret, string });
+    edit([...rest, tidy({ beat:caret.beat, string, fret, length, ...kept })], { ...caret, string });
     void pluck(under());
   }
   function onNeck(string, fret) {
@@ -270,15 +413,14 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     if (run || !note) return;
     try { await ready(); await warm([note]); } catch { return; }
     if (run) return;
-    if (sample?.tone !== store.tone) {
-      sample?.chain.close();
+    if (!sample) {
       const out = context.createGain();
       out.gain.value = .6;
       out.connect(context.destination);
-      sample = { tone:store.tone, chain:createTone(context, out, store.tone, store.bpm) };
+      sample = createTone(context, out, "clean", store.bpm);
     }
     const [e] = strike([{ ...note, beat:0, length:2 }], 4, "solo", "pop");
-    synth(sample.chain.input, soundOf(sample.chain, e), { ...e, at:context.currentTime + .01, long:Math.min(e.long, note.bend || note.tech ? .9 : .6) }, false);
+    synth(sample.input, soundOf(sample, e), { ...e, at:context.currentTime + .01, long:Math.min(e.long, note.bend || note.tech ? .9 : .6) }, false);
     clearTimeout(quiet);
     quiet = setTimeout(() => { if (!run) void context.suspend(); }, 1600);
   }
@@ -289,14 +431,12 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   function mode() {
     const guitarView = store.view === "tab";
     for (const b of $("chartViews").children) b.setAttribute("aria-pressed", String((b.value === "tab") === guitarView));
-    for (const b of $("tabLayers").children) b.setAttribute("aria-pressed", String(b.value === store.layer));
     sheetBox.hidden = guitarView;
     tabBox.hidden = !guitarView;
   }
   function controls() {
     $("bandStyle").value = store.style;
     $("bandBpm").value = store.bpm;
-    $("soloTone").value = store.tone;
     $("bandKey").replaceChildren(...KEYS.map((_, i) => { const n = (i - pitchOf(chart.key || "C") + 12) % 12, o = new Option(moveKey(chart.key || "C", n).replace("#","♯").replace("b","♭") + (n ? "" : " 原调"), String(n)); return o; }));
     $("bandKey").value = String(store.key);
     for (const b of $("bandMix").children) b.setAttribute("aria-pressed", String(!store.mute.includes(b.value)));
@@ -348,7 +488,7 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   }
   /** 解好这些音的录音。解不了就用备用的音源，不拦着播放 */
   const warm = notes => takes?.load(notes.map(x => TUNING[x.string - 1] + x.fret)).catch(() => {});
-  const level = p => store.mute.includes(p) ? 0 : levels(store.style)[p === "solo" ? "guitar" : p];
+  const level = p => store.mute.includes(p) ? 0 : levels(store.style)[p];
   const balance = () => { for (const p of PARTS) run.buses[p].gain.setTargetAtTime(level(p), context.currentTime, .02); };
   function room(ctx, out) {
     const size = ctx.sampleRate * 1.1, echo = ctx.createBuffer(2, size, ctx.sampleRate);
@@ -364,22 +504,22 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     stop(true);
     now.stop();
     run = request;
-    try { await ready(); await warm([...prepared.solo.values()].flat()); } catch (error) { if (run === request) stop(); throw error; }
+    try { await ready(); } catch (error) { if (run === request) stop(); throw error; }
     if (run !== request || version !== chart) return;
     const loop = item.to > item.bar, ctx = context, out = ctx.createDynamicsCompressor(), master = ctx.createGain(), buses = {};
     master.gain.value = .95;
     out.connect(master).connect(ctx.destination);
     const verb = room(ctx, out);
     for (const p of PARTS) { const g = buses[p] = ctx.createGain(); g.gain.value = level(p); g.connect(out); if (p !== "bass") g.connect(verb); }
-    const tone = createTone(ctx, buses.solo, store.tone, store.bpm);
     const all = loop ? Array.from({ length:item.to - item.bar + 1 }, (_, i) => item.bar - 1 + i) : route(chart.blocks);
     // 前奏只弹一遍
     const intro = chart.blocks[0].section === "In" ? Math.max(0, chart.blocks.findIndex(b => b.section && b.section !== "In")) : 0;
     let index = Math.max(0, all.indexOf((from ?? item.bar ?? 1) - 1));
     if (from && !all.includes(from - 1)) { all.splice(0, all.length, ...chart.blocks.keys()); index = from - 1; }
-    Object.assign(run, { loop, master, buses, tone, all, intro, index, pass:0, at:ctx.currentTime + .12, shown:[], state:{ bass:36, keys:[60] }, chokes:new Map(), count:store.count !== false });
+    Object.assign(run, { loop, master, buses, all, intro, index, pass:0, at:ctx.currentTime + .12, shown:[], state:{ bass:36, keys:[60] }, chokes:new Map(), count:store.count !== false });
     $("bandPlay").classList.add("on");
     $("bandPlay").setAttribute("aria-label", "停止");
+    clock.reset();
     schedule();
     timer = setInterval(schedule, 40);
     follow();
@@ -404,19 +544,16 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
       const style = store.style === "waltz" && b.beats !== 3 ? "swing" : store.style;
       const events = arrange({ style, beats:b.beats, compound:b.compound, play:name(b), next:next && name(next)[0].name, seed:i * 131 + r.pass * 977 + 7,
         fill:!!next?.section && following !== i, first:!!b.section && (r.pass > 0 || r.index > 0) }, r.state);
-      const own = prepared.own.get(i + 1), chords = store.view === "tab" && store.layer === "chords" || own;
+      const own = prepared.own.get(i + 1), chords = store.view === "tab" || own;
       const heard = chords ? events.filter(e => e.part !== "comp") : events;
       if (chords) heard.push(...strike(prepared.auto[i], b.beats, "comp", style).map(e => ({ ...e, vel:e.vel * .92, guitar:true })));
-      const solo = prepared.solo.get(i + 1);
-      if (solo) void warm(solo);
-      if (solo) heard.push(...strike(solo, b.beats, "solo", style, { before:prepared.solo.get(r.all[r.index - 1] + 1), after:prepared.solo.get(following + 1) }));
       const { bass, comp } = STYLES[style], gt = ["bossa"].includes(style) ? 24 : ["swing","waltz"].includes(style) ? 26 : ["folk","ballad"].includes(style) ? 25 : 27;
       for (const e of heard) {
-        const at = r.at + e.at * spb + (e.delay ?? 0), solos = e.part === "solo", voices = synth(solos ? r.tone.input : r.buses[e.part], solos ? soundOf(r.tone, e) : e.part === "drums" ? 0 : e.part === "bass" ? bass : e.part === "comp" && !e.guitar ? comp : gt, { ...e, at, long:e.long * spb }, e.part === "drums");
+        const at = r.at + e.at * spb + (e.delay ?? 0), voices = synth(r.buses[e.part], e.part === "drums" ? 0 : e.part === "bass" ? bass : e.part === "comp" && !e.guitar ? comp : gt, { ...e, at, long:e.long * spb }, e.part === "drums");
         // 闭镲会掐掉还在响的开镲
         if (e.part === "drums") for (const v of voices) if (v.choke) { for (const old of r.chokes.get(v.choke) ?? []) old.gain.gain.setTargetAtTime(0, at, .012); r.chokes.set(v.choke, [v]); }
       }
-      r.shown.push({ at:r.at, spb, bar:i + 1, beats:b.beats });
+      r.shown.push({ at:r.at, spb, bar:i + 1, beats:b.beats, index:r.index, step:r.step = (r.step ?? 0) + 1 });
       r.at += b.beats * spb;
       if (++r.index >= r.all.length) { r.index = r.loop ? 0 : Math.max(0, r.all.findIndex(x => x >= r.intro)); r.pass++; }
     }
@@ -424,7 +561,7 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   function follow() {
     if (!run) return;
     const here = live();
-    const time = context.currentTime - (context.outputLatency || 0), list = run.shown;
+    const time = clock(context.currentTime - (context.outputLatency || 0)), list = run.shown;
     while (list.length > 1 && list[1].at <= time) list.shift();
     const at = list[0];
     if (at && at.at <= time && !here) run.bar = at.bar ?? run.bar;
@@ -435,17 +572,10 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
         $("bandWhere").textContent = "第 " + at.bar + " 小节 · " + (Math.floor(beat) + 1);
         const fresh = run.bar !== at.bar;
         run.bar = at.bar;
-        show({ bar:at.bar, beat }, fresh);
+        show({ bar:at.bar, beat, index:at.index, step:at.step }, fresh);
       }
     }
     frame = requestAnimationFrame(follow);
-  }
-  /** 手在哪个把位：按这个和弦自动选的按法，取最低品起的四品（低把位带上空弦） */
-  function hand(bar, beat) {
-    const list = prepared.auto[bar-1] ?? [], onset = Math.max(...list.map(x => x.beat).filter(b => b <= beat + .02)), frets = list.filter(x => x.beat === onset && x.fret).map(x => x.fret);
-    if (!frets.length) return { from:0, to:4 };
-    const low = Math.min(...frets);
-    return { from:low <= 2 ? 0 : low, to:Math.max(low + 3, ...frets) };
   }
   function show(at = live() ? { bar:run.bar || item.bar || 1, beat:0 } : caret ?? { bar:cue || item.bar || 1, beat:0 }, fresh = false) {
     if (live()) {
@@ -455,19 +585,27 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     if (tabBox.hidden || !guitar) return;
     const b = chart.blocks[at.bar-1], n = main(), beat = (at.bar - 1) * n + at.beat * n / b.beats, time = beat * 60 / store.bpm;
     tab.cursor(time, !!live(), beat);
-    const list = names(b), k = list.findLastIndex(c => c.beat <= at.beat + .02), next = list[k+1] ?? (chart.blocks[at.bar] && names(chart.blocks[at.bar])[0]);
-    const name = list[Math.max(0, k)].name;
-    const notes = shown(at.bar);
-    const onsets = notes.map(x => x.beat).sort((a, c) => a - c);
-    const onset = onsets.findLast(x => x <= at.beat + .02);
-    // 突出现在要看的：solo 是这一小节要弹的音，和弦是手所在的把位；其余和弦音留个浅影子。正在响的 solo 音加圈
-    const solo = store.layer === "solo" && notes.length;
-    neck.show(name, solo ? notes : hand(at.bar, at.beat), solo ? notes.filter(x => x.beat === onset && at.beat < onset + (x.length ?? 1)) : []);
-    $("chartNow").textContent = pretty(name);
-    $("chartDegree").textContent = degreeOf(name);
-    const [, after, step] = $("chartNext").children;
-    $("chartNext").hidden = !next;
-    if (next) { after.textContent = pretty(next.name); step.textContent = degreeOf(next.name); }
+    const list = names(b), k = Math.max(0, list.findLastIndex(c => c.beat <= at.beat + .02)), { name } = list[k];
+    neck.show(name);
+    strip.show(coming(at, k), true, Math.max(3, Math.min(4, Math.round(n))));
+  }
+  /** 从现在起的几个和弦。正在放就按真正的播放顺序走，反复和循环处也对 */
+  function coming(at, k) {
+    const count = Math.max(3, Math.min(4, Math.round(main()))), out = [], r = live();
+    let step = at.step ?? 0, bar = at.bar - 1, from = k;
+    for (let guard = 0; bar !== undefined && out.length < count && guard < 12; guard++) {
+      const list = names(chart.blocks[bar]);
+      for (let i = from; i < list.length && out.length < count; i++) if (i === k && !guard || out.at(-1)?.name !== list[i].name) out.push({ key:step + ":" + bar + ":" + i, name:list[i].name, degree:degreeOf(list[i].name) });
+      from = 0;
+      step++;
+      bar = r?.all ? r.all[follows(r, step - (at.step ?? 0) + (at.index ?? r.all.indexOf(at.bar - 1)))] : chart.blocks[bar + 1] && bar + 1;
+    }
+    return out;
+  }
+  /** 播放顺序里第 i 步落在哪：放到头从循环或前奏之后接着来 */
+  function follows(r, i) {
+    const back = r.loop ? 0 : Math.max(0, r.all.findIndex(x => x >= r.intro));
+    return i < r.all.length ? i : back + (i - r.all.length) % (r.all.length - back);
   }
   const idle = () => { $("bandPlay").classList.remove("on"); $("bandPlay").setAttribute("aria-label", "播放伴奏"); };
   function stop(restart = false) {
@@ -477,7 +615,7 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     run = undefined;
     if (old?.master) {
       old.master.gain.setTargetAtTime(0, context.currentTime, .012);
-      setTimeout(() => { old.master.disconnect(); old.tone.close(); }, 90);
+      setTimeout(() => { old.master.disconnect(); }, 90);
     }
     if (restart) return;
     if (old) now.hide(old.item.path);
@@ -503,11 +641,7 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   $("bandDegrees").onchange = e => { store.degrees = e.target.value; save(); degrees(); drawTab(); show(); };
   function refresh() { arrangeGuitar(); drawTab(); save(); }
   /** 换调要重画谱面；换风格只影响吉他和声音 */
-  function set({ style, bpm, key, tone }) {
-    if (tone && TONES[tone] && tone !== store.tone) {
-      store.tone = tone;
-      if (live()?.tone) { const old = run.tone; run.tone = createTone(context, run.buses.solo, tone, store.bpm); setTimeout(() => old.close(), 900); }
-    }
+  function set({ style, bpm, key }) {
     if (style && STYLES[style] && style !== store.style) { store.style = style; if (live()?.buses) balance(); }
     if (Number.isFinite(bpm)) store.bpm = Math.min(300, Math.max(30, Math.round(bpm)));
     const moved = Number.isInteger(key) && key !== store.key;
@@ -518,8 +652,6 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
   }
   $("bandPlay").onclick = toggle;
   $("bandStyle").replaceChildren(...Object.entries(STYLES).map(([k, s]) => new Option(s.name, k)));
-  $("soloTone").replaceChildren(...Object.entries(TONES).map(([k, t]) => new Option(t.name, k)));
-  $("soloTone").onchange = e => { set({ tone:e.target.value }); void pluck({ string:2, fret:8, tech:["vibrato"] }); };
   $("bandStyle").onchange = e => set({ style:e.target.value });
   $("bandKey").onchange = e => set({ key:Number(e.target.value) });
   $("bandBpm").onchange = e => set({ bpm:e.target.valueAsNumber || store.bpm });
@@ -531,31 +663,21 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
     if (live()?.buses) balance();
     save(); controls();
   };
-  for (const b of $("chartViews").children) b.onclick = () => { store.view = b.value; save(); mode(); drawTab(); };
-  for (const b of $("tabLayers").children) b.onclick = () => { store.layer = b.value; save(); mode(); drawTab(); };
+  for (const b of $("chartViews").children) b.onclick = () => { if (store.view === b.value) return; store.view = b.value; save(); mode(); drawTab(); enter(store.view === "tab" ? tabBox : sheetBox); };
   $("tabUndo").onclick = () => undo();
-  $("tabClear").onclick = () => { remember(); store[store.layer] = {}; refresh(); };
-  createSoloBrief({ $, el,
-    open:() => item.bar ? { from:item.bar, to:item.to || item.bar } : null,
-    send(text) {
-      store.layer = "solo";
-      point(null);
-      save(); mode(); drawTab();
-      send(text);
-    } });
-  function remember() { store.undo = [...store.undo, JSON.stringify([store.solo, store.chords])].slice(-40); }
+  $("tabClear").onclick = () => { remember(); store.chords = {}; refresh(); };
+  function remember() { store.undo = [...store.undo, JSON.stringify(store.chords)].slice(-40); }
   function undo() {
     if (!store.undo.length) throw Error("没有可撤销的改动");
-    [store.solo, store.chords] = JSON.parse(store.undo.pop());
+    store.chords = JSON.parse(store.undo.pop());
     refresh();
   }
 
   /** 对话写谱：整批校对通过才落笔 */
-  function write({ layer, bars = [], clear, undo:back }) {
+  function write({ bars = [], clear, undo:back }) {
     if (back) { undo(); return { undone:true }; }
-    if (!["solo", "chords"].includes(layer)) throw Error("layer 只能是 solo 或 chords");
     if (!bars.length && !clear) throw Error("没有要写的小节");
-    const next = rebased(layer), report = [], lines = [];
+    const next = rebased(), report = [];
     if (clear) for (const n of Object.keys(next)) if (Number(n) >= (clear.from ?? 1) && Number(n) <= (clear.to ?? Infinity)) delete next[n];
     for (const { bar:n, notes = [], grips = [] } of bars) {
       const b = chart.blocks[n-1];
@@ -563,38 +685,36 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
       const raw = [...readNotes(notes, n), ...grips.flatMap(g => readFrets(g.frets).flatMap((fret, i) => fret === null ? [] : [{ beat:g.beat, string:i + 1, fret }]))];
       const checked = checkBar(n, b.beats, raw);
       if (checked.length) next[n] = { key:store.key, notes:checked }; else delete next[n];
-      const { degrees, outside } = explain(checked, names(b));
+      const { degrees } = explain(checked, names(b));
       report.push({ bar:n, chords:names(b).map(c => round(c.beat + 1) + ":" + c.name).join(" "), degrees });
-      lines.push({ bar:n, beats:b.beats, notes:checked, outside });
     }
     remember();
     caret = null;
-    store[layer] = next;
-    store.layer = layer;
+    store.chords = next;
     store.view = "tab";
     save(); mode(); refresh();
     if (bars.length) { const list = bars.map(b => b.bar); if (!live()) tab.cursor((Math.min(...list) - 1) * main() * 60 / store.bpm, true); }
-    const issues = layer === "solo" ? review(lines.sort((a, b) => a.bar - b.bar)) : [];
-    return { written:layer, ...(issues.length ? { issues } : {}), bars:report.length ? report : undefined, playing:!!live() };
+    return { bars:report.length ? report : undefined, playing:!!live() };
   }
   /** 对话读谱：和弦按现在的调，带上已经写好的吉他谱 */
-  function describe(n) {
+  function describe(n,detail) {
     const b = chart.blocks[n-1], text = names(b).map(c => round(c.beat + 1) + ":" + c.name).join(" ");
-    const solo = prepared.solo.get(n), own = prepared.own.get(n), list = prepared.auto[n-1], grips = [...new Set(list.map(x => x.beat))].map(beat => round(beat + 1) + ":" + writeFrets(list.filter(x => x.beat === beat)));
-    const hand = [["solo",solo],["chords",own]].filter(([l, w]) => w && store[l][n].hand).map(([l]) => l);
+    const list = prepared.auto[n-1], grips = [...new Set(list.map(x => x.beat))].map(beat => round(beat + 1) + ":" + writeFrets(list.filter(x => x.beat === beat)));
     return { bar:n, ...(b.mark ? { mark:b.mark } : {}), beats:b.beats, chords:text, repeat:[b.left === "repeat" && "start", b.right === "repeat" && "end"].filter(Boolean).join("+") || undefined,
-      ...(solo ? { solo:solo.map(x => round(x.beat + 1) + ":" + x.string + "/" + x.fret + (x.length || x.bend || x.tech ? "(" + [x.length && round(x.length), x.bend && "bend" + x.bend, ...(x.tech ?? [])].filter(Boolean).join(",") + ")" : "")).join(" ") } : {}), [own ? "writtenGrips" : "autoGrips"]:grips.join(" "), ...(hand.length ? { editedByUser:hand } : {}) };
+      ...(detail!=="harmony" && detail!=="rhythm" && {[prepared.own.has(n) ? "writtenGrips" : "autoGrips"]:grips.join(" ")}),
+      ...(detail==="rhythm" && {rhythm:list.map(x=>({beat:round(x.beat+1),length:x.length}))}),
+      ...(detail==="full" && {notes:list.map(x=>({...x,beat:round(x.beat+1)}))}), ...(store.chords[n]?.hand ? { editedByUser:true } : {}) };
   }
-  const about = () => ({ title:chart.title, composer:chart.composer || undefined, key:moveKey(chart.key || "C", store.key), writtenKey:chart.key, style:STYLES[store.style].name, bpm:store.bpm, sections:sections(chart.blocks).map(s => s.name + " " + s.from + "–" + s.to).join("，") });
+  const about = () => ({ ...summary(), title:chart.title, composer:chart.composer || undefined, key:moveKey(chart.key || "C", store.key), writtenKey:chart.key, style:STYLES[store.style].name, bpm:store.bpm, sections:sections(chart.blocks).map(s => s.name + " " + s.from + "–" + s.to).join("，") });
   function text(from, to) {
     const a = about(), lines = [];
     for (let n = from; n <= to; n++) {
       const d = describe(n), b = chart.blocks[n-1];
-      lines.push([n, d.mark && "[" + d.mark + "]", b.left === "repeat" && "𝄆", d.chords, b.right === "repeat" && "𝄇", to - from < 16 && d.solo && "solo " + d.solo].filter(Boolean).join(" "));
+      lines.push([n, d.mark && "[" + d.mark + "]", b.left === "repeat" && "𝄆", d.chords, b.right === "repeat" && "𝄇"].filter(Boolean).join(" "));
     }
-    return `${[a.title, "调 " + a.key, a.style, a.bpm + " BPM"].filter(Boolean).join(" · ")}\n段落：${a.sections}\n${prepared.solo.size ? "已有 solo 的小节：" + [...prepared.solo.keys()].sort((x, y) => x - y).join(",") : "还没有 solo"}\n小节 [标记] 拍:和弦\n` + lines.join("\n");
+    return `${[a.title, "调 " + a.key, a.style, a.bpm + " BPM"].filter(Boolean).join(" · ")}\n段落：${a.sections}\n小节 [标记] 拍:和弦\n` + lines.join("\n");
   }
-  function prepare({ from, to, bpm, style, key, tone }) {
+  function prepare({ from, to, bpm, style, key }) {
     if (from !== undefined || to !== undefined) {
       const a = from ?? 1, b = to ?? Math.min(a + 7, chart.blocks.length);
       if (a > b || b > chart.blocks.length) throw Error("请指定 1–" + chart.blocks.length + " 之间的小节");
@@ -606,9 +726,8 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
       n = (pitchOf(key) - pitchOf(chart.key || "C") + 12) % 12;
     }
     if (style !== undefined && !STYLES[style]) throw Error("风格可选 " + Object.keys(STYLES).join("、"));
-    if (tone !== undefined && !TONES[tone]) throw Error("音色可选 " + Object.keys(TONES).join("、"));
-    set({ style, bpm, key:n, tone });
-    return { ...about(), soloTone:store.tone, loop:item.to ? { from:item.bar, to:item.to } : "whole song", playing:!!live(), note:live() ? undefined : "已设好，等用户按播放" };
+    set({ style, bpm, key:n });
+    return { ...about(), loop:item.to ? { from:item.bar, to:item.to } : "whole song", playing:!!live(), note:live() ? undefined : "已设好，等用户按播放" };
   }
 
   document.addEventListener("visibilitychange", () => { if (run) schedule(); });
@@ -630,7 +749,25 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
       let saved = {};
       try { saved = JSON.parse(localStorage.getItem("komo.chart.v1." + item.path)) ?? {}; } catch { /* 用默认 */ }
       const style = STYLES[saved.style] ? saved.style : styleOf(chart.style, main());
-      store = { key:0, bpm:chart.tempo >= 30 && chart.tempo <= 300 ? Math.round(chart.tempo) : STYLES[style].bpm, mute:[], view:"chart", layer:"chords", solo:{}, chords:{}, undo:[], degrees:/[-m]$/.test(chart.key || "") ? "minor" : "major", ...saved, style, tone:toneOf(saved.tone) };
+      store = { key:0, bpm:chart.tempo >= 30 && chart.tempo <= 300 ? Math.round(chart.tempo) : STYLES[style].bpm, mute:[], view:"chart", solo:{}, chords:{}, undo:[], degrees:/[-m]$/.test(chart.key || "") ? "minor" : "major", ...saved, style, undo:(saved.undo ?? []).filter(x => x.startsWith("{")) }; // 停用 solo 以前的撤销记录是两层一起存的，不再用
+      original=chart.blocks;
+      revision=crypto.randomUUID();
+      lastSaved=localStorage.getItem(storageKey());
+      store.versions ??= [{id:"original",name:"原版",harmony:{},chords:store.chords,undo:store.undo}];
+      store.preferred ??= "original";
+      const current=store.versions.find(v=>v.id===store.preferred) ?? store.versions[0];
+      store.active=current.id;
+      store.chords=current.chords;
+      store.undo=current.undo;
+      try { chart.blocks=arrangedBlocks(original,current.harmony); }
+      catch {
+        // The source file may have been shortened since this version was saved.
+        const base=store.versions[0];
+        store.active=store.preferred=base.id;
+        store.chords=base.chords;
+        store.undo=base.undo;
+      }
+      menu();
       if (item.bar && !chart.blocks[item.bar-1]) item.bar = item.to = null;
       if (item.to && !chart.blocks[item.to-1]) item.to = null;
       // 回到还在放的那首：谱没变就接上，变了从头来
@@ -655,11 +792,11 @@ export function createBacking({ $, el, ask, changed, send, now, back }) {
         idle();
       } else if (live()) stop();
       chart = item = view = guitar = undefined;
-      caret = null; tools.hidden = true; $("soloBrief").hidePopover();
+      caret = null; tools.hidden = true;
       tab.clear();
       bar.hidden = $("chartViews").hidden = tabBox.hidden = true;
       sheetBox.hidden = false;
     },
-    draw, select, write, describe, text, prepare, about,
+    draw, select, write, arrangement, describe, text, prepare, about,
   };
 }

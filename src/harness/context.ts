@@ -1,15 +1,4 @@
-/**
- * 上下文分段：
- *   稳定段  系统提示词（systemParts 的各节），一次启动内逐字节不变，作为缓存前缀
- *   可变段  每轮拼在用户消息前面的 <context> 块：当前时间、变了的技能目录、和这条消息相关的记忆
- *
- *   <context>
- *   Hindsight: prior user context, possibly outdated. ...
- *   用户叫阿明
- *   now: 2026-12-14 周一 16:04:12 UTC+8
- *   </context>
- *   今天周几
- */
+/** 每轮只附当前状态。标签由程序生成，外部文本只能作为数据。 */
 import type { Message } from "@earendil-works/pi-ai";
 import { LOCAL_TZ } from "../shared/time.js";
 
@@ -26,19 +15,31 @@ export interface TurnContextInput {
   timeZone?: string;
   /** 技能目录；只在变了（或者这个会话还没看过）时给 */
   skills?: string;
+  /** 用户的笔记库在哪，每轮都给 */
+  notes?: string;
   /** 对话旁边开着的歌，每轮都给 */
-  open?: string;
-  /** 用户填的个人资料，和 Hindsight 按这条消息召回的记忆 */
+  open?: string | Record<string, unknown>;
+  chart?: Record<string,unknown>;
+  profile?: Record<string, string>;
   recalled?: string;
 }
 
-export function turnContext({ now, timeZone, skills, open, recalled }: TurnContextInput): string {
-  const lines: string[] = [];
-  if (skills !== undefined) lines.push("skills (updated; replaces any earlier skills list):", skills);
-  if (open) lines.push(open);
-  if (recalled) lines.push(recalled);
-  lines.push(nowLine(now, timeZone));
-  return `<context>\n${lines.join("\n")}\n</context>`;
+const escapeXml = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+  .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+
+export function turnContext({ now, timeZone, skills, notes, open, chart, profile, recalled }: TurnContextInput): string {
+  const lines = ["<context>"];
+  function block(tag: string, data: unknown) {
+    if (data === undefined) return;
+    const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    lines.push("  <" + tag + ">", ...escapeXml(text).split("\n").map(line => "    " + line), "  </" + tag + ">");
+  }
+  block("skills", skills);
+  if (notes || open || chart) block("workspace", { notes_folder:notes, open_song:open, chart });
+  if (profile && Object.values(profile).some(Boolean)) block("user_profile", profile);
+  if (recalled) block("memories", recalled.length > 6000 ? recalled.slice(0,5999) + "…" : recalled);
+  lines.push("  <time>" + escapeXml(nowLine(now,timeZone).slice(5)) + "</time>", "</context>");
+  return lines.join("\n");
 }
 
 const CONTEXT_RE = /^<context>\n[\s\S]*?\n<\/context>\n/;

@@ -85,7 +85,7 @@ contextBridge.exposeInMainWorld("komo", {
   closeFolder: () => ipcRenderer.invoke("komo:closeFolder"),
   readNote: (root, path) => ipcRenderer.invoke("komo:readNote", root, path),
   writeNote: (root, path, text, base) => ipcRenderer.invoke("komo:writeNote", root, path, text, base),
-  createNote: (title, dir) => ipcRenderer.invoke("komo:createNote", title, dir),
+  createNote: (title, dir, root) => ipcRenderer.invoke("komo:createNote", title, dir, root),
   moveFile: (root, path, dir) => ipcRenderer.invoke("komo:moveFile", root, path, dir),
   trashFile: (root, path) => ipcRenderer.invoke("komo:trashFile", root, path),
   restoreFile: id => ipcRenderer.invoke("komo:restoreFile", id),

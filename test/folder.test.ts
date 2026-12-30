@@ -100,3 +100,18 @@ test("移动笔记到别的文件夹：内容不变，不覆盖同名，不出�
   for (const dir of ["..", ".obsidian"]) await assert.rejects(moveFile(root, "谱.pdf", dir));
   assert.equal(await moveFile(root, "谱.pdf", "吉他"), "吉他/谱.pdf");
 });
+
+test("默认笔记目录使用同一份 Markdown，文件工具能搜、读、改，编辑器拒绝旧底稿", async t => {
+  const { workspaceTools } = await import("../src/tools/workspace.js");
+  const { dir } = vault(t), root = join(dir,"workspaces","notes");
+  mkdirSync(root,{recursive:true});
+  const name = await createNote(root,"练习"), path = join(root,name);
+  await writeNote(root,name,"# practice","");
+  const tools = workspaceTools({cwd:dir,dataDir:dir});
+  const run = (name:string,args:object)=>tools.find(x=>x.name===name)!.run(args,{now:()=>new Date()});
+  assert.match(await run("grep",{path:root,pattern:"practice",glob:"*.md"}),/练习.md/);
+  assert.match(await run("read",{path}),/# practice/);
+  await run("edit",{path,old_text:"# practice",new_text:"# practice\n1645"});
+  assert.equal(await readNote(root,name),"# practice\n1645");
+  await assert.rejects(writeNote(root,name,"stale","# practice"),/没有覆盖/);
+});

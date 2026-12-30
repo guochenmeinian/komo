@@ -91,3 +91,21 @@ test("agents 服务只认 127.0.0.1 的 Host 和这一轮的 token", async () =>
     assert.equal(status, 403);
   } finally { host.close(); }
 });
+
+test("MCP 和 Pi 客户端传递页图，文字里没有图片字节", async()=>{
+  const {agentsClient}=await import("../src/mcp/agents/client.js");
+  const host=new AgentsHost({tools:()=>[defineTool({name:"document_read",risk:"read",description:"view",
+    parameters:Type.Object({}),run:(_,ctx)=>{ctx.image?.("pngData");return "page 2";}})],
+    permit:async()=>({allowed:true,verdict:"not-needed",risk:"read"})});
+  await host.ready;
+  const mount=host.mint(turn);
+  const mcp=proxy(mount.env,mount.command,mount.args);
+  try {
+    const response=await mcp.call("tools/call",{name:"document_read",arguments:{}});
+    assert.deepEqual(response.result.content,[{type:"text",text:"page 2"},{type:"image",mimeType:"image/png",data:"pngData"}]);
+    const [tool]=await agentsClient(mount).tools();
+    let data="";
+    assert.equal(await tool.run({},{now:()=>new Date(),image:v=>{data=v;}}),"page 2");
+    assert.equal(data,"pngData");
+  } finally { mcp.close();host.revoke(mount.token);host.close(); }
+});

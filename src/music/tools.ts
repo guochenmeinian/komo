@@ -20,11 +20,12 @@ const chordLine = (s: Score) => {
 };
 
 /** 放进每条消息的 <context>：对话旁边开着哪首歌、选中了哪几小节 */
-export function openSong(studio: Studio, sessionId: string): string | undefined {
+export function openSong(studio: Studio, sessionId: string) {
   const at = studio.showing(sessionId), song = at && studio.get(at.id);
   if (!song) return;
-  const position = at.playback ? `; playhead ${at.playback.seconds.toFixed(2)}s, playback ${Math.round(at.playback.rate * 100)}%` : "";
-  return `open song: ${song.id} ${JSON.stringify(song.title)}; ${facts(song)}; ${progress(song)}${position}${at.bars ? `; selected bars ${at.bars.from}-${at.bars.to}` : ""}`;
+  return { id:song.id, title:song.title, facts:facts(song), progress:progress(song),
+    playback:at.playback, selection:at.bars };
+
 }
 
 /** 谁在等扒谱的结果。用户这时又说了话，就别再等：先让助手听见，扒谱在后台照跑 */
@@ -178,7 +179,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
     }),
     defineTool({
       name: "song_listen", risk: "read",
-      description: "Have the original recording of some bars listened to and one question about it answered: whether a note or chord in the tab is right, how it is played, the rhythm or tone. Use it when the user doubts the tab. At most 60 seconds of audio at a time.",
+      description: "Have the original recording of some bars listened to and one question about it answered: whether a note or chord in the tab is right, how it is played, the rhythm or tone. Use it when the user doubts the tab. Long ranges split into separate model calls of up to 60 seconds each. Prefer the smallest relevant range.",
       parameters: Type.Object({ song: id, from_bar: bar("First bar"), to_bar: bar("Last bar"), question: Type.String({ description: "In the user's language" }) }),
       run: ({ song, from_bar, to_bar, question }, ctx) => studio.listen(pick(song).id, { from: from_bar, to: to_bar }, question, ctx.signal),
     }),

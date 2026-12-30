@@ -53,7 +53,7 @@ const verbs = {
   web_search: (a) => `搜索网页 ${quoted(a.query ?? "")}`,
   web_fetch: (a) => { try { return `打开 ${new URL(a.url).host}`; } catch { return "打开网页"; } },
   memory: (a) => a.action === "forget" ? "忘掉记忆" : "查看记忆",
-  find_tool: (a) => `找工具 ${quoted(a.query ?? "")}`,
+  find_tool: (a) => a.query ? `找工具 ${quoted(a.query)}` : "找工具",
   delegate: (a) => `交给助手 ${quoted(a.task ?? "")}`,
   trigger: () => "设置自动化",
   check_back: () => "约好稍后回来看",
@@ -186,7 +186,9 @@ export function renderOutbox({ state, log, rows, el, append, userBubble, cancel,
     card.dataset.turn = item.turnId;
     const actions = el("div", "btns");
     const copy = el("button", "btn quiet", "放回输入框");
-    copy.onclick = () => draft(item.text);
+    // 随消息附带的选区内容是给模型看的，这里只显示用户说的话
+    const said = item.text.split("\n\n[komo selection]\n")[0];
+    copy.onclick = () => draft(said);
     const done = el("button", "btn secondary", interrupted ? "已核对" : "已知晓");
     const act = async (action) => {
       for (const button of actions.children) button.disabled = true;
@@ -204,11 +206,11 @@ export function renderOutbox({ state, log, rows, el, append, userBubble, cancel,
       actions.append(again);
     }
     card.append(el("div", "t", interrupted ? "执行中断" : "本轮未完成"),
-      el("div", "q", item.text), el("div", "approval-target", item.error || "请检查执行记录。"));
+      el("div", "q", said), el("div", "approval-target", item.error || "请检查执行记录。"));
     const last = item.events.findLast((e) => e.type === "tool_start");
     const result = last && item.events.findLast((e) => e.type === "tool_end" && e.id === last.id);
     const notes = [];
-    if (last && last.name !== "use_tool") notes.push(`最近操作 · ${toolLabel(last.name)}（${result ? result.ok ? "返回成功" : "返回错误" : "结果未知"}）`);
+    if (last && last.name !== "use_tool") notes.push(`最近操作 · ${toolLabel(last.name, last.args)}（${result ? result.ok ? "返回成功" : "返回错误" : "结果未知"}）`);
     if (last && item.canRetry) notes.push("重试会重新执行整条消息，已完成的操作可能重复。");
     if (interrupted) notes.push("核对后，排队的消息会继续执行。");
     if (notes.length) card.append(el("div", "approval-target", notes.join("\n")));

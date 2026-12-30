@@ -19,7 +19,7 @@ Pi 的 bash 始终在 macOS `sandbox-exec` 里运行：不能联网，只能写�
 | 变量 | 作用 |
 |---|---|
 | `LLM_BASE_URL` `LLM_API_KEY` `LLM_MODEL` | Pi 的默认接口；也可以在桌面设置里填 |
-| `KOMO_ENGINE` | 默认引擎：`pi` / `codex` / `claude` |
+| `KOMO_ENGINE` | 新对话的默认引擎：`codex` / `pi` / `claude`。不写时用 Codex，没装 Codex 才用 Pi。装了 Codex 时实际运行项目自带的那份（`node_modules/@openai/codex`），模型列表才是新的；要换成别的程序，设 `KOMO_CODEX_BIN` |
 | `KOMO_SEARCH_PROVIDER` | Pi 的网页搜索。设为 `exa-mcp` 会把搜索词发给 [Exa MCP](https://exa.ai/docs/get-started/exa-mcp)，免密钥，有频率限制 |
 | `TAVILY_API_KEY` `BRAVE_API_KEY` `EXA_API_KEY` | 也可以填搜索服务的密钥，默认按表中顺序选第一个已配置的服务，可用 `KOMO_SEARCH_PROVIDER=tavily`、`brave` 或 `exa` 指定优先项 |
 | `KOMO_DATA_DIR` | 数据目录，默认 `data/` |

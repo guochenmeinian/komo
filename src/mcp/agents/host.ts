@@ -124,6 +124,7 @@ export class AgentsHost {
     const tools = this.o.tools(turn), callable = [...tools, ...listedTools(tools).filter((t) => t.name === FIND_TOOL)];
     let text: string;
     let isError = false;
+    const images:AgentsCallResult["content"]=[];
     try {
       const { name, args: raw } = unwrapCall(typeof body.name === "string" ? body.name : "", body.arguments);
       const tool = callable.find((t) => t.name === name);
@@ -133,13 +134,13 @@ export class AgentsHost {
       const permit = await this.o.permit(turn, tool, args, itemId);
       if (!permit.allowed) throw new Error("the user denied this action. Do not retry it; tell the user what you wanted to do and ask how to proceed.");
       signal.throwIfAborted();
-      text = String(await tool.run(args, { now: () => new Date(), signal }));
+      text = String(await tool.run(args, { now: () => new Date(), signal, image:data=>images.push({type:"image",mimeType:"image/png",data}) }));
     } catch (error) {
       isError = true;
       text = `Error: ${error instanceof Error ? error.message : String(error)}`;
     }
     if (text.length > MAX_TOOL_CHARS) text = `${text.slice(0, MAX_TOOL_CHARS)}\n… [truncated ${text.length - MAX_TOOL_CHARS} chars]`;
-    return { content: [{ type: "text", text }], isError };
+    return { content: [{ type: "text", text }, ...(isError ? [] : images)], isError };
   }
 }
 

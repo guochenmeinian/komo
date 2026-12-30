@@ -5,7 +5,7 @@ import { createChatTabs } from "../electron/renderer/chat-tabs.js";
 function setup(options = {}) {
   function el() {
     return {
-      children: [], dataset:{}, classList:{toggle(){}}, scrollIntoView(){},
+      children: [], dataset:{}, style:{setProperty(){}}, classList:{toggle(){}}, scrollIntoView(){},
       setAttribute(key,value) { this[key] = String(value); },
       append(...nodes) { for (const n of nodes) { this.children.push(n); n.parent = this; } },
       remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
@@ -29,7 +29,7 @@ test("重复打开会话只选中一个标签，离开最近列表仍保留，�
   tabs.update("b",[]);
   tabs.update("a",[{id:"a",title:"新标题"}]);
   assert.deepEqual(list.map(n=>n.dataset.session), ["a","b"]);
-  const first = list[0].children[0];
+  const first = list[0].children[0].children[0];
   assert.equal(first.title,"新标题");
   assert.equal(first["aria-current"],"true");
   tabs.document(true);
@@ -68,5 +68,5 @@ test("没聊过的对话用资料名，重复打开同一份资料只留一个�
   tabs.update("b",[]);
   tabs.update("c",[]);
   assert.deepEqual(list.map(n=>n.dataset.session), ["a","d","c"]);
-  assert.deepEqual(list.map(n=>n.children[0].children[1].textContent), ["聊过的","论文 +1","新对话"]);
+  assert.deepEqual(list.map(n=>n.children[0].children[0].children[1].textContent), ["聊过的","论文 +1","新对话"]);
 });

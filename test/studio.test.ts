@@ -119,11 +119,14 @@ test("<context> 里写着开着的歌和选中的小节；重扒要先问", asyn
   const { studio, source } = setup(t, (o) => kind(o) === "chords" ? harmony : note(o));
   const id = studio.add({ path: source }, "aaaaaaaa");
   await studio.settled(id);
-  assert.match(openSong(studio, "aaaaaaaa")!, /tab done$/); // 加进来就算打开了
+  assert.match(openSong(studio, "aaaaaaaa")!.progress, /tab done$/); // 加进来就算打开了
   assert.equal(openSong(studio, "bbbbbbbb"), undefined);
   studio.show("aaaaaaaa", id, { from: 2, to: 3 }, { seconds: 3.25, rate: 0.83 });
-  assert.match(openSong(studio, "aaaaaaaa")!, /playhead 3\.25s, playback 83%/);
-  assert.match(openSong(studio, "aaaaaaaa")!, new RegExp(`^open song: ${id} "in"; 120 BPM.*selected bars 2-3$`));
+  assert.deepEqual(openSong(studio, "aaaaaaaa")!.playback,{seconds:3.25,rate:0.83});
+  const open = openSong(studio, "aaaaaaaa")!;
+  assert.equal(open.id,id);
+  assert.match(open.facts,/120 BPM/);
+  assert.deepEqual(open.selection,{from:2,to:3});
   studio.remove(id);
   assert.equal(openSong(studio, "aaaaaaaa"), undefined);
   const tool = songTools({ studio, sessionId: () => "aaaaaaaa" }).find((x) => x.name === "song_transcribe")!;
@@ -167,8 +170,8 @@ test("共享曲谱时会话选区独立，关闭后不再隐式操作上次的�
   const id = studio.add({ path: source }, "aaaaaaaa");
   await studio.settled(id);
   studio.show("bbbbbbbb", id, { from: 4, to: 6 });
-  assert.match(openSong(studio, "bbbbbbbb")!, /selected bars 4-6/);
-  assert.doesNotMatch(openSong(studio, "aaaaaaaa")!, /selected bars/);
+  assert.deepEqual(openSong(studio, "bbbbbbbb")!.selection,{from:4,to:6});
+  assert.equal(openSong(studio, "aaaaaaaa")!.selection,undefined);
   assert.equal(studio.get(id)?.sessionId, "aaaaaaaa");
   studio.show("aaaaaaaa", null);
   await assert.rejects(caller(studio)("song_read"), /no song is open/);
@@ -229,4 +232,13 @@ test("分段进度来自完成的段数", async t => {
   await studio.settled(id);
   assert.deepEqual([...totals], [studio.get(id)!.segmentsDone.length]);
   assert.equal(studio.get(id)!.tab.state, "done");
+});
+
+test("听长片段按完整小节拆分，结果按顺序标范围",async t=>{
+  let calls=0;
+  const {studio,source}=setup(t,o=>(o.schema as any).properties.answer ? {answer:"检查"+(++calls)} : kind(o)==="chords"?harmony:note(o));
+  const id=studio.add({path:source});
+  await studio.settled(id);
+  studio.get(id)!.score!.beats=Array.from({length:160},(_,i)=>i/2);
+  assert.equal(await studio.listen(id,{from:1,to:40},"检查节奏"),"小节 1–30：检查1\n小节 31–40：检查2");
 });

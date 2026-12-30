@@ -46,7 +46,7 @@ export function drawNote(g, score, n, at, top, edge, gap = GAP, char = 7.2) {
   const text = label(score, n), cx = at(n.beat), cy = top + (n.string - 1) * gap, half = text.length * char / 2 + 2, tall = char * .76;
   const note = svg("g", { "data-note": n.id, class: n.sure < 0.6 ? "note unsure" : "note" });
   note.append(svg("rect", { x: cx - half, y: cy - tall, width: half * 2, height: tall * 2, rx: 3 }), svg("text", { x: cx, y: cy + char * .56, "text-anchor": "middle" }, text));
-  if (n.sure < 0.6) note.append(svg("title", {}, "Uncertain note. Check against the recording."));
+  if (n.sure < 0.6) note.append(svg("title", {}, "这个音拿不准，对照原声听一下"));
   g.append(note);
   if (n.bend || n.tech) technique(g, n, cx, cy, half, at(n.to?.beat ?? n.beat + (n.long ?? 1)), edge, top);
   return note;
@@ -116,6 +116,23 @@ function technique(g, n, x, y, half, next, edge, top) {
   if (has("palm")) word(x + 4, "P.M.");
 }
 
+/** 和弦名和级数并排要多宽：两个和弦挨得近时小节要宽一点 */
+function chordWidth(score) {
+  let most = 0;
+  const end = c => barStart(score, barOf(score, c.beat)) + score.beatsPerBar;
+  score.chords.forEach((c, i) => {
+    const long = (c.label ?? c.name).length * 9 + (c.degree ? 7 + c.degree.length * 7 : 0) + 8, next = score.chords[i + 1];
+    most = Math.max(most, long * score.beatsPerBar / (Math.min(end(c), next?.beat ?? Infinity) - c.beat));
+  });
+  return most;
+}
+/** 宽 room 里一行放几小节、每小节多宽。字号不放大：有富余就把小节拉宽；只放得下一小节时，内容不挤就缩窄些放两小节 */
+export function fitBars(room, width, least) {
+  let count = Math.max(1, Math.min(7, Math.round(room / width)));
+  if (count === 1 && room / 2 >= least) count = 2;
+  return { count, width:count === 2 && room / 2 < width ? Math.max(least, Math.floor(room / 2)) : Math.max(width, Math.floor(room / count)) };
+}
+
 export class TabView {
   size = PLAIN;
 
@@ -136,8 +153,15 @@ export class TabView {
     }, { root });
     new ResizeObserver(() => {
       if (!this.score || root.hidden) return;
-      if (this.layout() !== this.perLine) this.draw(this.score);
-      if (this.followResize) this.reveal();
+      // 宽度每帧都在变时先随 SVG 缩放，停下来再重排
+      const settle = () => {
+        if (!this.score || root.hidden) return;
+        const next = this.layout();
+        if (next.count !== this.perLine || next.width !== this.size.width) this.draw(this.score);
+        if (this.followResize) this.reveal();
+      };
+      clearTimeout(this.settling);
+      if (this.perLine) this.settling = setTimeout(settle, 90); else settle();
     }).observe(root);
     const barAt = (target) => {
       const data = target?.closest("[data-bar], [data-pick]")?.dataset;
@@ -191,7 +215,7 @@ export class TabView {
     });
   }
 
-  layout() { return Math.max(1, Math.min(7, Math.round((this.root.clientWidth - 48) / this.size.width))); }
+  layout() { return fitBars(this.root.clientWidth - 48, this.base.width, this.base.least); }
 
   clear() { this.observer.disconnect(); this.activeNote = null; this.byBar = null; this.lastTime = null; this.root.replaceChildren(); this.lines = []; this.score = null; this.selected = null; }
 
@@ -200,8 +224,9 @@ export class TabView {
     // 没有音的谱没有时值，用紧凑的版式；音密的谱小节加宽
     const base = score.rhythm ? FULL : PLAIN, width = Math.max(base.width, Math.min(base.width * 1.6, Math.ceil((beatWidth(score) * score.beatsPerBar + PAD) / 25) * 25));
     if (this.size.top !== base.top) { this.head?.remove(); this.head = null; }
-    this.size = { ...base, width };
-    const perLine = this.layout();
+    this.base = { width, least:Math.max(165, Math.min(width, Math.ceil(Math.max(chordWidth(score), beatWidth(score) * score.beatsPerBar + PAD)))) };
+    const fit = this.layout(), perLine = fit.count;
+    this.size = { ...base, width:fit.width };
     if (perLine !== this.perLine) { this.observer.disconnect(); this.root.replaceChildren(); this.lines = []; this.perLine = perLine; }
     const byBar = this.byBar = new Map();
     const put = (kind, x) => { const b = barOf(score, x.beat); if (!byBar.has(b)) byBar.set(b, { notes: [], chords: [] }); byBar.get(b)[kind].push(x); };
@@ -217,7 +242,7 @@ export class TabView {
     }
     for (let i = 0; i < count; i++) {
       const bars = Array.from({ length: perLine }, (_, k) => this.first + i * perLine + k).filter((b) => b <= lastBar(score));
-      const key = JSON.stringify([width, bars, score.beatsPerBar, score.firstBeat, score.capo, score.tuning, bars.map((b) => [byBar.get(b), score.rhythm?.get(b)])]);
+      const key = JSON.stringify([fit.width, bars, score.beatsPerBar, score.firstBeat, score.capo, score.tuning, bars.map((b) => [byBar.get(b), score.rhythm?.get(b)])]);
       if (this.lines[i]?.key === key) continue;
       const previous = this.lines[i]?.el;
       const el = svg("svg", { viewBox: `0 0 ${this.size.width * perLine} ${this.size.height}`, class: "line" });
@@ -265,7 +290,7 @@ export class TabView {
       else for (let b = 0; b < score.beatsPerBar; b++) g.append(svg("line", { x1: at(barStart(score, bar) + b), x2: at(barStart(score, bar) + b), y1: this.size.top + GAP * 5 + 5, y2: this.size.top + GAP * 5 + 9, class: "tick" }));
       const { notes = [], chords = [] } = byBar.get(bar) ?? {};
       for (const c of chords) {
-        const name = svg("text", { x: at(c.beat) - 4, y: 18, class: "chord" }, c.name);
+        const name = svg("text", { x: at(c.beat) - 4, y: 18, class: "chord" }, c.label ?? c.name);
         if (c.degree) name.append(svg("tspan", { dx: 7, class: "level" }, c.degree));
         g.append(name);
       }

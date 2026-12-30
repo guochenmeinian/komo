@@ -192,6 +192,6 @@ test("改写只接收 JSON，模型异常、歧义和取消时使用原问", asy
 test("恢复引擎时，历史在前，时间紧贴原问", () => {
   const context=turnContext({now:new Date(),skills:"piano",recalled:"Gravity"});
   const s=nativePrompt({text:"今天练什么",history:[{role:"user",content:"更早",timestamp:0}],context},false);
-  const order=["更早","piano","Gravity","now:","今天练什么"].map(k=>s.indexOf(k));
+  const order=["更早","piano","Gravity","<time>","今天练什么"].map(k=>s.indexOf(k));
   assert.ok(order.every((i,j)=>i>=0 && (!j || i>order[j-1])));
 });

@@ -20,4 +20,4 @@ export interface AgentsToolInfo {
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
-export interface AgentsCallResult { content: { type: "text"; text: string }[]; isError: boolean }
+export interface AgentsCallResult { content: ({ type: "text"; text: string } | { type:"image"; mimeType:"image/png"; data:string })[]; isError: boolean }

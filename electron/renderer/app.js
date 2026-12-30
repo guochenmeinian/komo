@@ -6,8 +6,7 @@ import { renderOutbox, submitOnce, approvalTarget, producedFiles, sessionStatus,
 import { appMark } from "./app-marks.js";
 import { createSettings } from "./settings.js";
 import { renderBrief } from "./brief.js";
-import { transition } from "./drawer.js";
-import { CONTEXT } from "./study-context.js";
+import { CONTEXT, sourceInfo } from "./study-context.js";
 import { readable } from "./reader.js";
 import { createChatTabs } from "./chat-tabs.js";
 import { createRail } from "./rail.js";
@@ -222,8 +221,20 @@ function userBubble(text, queued, timestamp) {
   row.firstSaid = said;
   if (selection) {
     try {
-      const sources = [...new Set(JSON.parse(selection).map(x => x.source))].join("、");
-      bubble.append(el("small", "quoted-source", sources));
+      const sources = el("small", "quoted-source"), seen = new Set();
+      for (const ref of JSON.parse(selection)) {
+        if (ref.active && !ref.excerpt) continue;
+        const {kind,title,range} = sourceInfo(ref), key = JSON.stringify([kind,title,range,ref.path]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const chip = el("span","quoted-item " + kind);
+        chip.title = [kind === "note" ? "笔记" : kind === "chart" ? "和弦谱" : "资料", ref.path || title, range].filter(Boolean).join(" · ");
+        chip.setAttribute("aria-label",chip.title);
+        chip.append(icon(kind === "note" ? "pen" : kind === "chart" ? "music" : "file",13), title);
+        if (range) chip.append(el("span","quoted-range",range));
+        sources.append(chip);
+      }
+      if (sources.childElementCount) bubble.append(sources);
     } catch { bubble.textContent = body; }
   }
   row.append(w, bubble);
@@ -1397,6 +1408,7 @@ function renderQueue() {
     review: (turnId, sessionId) => command("review", turnId, sessionId),
     draft: (text) => { input.value = [input.value, text].filter(Boolean).join("\n"); grow(); input.focus(); },
   });
+  if (log.querySelector(".turn-review")) for (const row of log.querySelectorAll(".turn-error")) row.remove();
   setEmpty();
 }
 
@@ -1518,7 +1530,9 @@ function onEvent(e, replay = false) {
       closeText();
       setActivity(null);
       live.since = 0; live.steps = 0;
-      if (e.error) sys("err", "alert", `[${e.stop}] ${e.error}`);
+      songs.workspace.notes.sync();
+      // 失败的消息有自己的卡片，写着原因和重试，不再另写一行
+      if (e.error && !log.querySelector(".turn-review")) sys("err turn-error", "alert", e.error);
       else if (e.stop === "aborted") sys("", "ban", "本轮已停止");
       lastRun = null;
       turn = null;
@@ -1575,7 +1589,9 @@ $("composer").addEventListener("submit", async (e) => {
       $("preparing").textContent = refs.some(r => r.pages) ? "正在渲染谱面…" : "正在整理引用…";
     }
     if (songs.workspace.active()?.song) await songs.report();
-    const context = await songs.workspace.prepare(refs, sessionId, typed);
+    const current = !typed.startsWith("/") && !isVideoLink(typed) && await songs.workspace.notes.activeFile();
+    if (S.session.id !== sessionId) throw Error("对话已切换，请重新发送");
+    const context = await songs.workspace.prepare(current ? [...refs, current] : refs, sessionId, typed);
     const paths = [...context.files, ...files.map(f => f.path)];
     const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
     await submitOnce(sessionId, text, (sendId) => command("send", text, sessionId, sendId));
@@ -1730,7 +1746,7 @@ function closePanel() {
   (panelOpener?.getClientRects().length ? panelOpener : $("screen")).focus();
 }
 function toggleComputer(event) {
-  if (!app.classList.contains("panel-closed")) return transition(closePanel);
+  if (!app.classList.contains("panel-closed")) return closePanel();
   panelOpener = event.currentTarget;
   openPanel("home");
   renderComputerPreview();
@@ -1748,7 +1764,7 @@ $("mentionBtn").onclick = () => {
   input.setRangeText("@", input.selectionStart, input.selectionEnd, "end");
   input.dispatchEvent(new Event("input"));
 };
-$("panelClose").onclick = () => transition(closePanel);
+$("panelClose").onclick = closePanel;
 $("panelBack").onclick = () => {
   switchTab("home");
   renderComputerPreview();
@@ -2037,7 +2053,7 @@ function renderContextPanel() {
   rows.append(el("div", "ctx-sep"));
   row("transparent", "距离自动压缩", Math.max(0, c.compactAt - c.used), "");
   panel.append(rows);
-  if (S.sessionTools.listed.includes("find_tool")) panel.append(el("div", "ctx-note", "应用工具按需查找。这里只计算 find_tool 和 use_tool 的用量。"));
+  if (S.sessionTools.listed.includes("find_tool")) panel.append(el("div", "ctx-note", "低频工具按需查找。这里统计直接提供的定义，包含 find_tool 和 use_tool。"));
   if (c.estimated) panel.append(el("div", "ctx-note", c.engine === "pi" ? "还没有模型回复过，数字是估的。" : "这个引擎自己管上下文，这里按 Komo 送过去的内容估算。"));
   const foot = el("div", "ctx-foot");
   const seen = el("button", "s-btn secondary", "模型看到的内容"); seen.type = "button";
@@ -2062,7 +2078,7 @@ async function renderPromptView() {
   ]) {
     panel.append(el("div", "ctx-sub", label));
     if (group === tools) panel.append(el("div", "ctx-note", tools.some((t) => t.id === "find_tool")
-      ? "点开工具查看参数。应用工具会先用 find_tool 查找，再用 use_tool 调用。" : "点开工具查看说明和参数。"));
+      ? "点开工具查看参数。低频能力和大型应用目录按需加载，展开 find_tool 查看分类。" : "点开工具查看说明和参数。"));
     for (const p of group) {
       const d = el("details", "prompt-part"), sum = el("summary");
       sum.append(el("span", "ctx-label", p.label), el("span", "ctx-num", `${p.bytes} 字节`));

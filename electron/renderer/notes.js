@@ -1,7 +1,7 @@
 import { md } from "./render.js";
 import { createEditor } from "./editor.js";
 // 笔记有两种：跟着资料或对话走、存在本机的，和工作区文件夹（Obsidian 库）里的 .md 原文件。
-// 打开笔记本身不会把内容交给模型，点「@ 引用」才会。
+// 打开笔记本身不会把内容交给模型，主动引用才发送正文。
 export function bindNotes({ $, icon, drawer, toast, ask, location, locate, target, cite, folder, opened }) {
   const pane = $("notesPane"), preview = $("notePreview"), status = $("noteState");
   const buttons = [$("tabNotes"), $("chatNotes")];
@@ -10,24 +10,25 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
   let note, timer, writing = Promise.resolve(), opening = 0;
 
   const bookmark = $("noteGlyph").firstElementChild;
-  const local = ref => ({ id:"note:" + ref.key, key:"komo.notes.v1." + ref.key, title:ref.title, link:"komo.noteFile.v1." + ref.key });
-  const fileNote = path => ({ id:"note:file:" + folder.root() + "/" + path, path, root:folder.root(), title:path.split("/").at(-1).replace(/\.(md|markdown)$/i, "") });
+  const fileLink = key => "komo.noteFile.v2." + JSON.stringify([folder.root(), key]);
+  const local = ref => ({ origin:folder.root(), id:"note:" + ref.key, key:"komo.notes.v1." + ref.key, title:ref.title, link:fileLink(ref.key) });
+  const fileNote = (path, root = folder.root()) => ({ id:"note:file:" + root + "/" + path, path, root, title:path.split("/").at(-1).replace(/\.(md|markdown)$/i, "") });
   /** 上次在这份资料旁打开的是哪篇文件笔记 */
-  const linkKey = () => { const t = target(); return t && "komo.noteFile.v1." + t.key; };
+  const linkKey = () => { const t = target(); return t && fileLink(t.key); };
 
   // 旁注存进笔记库后换了编号，之前 @ 过的引用照样找得到
   const moved = new Map();
   const stamp = () => new Date().toLocaleString("sv-SE").slice(0, 16).replace(":", ".");
   /** 打开了笔记库时，新写的旁注直接成为库里的 .md；本机那份等文件写成了才清掉 */
-  async function adopt(current) {
-    if (current.path || !folder.root()) return;
-    const root = folder.root(), text = unsaved.get(current.id) ?? localStorage.getItem(current.key);
-    if (!text?.trim()) return;
+  async function adopt(current, allowEmpty = false) {
+    if (current.path || !current.origin) return;
+    const root = current.origin, text = unsaved.get(current.id) ?? localStorage.getItem(current.key) ?? "";
+    if (!text.trim() && !allowEmpty) return;
     try {
       const title = !current.title || current.title === "新对话" ? "笔记 " + stamp() : current.title.replace(/\.(pdf|musicxml|mxl|xml|txt|tab)$/i, "");
-      const path = await ask("createNote", title).catch(error => { if (/同名/.test(error.message)) return ask("createNote", title + " " + stamp()); throw error; });
+      const path = await ask("createNote", title, "", root).catch(error => { if (/同名/.test(error.message)) return ask("createNote", title + " " + stamp(), "", root); throw error; });
       await ask("writeNote", root, path, text, "");
-      const old = current.id, rest = unsaved.get(old), next = fileNote(path);
+      const old = current.id, rest = unsaved.get(old), next = fileNote(path, root);
       moved.set(old, next.id);
       localStorage.setItem(current.link, path);
       localStorage.removeItem(current.key);
@@ -48,9 +49,15 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
   }
   /** 资料或对话旁边的笔记：已经有文件就开文件，没有就开一篇新的 */
   async function beside(ref) {
-    const linked = localStorage.getItem("komo.noteFile.v1." + ref.key);
+    const linked = localStorage.getItem(fileLink(ref.key)) ?? (!folder.local() && localStorage.getItem("komo.noteFile.v1." + ref.key));
     if (linked && folder.has(linked) && await show({ ...fileNote(linked), side:true })) return true;
-    return show(local(ref));
+    const side = local(ref);
+    const shown = await show(side);
+    if (shown && note === side && editor.value.trim() && folder.root()) {
+      writing = writing.then(() => adopt(side));
+      await writing;
+    }
+    return shown;
   }
   function say(text) { status.textContent = text; }
   function edited() {
@@ -179,8 +186,8 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
     if (!pane.hidden) editor.focus();
   }
   window.addEventListener("pagehide", persist);
-  // 从 Obsidian 切回来时，没有未保存的改动就换成磁盘上的新内容
-  window.addEventListener("focus", async () => {
+  // 从 Obsidian 切回来、或 Komo 改过文件后，没有未保存的改动就换成磁盘上的新内容
+  async function sync() {
     const current = note;
     if (pane.hidden || !current?.path || unsaved.has(current.id)) return;
     const text = await ask("readNote", current.root, current.path).catch(() => undefined);
@@ -191,7 +198,8 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
     editor.value = text;
     if (!preview.hidden) mode(true);
     say("已载入文件里的新内容");
-  });
+  }
+  window.addEventListener("focus", sync);
   $("noteText").addEventListener("blur", persist);
   for (const button of buttons) button.onclick = toggle;
   $("noteClose").onclick = close;
@@ -199,7 +207,7 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
     const picked = (editor.selected() || (preview.contains(getSelection().anchorNode) ? getSelection().toString() : "")).trim();
     if (!editor.value.trim()) return editor.focus();
     const { id, title } = note;
-    if (cite(id, { label:"笔记 · " + title + (picked ? " · 选中内容" : ""), get text() { return picked || latest.get(moved.get(id) ?? id); } })) drawer.show(true);
+    if (cite(id, { kind:"note", label:title, range:picked ? "节选" : undefined, path:note.path && note.root + "/" + note.path, get text() { return picked || latest.get(moved.get(id) ?? id); } })) drawer.show(true);
     $("input").focus();
   };
 
@@ -312,7 +320,21 @@ export function bindNotes({ $, icon, drawer, toast, ask, location, locate, targe
   async function fileContext(path) {
     const next = fileNote(path);
     if (!latest.has(next.id) || note?.id !== next.id) latest.set(next.id, await ask("readNote", next.root, path));
-    return { key:next.id, ctx:{ label:"笔记 · " + next.title, get text() { return latest.get(next.id); } } };
+    return { key:next.id, ctx:{ kind:"note", label:next.title, path:next.root + "/" + path, get text() { return latest.get(next.id); } } };
   }
-  return { close, follow, release, toggle, read, openFile, fileContext, flush: persist };
+  async function activeFile() {
+    if (pane.hidden || !note) return;
+    const current = note;
+    await persist();
+    if (note !== current || pane.hidden) return;
+    if (unsaved.has(current.id)) throw Error("笔记尚未保存，请先处理保存冲突");
+    if (!current.path && folder.root()) {
+      writing = writing.then(() => adopt(current, true));
+      await writing;
+      if (!current.path) throw Error("笔记文件未能保存");
+    }
+    if (note === current && current.path && !pane.hidden)
+      return { kind:"note", label:current.title, path:current.root + "/" + current.path, active:true };
+  }
+  return { activeFile, sync: () => { if (folder.root()) folder.reload().catch(() => {}); return sync(); }, close, follow, release, toggle, read, openFile, fileContext, flush: persist };
 }

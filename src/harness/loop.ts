@@ -103,6 +103,7 @@ async function loop(input: TurnInput, traceId: string): Promise<TurnResult> {
   };
   add({ role: "user", content, timestamp: Date.now() });
   const usage: TurnUsage = { input: 0, cacheRead: 0, output: 0 };
+  const imagesByCall=new Map<string,string>();
   const ctx: ToolContext = { now: input.now ?? (() => new Date()), signal: input.signal };
   const piTools = tools.map(toTool);
   const done = (stop: TurnResult["stop"], steps: number, reply = "", error?: string): TurnResult =>
@@ -121,7 +122,7 @@ async function loop(input: TurnInput, traceId: string): Promise<TurnResult> {
     });
     let reply: AssistantMessage;
     try {
-      reply = await Promise.race([generate({ ...input, signal }, messages, piTools, step), interrupted]);
+      reply = await Promise.race([generate({ ...input, signal }, messages, piTools, step, imagesByCall), interrupted]);
       signal.throwIfAborted();
     } catch (error) {
       if (input.signal?.aborted) return done("aborted", step);
@@ -142,7 +143,11 @@ async function loop(input: TurnInput, traceId: string): Promise<TurnResult> {
       return done("done", step, textOf(reply));
     }
     for (const batch of readBatches(calls, tools)) {
-      for (const r of await Promise.all(batch.map((call) => callTool(input, call, ctx, piTools, step)))) add(r);
+      for (const r of await Promise.all(batch.map((call) => callTool(input, call, {...ctx,image:data=>{
+        if(!input.brain.model.input.includes("image")) throw Error("当前模型不支持读图");
+        if(imagesByCall.size>=8) throw Error("本轮工具读图已达 8 张，请下一轮继续");
+        imagesByCall.set(call.id,data);
+      }}, piTools, step)))) add(r);
     }
   }
   return done("max_steps", maxSteps, "", `stopped after ${maxSteps} model calls`);
@@ -163,7 +168,7 @@ function readBatches(calls: ToolCall[], tools: ToolDef[]): ToolCall[][] {
 }
 
 /** 一次模型调用 = 一个 generation 观测 */
-function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typeof toTool>[], step: number): Promise<AssistantMessage> {
+function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typeof toTool>[], step: number, images:Map<string,string>): Promise<AssistantMessage> {
   const { brain } = input;
   return inSpan("generation", {
     "langfuse.observation.type": "generation", "langfuse.observation.model.name": brain.model.id,
@@ -173,6 +178,11 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
     let m: AssistantMessage | undefined;
     // Attach only to this turn and only on the wire, after trace serialization.
     let request = messages.map((m) => m.role === "user" && typeof m.content === "string" ? { ...m, content: hideClipPaths(m.content) } : m);
+    request=request.map((m,i)=>{
+      if(i<input.history.length || m.role!=="toolResult" || m.isError) return m;
+      const data=images.get(m.toolCallId);
+      return data ? {...m,content:[...m.content,{type:"image" as const,mimeType:"image/png",data}]} : m;
+    });
     if (input.images?.length) {
       if (!brain.model.input.includes("image")) throw Error("当前模型不支持读图，请切换到支持图片的模型");
       const index = input.history.length;
@@ -203,8 +213,10 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
         }
         const r = await s.result();
         if (stalled.signal.aborted && !input.signal?.aborted && attempt < 2) span.setAttribute("komo.stalled_retry", true);
+        else if (filtered(r) && !r.content.length && attempt < 2) span.setAttribute("komo.filtered_retry", true);
         else m = stalled.signal.aborted && !input.signal?.aborted
-          ? { ...r, stopReason: "error", errorMessage: `模型 ${waited / 1000} 秒没有回应，重发一次也一样` } : r;
+          ? { ...r, stopReason: "error", errorMessage: `模型 ${waited / 1000} 秒没有回应，重发一次也一样` }
+          : filtered(r) ? { ...r, errorMessage: "模型服务的内容审核拦下了这次回复，可能是误判。可以重试，或换个说法、换个模型。" } : r;
       } finally { clearTimeout(timer); }
     }
     span.setAttributes({
@@ -219,6 +231,8 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
     return m;
   });
 }
+
+const filtered = (m: AssistantMessage) => m.stopReason === "error" && /content_filter/.test(m.errorMessage ?? "");
 
 /** 一次工具调用 = 一个 tool 观测 */
 function callTool(input: TurnInput, call: ToolCall, ctx: ToolContext, piTools: ReturnType<typeof toTool>[], step: number): Promise<ToolResultMessage> {

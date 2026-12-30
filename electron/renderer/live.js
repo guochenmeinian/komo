@@ -1,5 +1,6 @@
 // Video time is authoritative. Keep only the nearby bars mounted and move
 // their shared parent. The neck changes only when a new onset is reached.
+import { createFretboard, FRETS } from "./fretboard.js";
 import { barOf, barStart, beatAt, beatWidth, drawNote, drawRhythm, fretOf, lastBar, svg, timeAt } from "./tab.js";
 // 小节线画在第一拍左边一点，不压着第一个音
 const INSET = 13, CHAR = 8.6;
@@ -14,21 +15,12 @@ function put(parent, tag, cls, text, x, y) {
   return node;
 }
 
-export function bindLive({ $, seek, select, video, play }) {
-  const lane = $("lane"), belt = $("belt"), neck = $("neck");
+export function bindLive({ $, el, seek, select, video, play }) {
+  const lane = $("lane"), belt = $("belt"), host = $("neck");
   let score, groups, indexed, harmonies, current, lastGroup, offset, width, barWidth, gap, selection, drag;
   const tiles = new Map();
   const active = new Set();
-  const dots = [];
-  const labels = [];
-  const pitch = (midi) => ["C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"][midi % 12];
-  for (let i = 0; i < 6; i++) {
-    labels.push(put(neck, "span", "tuning", "", -4, i * 20));
-    put(neck, "span", "wire", null, 0, i * 20);
-    dots.push(put(neck, "b", "finger", "", 0, i * 20));
-  }
-  const frets = Array.from({ length: 13 }, (_, i) => put(neck, "span", "fret", "", i * 8));
-  const hints = Array.from({ length: 6 }, (_, i) => put(neck, "span", "upcoming", "", 0, i * 20));
+  let neck, shape;
 
   function configure(s) {
     drag = position = null;
@@ -46,10 +38,12 @@ export function bindLive({ $, seek, select, video, play }) {
       if (!harmonies.has(bar)) harmonies.set(bar, []);
       harmonies.get(bar).push(chord);
     }
-    labels.forEach((node, i) => node.textContent = pitch(s.tuning[i] + s.capo));
+    // 有更高的音就多画几品；换了调弦或变调夹，指板跟着换
+    const frets = Math.max(FRETS, ...s.notes.map(n => fretOf(s, n)).filter(f => f <= 24)), next = JSON.stringify([frets, s.tuning, s.capo]);
+    if (shape !== next) { neck?.remove(); shape = next; neck = createFretboard(host, el, null, { frets, tuning:s.tuning.map(m => m + s.capo) }); }
     const events = s.notes.map(n => {
       const time = n.time ?? timeAt(s.beats, n.beat);
-      return { note:n, time, beat:n.beat, string: n.string, fret: fretOf(s, n), name: pitch(n.midi) };
+      return { note:n, time, beat:n.beat, string: n.string, fret: fretOf(s, n) };
     }).sort((a, b) => a.time - b.time);
     for (const n of events) {
       let g = groups.at(-1);
@@ -65,7 +59,8 @@ export function bindLive({ $, seek, select, video, play }) {
     measure();
   }
 
-  function fingers(t) {
+  /** 指板写和弦音，突出这一小节要弹的音，正在响的加圈 */
+  function fingers(t, bar, beat) {
     let lo = 0, hi = groups.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -73,39 +68,14 @@ export function bindLive({ $, seek, select, video, play }) {
       else hi = mid;
     }
     // Scores carry attack times but no reliable release times.
-    const prev = groups[lo - 1], next = groups[lo];
-    const playing = prev && t - prev.time < .65 ? prev : null;
-    const key = 2 * lo + Number(!!playing);
+    const prev = groups[lo - 1], playing = prev && t - prev.time < .65 ? prev : null, chord = score.chords?.findLast(c => c.beat <= beat + .05)?.name ?? "";
+    const key = [2 * lo + Number(!!playing), bar, chord].join("|");
     if (key === lastGroup) return;
     lastGroup = key;
     for (const n of active) n.node?.classList.remove("sounding");
     active.clear();
-    const notes = playing?.notes ?? [];
-    const upcoming = next?.notes ?? [];
-    const targets = notes.length ? notes : upcoming;
-    const high = Math.max(0, ...targets.map(n => n.fret));
-    if (offset == null || high > offset + 12 || targets.some(n => n.fret < offset)) {
-      offset = Math.max(0, high - 12);
-      frets.forEach((el, i) => {
-        el.dataset.fret = i + offset;
-        el.classList.toggle("inlay", [3,5,7,9,12,15,17,19,21,24].includes(i + offset));
-      });
-    }
-    for (const el of [...dots, ...hints]) el.hidden = true;
-    function mark(n, row) {
-      if (n.fret < offset || n.fret > offset + 12) return;
-      const el = row[n.string - 1];
-      el.hidden = false;
-      el.style.left = (n.fret - offset) * 8 + "%";
-      el.textContent = n.fret;
-    }
-    for (const n of upcoming) mark(n, hints);
-    for (const n of notes) {
-      mark(n, dots);
-      active.add(n);
-      n.node?.classList.add("sounding");
-    }
-    $("fingerName").textContent = notes.length ? notes.map(n => n.name).join(" · ") : "";
+    for (const n of playing?.notes ?? []) { active.add(n); n.node?.classList.add("sounding"); }
+    neck.show(chord, indexed.get(bar) ?? [], playing?.notes ?? []);
   }
 
   function range(bars) {
@@ -114,9 +84,9 @@ export function bindLive({ $, seek, select, video, play }) {
   }
   function render(t, beat) {
     if (!score) return;
-    fingers(t);
-    if (!width || lane.hidden) return;
     const bar = barOf(score, beat);
+    fingers(t, bar, beat);
+    if (!width || lane.hidden) return;
     const size = score.beatsPerBar;
     if (bar !== current) {
       current = bar;
@@ -137,7 +107,9 @@ export function bindLive({ $, seek, select, video, play }) {
         tile.style.width = barWidth + "px";
         put(tile, "small", "number", i);
         for (const chord of harmonies.get(i) ?? []) {
-          put(tile, "span", "harmony", chord.name).style.left = INSET - 5 + (chord.beat - start) * barWidth / size + "px";
+          const name = put(tile, "span", "harmony", chord.label ?? chord.name);
+          if (chord.degree) put(name, "small", "level", chord.degree);
+          name.style.left = INSET - 5 + (chord.beat - start) * barWidth / size + "px";
         }
         const at = beat => INSET + (beat - start) * barWidth / size, paper = svg("svg", { class:"line" }), marks = score.rhythm?.get(i);
         if (marks) drawRhythm(paper, marks, beat => at(start + beat), 0, gap);
@@ -148,7 +120,7 @@ export function bindLive({ $, seek, select, video, play }) {
         tile.append(paper);
       }
       range(selection);
-      $("liveBar").textContent = "Bar " + Math.max(0, bar) + " / " + lastBar(score);
+      $("liveBar").textContent = "第 " + Math.max(0, bar) + " / " + lastBar(score) + " 小节";
     }
     const x = width * .32 - (beat - score.firstBeat) * barWidth / size;
     belt.style.transform = "translate3d(" + x + "px,0,0)";

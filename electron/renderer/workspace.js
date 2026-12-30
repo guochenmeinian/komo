@@ -1,4 +1,3 @@
-import { transition } from "./drawer.js";
 import { createPanes, dragTabs } from "./panes.js";
 import { mentions } from "./mentions.js";
 import { bindNotes } from "./notes.js";
@@ -133,7 +132,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
   $("splitChat").onclick = () => {
     $("splitMenu").hidePopover();
     const open = app.classList.contains("score-focus");
-    transition(() => drawer.show(open, open));
+    drawer.show(open, open);
   };
   $("tabNotes").addEventListener("click", () => $("splitMenu").hidePopover());
   const panes = createPanes({ $, el, app, close(name) {
@@ -141,13 +140,13 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     else if (name === "chat") drawer.show(false);
     else notes.close();
   } });
-  $("readerClose").onclick = () => transition(() => activate(undefined));
+  $("readerClose").onclick = () => activate(undefined);
   /** 打开这段对话的资料：刚才看的那份，没有就第一份，再没有就去选文件 */
   function showDoc() {
     const seen = tabs.find(t => t.key === latestDoc) ?? tabs[0];
     if (seen) activate(seen); else $("openStudy").click();
   }
-  $("splitDoc").onclick = () => { $("splitMenu").hidePopover(); if (active) transition(() => activate(undefined)); else showDoc(); };
+  $("splitDoc").onclick = () => { $("splitMenu").hidePopover(); if (active) activate(undefined); else showDoc(); };
   // 关掉的标签：最近的在最前，⌘⇧T 逐个重开
   let gone = [];
   const remember = item => { gone = [item, ...gone.filter(g => g.key !== item.key)].slice(0, 20); };
@@ -193,7 +192,7 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
       drawer.show(true);
       panes.place("chat", side);
     } });
-  $("chatClose").onclick = () => transition(() => drawer.show(false));
+  $("chatClose").onclick = () => drawer.show(false);
   function save() {
     if (session) localStorage.setItem(storageKey(session), JSON.stringify(tabs));
   }
@@ -229,10 +228,10 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     for (const d of docs) if (d.key !== active?.key && !seen.has(d.key)) result.push({ group:"资料", title:d.name, mark:mark(d),
       run:() => documentTab(d), aside:{ label:"用它开新对话", icon:icon("square-pen", 14), run:() => freshDoc(d) } });
     const pen = () => { const box = el("span", "note-icon"); box.append(icon("pen", 13)); return box; };
-    const beside = new Map([["chat."+session, "本次对话"], ...[...tabs,...docs].map(t => ["resource."+t.key, t.name])]);
+    const beside = new Map([["chat."+session, "对话笔记"], ...[...tabs,...docs].map(t => ["resource."+t.key, t.name])]);
     for (const [id, name] of beside) {
       const key = "note:"+id, text = !pins.has(key) && notes.read(id);
-      if (text) result.push({ group:"笔记", key, title:name, sub:"旁边写的笔记", mark:pen(), ctx:{ label:"笔记 · "+name, text } });
+      if (text) result.push({ group:"笔记", key, title:name, sub:"旁边写的笔记", mark:pen(), ctx:{ label:name, kind:"note", text } });
     }
     for (const path of folder.notes()) result.push({ group:"笔记", title:folder.base(path), sub:folder.parent(path), get mark() { return folder.mark(path); },
       run:() => notes.fileContext(path).then(({ key, ctx }) => cite(key, ctx), error => toast(error.message)) });
@@ -274,7 +273,8 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     }
     for (const [key, ctx] of pins) {
       if (key === active?.key) continue;
-      const remove = el("button", "reference", "@ " + ctx.label + " ×");
+      const remove = el("button", "reference");
+      remove.append(icon(ctx.kind === "note" ? "pen" : ctx.kind === "chart" ? "music" : "file", 13), el("span", "", ctx.label), ctx.range || "", icon("x", 13));
       remove.type = "button";
       remove.title = ctx.label + " · 点击移除\n" + ctx.text.slice(0,240);
       remove.onclick = () => { pins.delete(key); references(); };
@@ -298,9 +298,13 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, mount, stash,
     if (screenshot && values.includes(screenshot)) { screenshot = undefined; contextChanged(); }
     references();
   }
+  // 整排重建时，只有新来的标签播进场动画
+  let drawn = new Set();
   function draw() {
+    const before = drawn;
+    drawn = new Set(tabs.map(t => t.key));
     $("resourceTabs").replaceChildren(...tabs.map(tab => {
-      const wrap = el("div", "resource-tab");
+      const wrap = el("div", "resource-tab" + (before.has(tab.key) ? "" : " fresh"));
       wrap.draggable = true;
       wrap.dataset.key = tab.key;
       const open = el("button", "tab-label"), close = el("button", "tab-x");

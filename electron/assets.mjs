@@ -12,7 +12,7 @@ const js = "text/javascript; charset=utf-8";
 const css = "text/css; charset=utf-8";
 const scripts = [
   "app", "ai-page", "app-marks", "brief", "capture", "drawer", "editor", "engrave", "folder",
-  "backing", "band", "chart-view", "chords", "fretboard", "live", "now-playing", "pluck", "mcp-paste", "mentions", "notes", "panes", "progress", "rail", "rate", "reader", "scrubber", "settings", "skills", "solo-brief", "solo-check", "rhythm", "takes", "tones", "chart-make",
+  "backing", "band", "chart-view", "chord-strip", "chords", "fretboard", "live", "now-playing", "pluck", "mcp-paste", "mentions", "motion", "notes", "panes", "progress", "rail", "rate", "reader", "scrubber", "settings", "skills", "rhythm", "takes", "tones", "chart-make",
   "chat-tabs", "chord-sheet", "music-tools", "tuner", "side-row", "songs", "study-context", "synth", "tab", "workspace",
 ];
 
@@ -40,8 +40,3 @@ for (const name of scripts) assets.set(`/${name}.js`, [join(renderer, name + ".j
 for (const name of ["style", "songs", "workspace", "music-tools"]) assets.set(`/${name}.css`, [join(renderer, name + ".css"), css]);
 for (const name of ["activity", "render", "session-tools"]) assets.set(`/${name}.js`, [join(web, name + ".js"), js]);
 for (const name of ["render", "session-tools"]) assets.set(`/${name}.css`, [join(web, name + ".css"), css]);
-for (const name of ["geist", "geist-mono"]) {
-  assets.set(`/fonts/${name}.woff2`, [
-    join(modules, "@fontsource-variable", name, "files", name + "-latin-wght-normal.woff2"), "font/woff2",
-  ]);
-}

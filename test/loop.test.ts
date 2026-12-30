@@ -147,3 +147,28 @@ test("收到推理增量后仍有单次生成时限，不执行迟到的工具�
   await new Promise(resolve => setTimeout(resolve,65));
   assert.equal(count,1);
 });
+
+test("被内容审核误拦：没有输出就重发一次，再被拦才报错", async () => {
+  const blocked = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "Provider finish_reason: content_filter" });
+  const { brain, faux } = fakeBrain();
+  faux.setResponses([blocked(), fauxAssistantMessage("1645")]);
+  const ok = await runTurn({ brain, system: "s", history: [], user: "写级数", tools: BUILTIN_TOOLS });
+  assert.deepEqual([ok.stop, ok.reply, ok.messages.length], ["done", "1645", 2]);
+  faux.setResponses([blocked(), blocked()]);
+  const no = await runTurn({ brain, system: "s", history: [], user: "写级数", tools: BUILTIN_TOOLS });
+  assert.equal(no.stop, "error");
+  assert.match(no.error ?? "", /内容审核/);
+});
+
+test("工具页图只进入模型请求，不进入持久化的工具结果",async()=>{
+  const {brain,faux}=fakeBrain();
+  brain.model={...brain.model,input:["image","text"]};
+  let image=false;
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("document_read",{})],{stopReason:"toolUse"}),
+    ctx=>{const m=ctx.messages.at(-1);image=m?.role==="toolResult" && m.content.some(c=>c.type==="image" && c.data==="pageData"); return fauxAssistantMessage("看到了");}
+  ]);
+  const result=await runTurn({brain,system:"s",history:[],user:"看谱",tools:[{...calculate,name:"document_read",parameters:Type.Object({}),run:(_,ctx)=>{ctx.image?.("pageData");return "第 5 页";}}]});
+  assert.ok(image);
+  assert.doesNotMatch(JSON.stringify(result.messages),/pageData/);
+});

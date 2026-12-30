@@ -371,7 +371,21 @@ export class Studio extends EventEmitter {
     const song = this.need(id), { score } = song;
     if (!score || song.video.state !== "done") throw new Error("谱还没有出来");
     const { from, to } = this.range(score, bars), start = Math.max(0, timeAt(score.beats, barStart(score, from))), end = timeAt(score.beats, barStart(score, to + 1));
-    if (end - start > 60) throw new Error("一次最多听 60 秒，请少选几小节");
+    if (end - start > 60) {
+      const answers:string[]=[];
+      for (let first=from;first<=to;) {
+        signal?.throwIfAborted();
+        if (this.need(id).score!==score) throw Error("谱面已改变，请重新选择范围");
+        const at=Math.max(0,timeAt(score.beats,barStart(score,first)));
+        let last=first-1;
+        while (last<to && timeAt(score.beats,barStart(score,last+2))-at<=60) last++;
+        if (last<first) throw Error("单个小节超过 60 秒，请检查节拍");
+        const answer=await this.listen(id,{from:first,to:last},question,signal);
+        answers.push("小节 "+first+"–"+last+"："+answer);
+        first=last+1;
+      }
+      return answers.join("\n");
+    }
     const control = new AbortController(), clip = this.path(id, `clip-${randomUUID().slice(0, 8)}.wav`), abort = () => control.abort();
     signal?.addEventListener("abort", abort, { once: true });
     this.listening.add(control);
