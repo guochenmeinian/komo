@@ -20,6 +20,8 @@ export interface TurnContextInput {
   /** 对话旁边开着的歌，每轮都给 */
   open?: string | Record<string, unknown>;
   chart?: Record<string,unknown>;
+  pdf?: Record<string,unknown>;
+  backingTask?: Record<string,unknown>;
   profile?: Record<string, string>;
   recalled?: string;
 }
@@ -27,7 +29,7 @@ export interface TurnContextInput {
 const escapeXml = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
   .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 
-export function turnContext({ now, timeZone, skills, notes, open, chart, profile, recalled }: TurnContextInput): string {
+export function turnContext({ now, timeZone, skills, notes, open, chart, pdf, backingTask, profile, recalled }: TurnContextInput): string {
   const lines = ["<context>"];
   function block(tag: string, data: unknown) {
     if (data === undefined) return;
@@ -35,7 +37,7 @@ export function turnContext({ now, timeZone, skills, notes, open, chart, profile
     lines.push("  <" + tag + ">", ...escapeXml(text).split("\n").map(line => "    " + line), "  </" + tag + ">");
   }
   block("skills", skills);
-  if (notes || open || chart) block("workspace", { notes_folder:notes, open_song:open, chart });
+  if (notes || open || chart || pdf || backingTask) block("workspace", { notes_folder:notes, open_song:open, chart, pdf, backing_task:backingTask });
   if (profile && Object.values(profile).some(Boolean)) block("user_profile", profile);
   if (recalled) block("memories", recalled.length > 6000 ? recalled.slice(0,5999) + "…" : recalled);
   lines.push("  <time>" + escapeXml(nowLine(now,timeZone).slice(5)) + "</time>", "</context>");

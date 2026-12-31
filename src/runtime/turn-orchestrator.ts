@@ -20,7 +20,8 @@ export class TurnOrchestrator {
     signal: AbortSignal, hooks: Hooks) {
     const fold = new TurnFold(driver, input.text);
     const completed = deferred<Completed>();
-    const names = new Map<string, { name: string; args: unknown }>();
+    const names = new Map<string, { name: string; args: unknown; started:number }>();
+    const calls: {name:string; ms:number; ok:boolean}[]=[];
     let engineTurn: string | undefined;
     let cursor: string | undefined;
     const unsubscribe = adapter.onEvent((e) => {
@@ -30,13 +31,20 @@ export class TurnOrchestrator {
         case "session.started": if (e.sessionId) cursor = e.sessionId; break;
         case "content.delta": hooks.emit(e.streamKind === "reasoning" ? { type: "thinking", delta: e.delta } : { type: "text", delta: e.delta, ...(e.replace && { replace: true as const }) }); break;
         case "item.started":
-          names.set(e.itemId!, { name: e.title, args: e.input });
+          names.set(e.itemId!, { name: e.title, args: e.input, started:performance.now() });
           hooks.emit({ type: "tool_start", id: e.itemId!, name: e.title, args: e.input });
           break;
         case "item.updated": hooks.emit({ type: "tool_running", id: e.itemId! }); break;
         case "item.completed":
           if (e.itemType === "tool") {
             const tool = names.get(e.itemId!);
+            if (tool) {
+              const name=tool.name.replace(/^komo_native__\w+?__/,"");
+              const args=tool.args as {action?:unknown; arguments?:{action?:unknown}} | undefined;
+              const action=args?.arguments?.action ?? args?.action;
+              const suffix=/(document_read|arrangement)$/.test(name) && typeof action==="string" && /^[a-z_]{1,30}$/.test(action) ? "."+action : "";
+              calls.push({name:name+suffix,ms:Math.round(performance.now()-tool.started),ok:e.ok});
+            }
             hooks.emit({ type: "tool_end", id: e.itemId!, name: tool?.name ?? "tool", args: tool?.args, ok: e.ok, output: e.output });
           } else if (e.itemType === "user_message") {
             hooks.input();
@@ -57,7 +65,7 @@ export class TurnOrchestrator {
       const done = await completed.promise;
       await hooks.settled();
       const stop = done.stopReason === "interrupted" ? "aborted" : done.stopReason;
-      return {done,stop,fold,cursor,messages:fold.messages()};
+      return {done,stop,fold,cursor,calls,messages:fold.messages()};
     } finally {
       signal.removeEventListener("abort",interrupt);
       unsubscribe();

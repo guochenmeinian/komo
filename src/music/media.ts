@@ -7,6 +7,7 @@ import type { Found } from "./search.js";
 import { executable } from "../shared/executable.js";
 
 export const MAX_SECONDS = 12 * 60;
+export const AUDIO_EXTENSIONS = ["mp3", "m4a", "wav", "flac", "aac", "ogg"];
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "mkv", "webm", "avi"];
 
 /** 只认 YouTube 的单个视频，返回规范网址；其他一律 undefined */
@@ -42,8 +43,8 @@ async function probe(file: string): Promise<Probe> {
   return { duration: Number(info.format?.duration) || 0, audio: find("audio"), video: find("video") };
 }
 
-function check(p: Probe) {
-  if (!p.video) throw new Error("这个文件里没有画面，请给视频文件");
+function check(p: Probe, audioOnly = false) {
+  if (!audioOnly && !p.video) throw new Error("这个文件里没有画面，请给视频文件");
   if (!p.audio) throw new Error("这个视频没有声音，扒不了谱");
   if (p.duration > MAX_SECONDS) throw new Error(`视频有 ${Math.round(p.duration / 60)} 分钟，目前最长支持 ${MAX_SECONDS / 60} 分钟`);
 }
@@ -97,15 +98,18 @@ export async function download(url: string, dir: string, onProgress: (percent: n
 }
 
 export async function importFile(path: string, dir: string, signal?: AbortSignal) {
-  await toPlayable(path, dir, signal);
+  await toPlayable(path, dir, signal, AUDIO_EXTENSIONS.includes(path.split(".").pop()!.toLowerCase()));
 }
 
 /** 统一成界面能放的 video.mp4；编码本来就能放的只换封装，不重新压 */
-async function toPlayable(from: string, dir: string, signal?: AbortSignal) {
-  const p = await probe(from).catch(() => { throw new Error("打不开这个视频文件"); });
-  check(p);
+async function toPlayable(from: string, dir: string, signal?: AbortSignal, audioOnly = false) {
+  const p = await probe(from).catch(() => { throw new Error("打不开这个媒体文件"); });
+  check(p, audioOnly);
   const to = join(dir, "video.mp4"), part = join(dir, "part.mp4");
-  if (/\.mp4$/i.test(from) && p.video === "h264" && p.audio === "aac") await copyFile(from, part, constants.COPYFILE_FICLONE);
+  if (audioOnly) {
+    await run("ffmpeg", ["-v", "error", "-y", "-i", from, "-map", "0:a:0", "-vn",
+      "-c:a", p.audio === "aac" ? "copy" : "aac", "-movflags", "+faststart", part], { signal });
+  } else if (/\.mp4$/i.test(from) && p.video === "h264" && p.audio === "aac") await copyFile(from, part, constants.COPYFILE_FICLONE);
   else await run("ffmpeg", ["-v", "error", "-y", "-i", from, "-map", "0:V:0", "-map", "0:a:0",
     ...(["h264", "vp9", "av1"].includes(p.video!) ? ["-c:v", "copy"] : ["-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"]),
     ...(p.audio === "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]), "-movflags", "+faststart", part], { signal });

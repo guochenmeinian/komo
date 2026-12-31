@@ -2,7 +2,7 @@
  * 工作区：打开一个文件夹（或 Obsidian 库），列出里面的 Markdown 笔记和能阅读的资料。
  * 直接读写原文件，不复制。保存前核对原文，别处改过就不覆盖；删除是移到文件夹里的 .trash（Obsidian 也用它），可以拿回来。
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
@@ -16,6 +16,28 @@ const MAX_FILES = 3000;
 const CONFLICT = "这篇笔记在别处改过，没有覆盖";
 
 export interface FolderView { root: string; name: string; obsidian: boolean; notes: string[]; docs: string[]; more: boolean; icons: Record<string, NoteIcon> }
+
+/**
+ * 知识库自己的文件夹，教材和笔记放在一起。旧版本分在 books 和 workspaces/notes，这里搬过来，同名的改名保留。
+ * books 搬空后留一个链接，以前打开过的教材按旧路径仍能找到。
+ */
+export function knowledgeHome(dataDir: string): string {
+  const home = join(dataDir, "workspaces", "knowledge"), books = join(dataDir, "books");
+  mkdirSync(home, { recursive: true });
+  for (const old of [books, join(dataDir, "workspaces", "notes")]) {
+    if (!lstatSync(old, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const name of readdirSync(old)) {
+      if (name === ".DS_Store") { rmSync(join(old, name)); continue; }
+      const ext = extname(name), stem = basename(name, ext);
+      let to = join(home, name);
+      for (let n = 2; existsSync(to); n++) to = join(home, `${stem} (${n})${ext}`);
+      renameSync(join(old, name), to);
+    }
+    rmdirSync(old);
+    if (old === books) symlinkSync(home, books);
+  }
+  return home;
+}
 
 /** Obsidian 自己记录的库列表，读不到就当没有 */
 export async function obsidianVaults(file = join(homedir(), "Library/Application Support/obsidian/obsidian.json")): Promise<{ name: string; path: string }[]> {
@@ -86,6 +108,8 @@ export async function moveFile(root: string, path: string, dir: string): Promise
   if (to === from) return relative(base, from);
   if (existsSync(to)) throw new Error("那个文件夹里已经有同名文件");
   await rename(from, to);
+  // 教材的页索引跟着走
+  if (existsSync(from + ".index.json") && !existsSync(to + ".index.json")) await rename(from + ".index.json", to + ".index.json");
   return relative(base, to);
 }
 

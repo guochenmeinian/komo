@@ -5,7 +5,7 @@
  *   pi-9f8e7d6c       另加的一家 API 服务
  * 驱动写在编号里，所以会话文件、队列里只存编号就够了。
  */
-export const ENGINE_LABELS = { pi: "Pi", codex: "Codex", claude: "Claude Code" } as const;
+export const ENGINE_LABELS = { pi: "Komo (pi-based)", codex: "Codex", claude: "Claude Code" } as const;
 export type DriverKind = keyof typeof ENGINE_LABELS;
 export type EngineId = string;
 

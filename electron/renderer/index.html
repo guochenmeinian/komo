@@ -32,19 +32,21 @@
       </div>
       <div class="side-list">
         <div class="side-head">
-          <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i><b>资料库</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
+          <button id="toggleLibrary" class="library-link" type="button" aria-expanded="false" aria-controls="library"><i data-icon="music" data-size="16"></i><b>曲谱</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
           <span class="head-tools"><button id="openStudy" type="button" title="添加资料，用它开新对话 (⌘O)" aria-label="添加资料"><i data-icon="plus" data-size="15"></i></button></span>
         </div>
         <div class="fold" id="library"><div class="side-tree">
           <div id="documents"></div>
           <div id="songs"></div>
-          <button id="addSong" type="button" hidden>选择视频</button>
+          <button id="addSong" type="button" hidden>选择录音或视频</button>
         </div></div>
         <div class="side-head">
-          <button id="folderToggle" class="library-link" type="button" aria-expanded="false" aria-controls="folderFold"><i data-icon="book" data-size="16"></i><b>笔记库</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
-          <span class="head-tools"><button id="folderMore" type="button" title="更换或关闭笔记库" aria-label="更换或关闭笔记库" hidden><i data-icon="more" data-size="15"></i></button><button id="folderAdd" type="button" title="新建笔记" aria-label="新建笔记"><i data-icon="plus" data-size="15"></i></button></span>
+          <button id="folderToggle" class="library-link" type="button" aria-expanded="false" aria-controls="folderFold"><i data-icon="book" data-size="16"></i><b>笔记</b><i data-icon="chevron-right" data-size="13" class="twist"></i></button>
+          <span class="head-tools"><button id="knowledgeFind" type="button" title="搜索笔记和教材" aria-label="搜索笔记和教材" aria-expanded="false"><i data-icon="search" data-size="14"></i></button><button id="folderMore" type="button" title="管理笔记" aria-label="管理笔记" hidden><i data-icon="more" data-size="15"></i></button><button id="folderAdd" type="button" title="新建笔记" aria-label="新建笔记"><i data-icon="plus" data-size="15"></i></button></span>
         </div>
-        <div class="fold" id="folderFold"><div class="side-tree" id="folderTree"></div></div>
+        <div class="fold" id="folderFold"><div class="side-tree">
+          <div id="booksTree"></div><div id="folderTree"></div>
+        </div></div>
         <div id="folderMenu" popover aria-label="打开文件夹"></div>
         <div class="sec-label">最近对话</div>
         <div id="sessions" class="sessions"></div>
@@ -53,18 +55,14 @@
         <div class="menu-wrap up from-start">
           <button id="account" class="account-btn" type="button" aria-label="账户与设置" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu"><span class="profile-avatar" aria-hidden="true"></span><span class="attn" id="accountDot" hidden></span></button>
           <div id="accountMenu" class="menu account-menu" role="menu" hidden>
-            <div class="account-head"><span class="profile-avatar" aria-hidden="true"></span><span><b>Komo</b><small id="accountSub">本机</small></span></div>
+            <div class="account-head"><span class="profile-avatar" aria-hidden="true"></span><span><b>Komo</b></span></div>
             <div class="menu-sep"></div>
             <button type="button" role="menuitem" data-settings="ai"><i data-icon="settings" data-size="16"></i><span>设置</span><kbd id="settingsKey">⌘,</kbd></button>
             <button type="button" role="menuitem" data-settings="mcp"><i data-icon="puzzle" data-size="16"></i><span>连接应用</span></button>
             <div class="menu-sep"></div>
-            <button type="button" role="menuitem" data-open="tasks"><i data-icon="zap" data-size="16"></i><span>自动化</span><span id="taskCount" class="menu-n"></span></button>
             <button type="button" role="menuitem" data-settings="personal"><i data-icon="brain" data-size="16"></i><span>个人资料与记忆</span><span id="memCount" class="menu-n"></span></button>
             <button type="button" role="menuitem" data-settings="skills"><i data-icon="book" data-size="16"></i><span>技能</span><span id="skillCount" class="menu-n"></span></button>
-            <button type="button" role="menuitem" data-open="files"><i data-icon="folder" data-size="16"></i><span>工作区文件</span></button>
-            <button type="button" role="menuitem" data-open="pc"><i data-icon="activity" data-size="16"></i><span>工具记录</span></button>
             <div class="menu-sep"></div>
-            <button id="workspaceButton" type="button" role="menuitem"><i data-icon="folder" data-size="16"></i><span>工作目录</span><span id="workspaceName" class="menu-n"></span></button>
             <a id="langfuseSession" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span>当前会话追踪</span><i data-icon="external" data-size="13"></i></a>
             <a id="langfuse" role="menuitem" target="_blank" rel="noopener" hidden><i data-icon="chart" data-size="16"></i><span id="langfuseLabel">全部会话追踪</span><i data-icon="external" data-size="13"></i></a>
             <button type="button" role="menuitem" data-settings="about"><i data-icon="help" data-size="16"></i><span>快捷键与关于</span></button>
@@ -76,7 +74,7 @@
 
     <div id="desk">
     <nav id="workspaceTabs" aria-label="打开的对话和资料">
-      <div id="openTabs"><div id="chatTabs"></div><div id="resourceTabs"></div></div>
+      <div id="openTabs"></div>
       <button id="tabAdd" type="button" class="icon-btn" title="新对话 (⌘N)" aria-label="新对话标签"><i data-icon="plus" data-size="16"></i></button>
       <button id="tabFile" type="button" class="icon-btn" title="打开资料 (⌘O)" aria-label="打开资料"><i data-icon="folder" data-size="15"></i></button>
       <div id="nowPlaying" hidden><button id="nowStop" type="button" title="停止播放" aria-label="停止播放"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><i data-icon="x" data-size="13"></i></button><button id="nowName" type="button"></button></div>
@@ -114,7 +112,7 @@
     <div id="panes">
     <section id="reader" hidden aria-label="资料阅读器">
       <header class="read-tools">
-        <button id="readerSide" class="icon-btn" title="资料库" aria-label="资料库"><i data-icon="rail" data-size="16"></i></button>
+        <button id="readerSide" class="icon-btn" title="侧栏" aria-label="侧栏"><i data-icon="rail" data-size="16"></i></button>
         <span id="pager" class="tool-group"><button id="prevPage" aria-label="上一页" title="上一页"><i data-icon="chevron-left" data-size="15"></i></button><span id="pageCount"></span><button id="nextPage" aria-label="下一页" title="下一页"><i data-icon="chevron-right" data-size="15"></i></button></span>
         <select id="trackSelect" aria-label="音轨" hidden></select>
         <span class="tool-group"><button id="zoomOut" aria-label="缩小" title="缩小谱面 (⌘−)"><i data-icon="minus" data-size="15"></i></button><button id="zoomLevel" title="适应宽度 (⌘0)">100%</button><button id="zoomIn" aria-label="放大" title="放大谱面 (⌘+)"><i data-icon="plus" data-size="15"></i></button></span>
@@ -140,15 +138,20 @@
       <div id="band" hidden>
         <button id="bandPlay" type="button" title="播放伴奏（空格）" aria-label="播放伴奏"><i data-icon="play" data-size="16"></i><i data-icon="square" data-size="14"></i></button>
         <span id="bandWhere"></span><button id="bandLoop" type="button" title="循环这几小节，点一下取消" hidden> <i data-icon="x" data-size="12"></i></button>
+        <span id="versions" hidden>
+          <button id="versionSwap" type="button" aria-label="切换版本">⇄</button>
+          <select id="bandVersion" aria-label="编配版本" hidden></select>
+          <button id="arrangeApply" type="button" aria-label="设为默认版本">☆</button>
+        </span>
         <span id="bandMix" role="group" aria-label="声部"><button type="button" value="drums">鼓</button><button type="button" value="bass">贝斯</button><button type="button" value="comp">和弦</button></span>
-        <span id="bandSet"><select id="bandVersion" aria-label="编配版本" title="切换编配试听，星号为采用的版本" hidden></select><select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
+        <span id="bandSet"><select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
         <span class="tempo"><button id="bandSlower" type="button" aria-label="慢 5 拍"><i data-icon="minus" data-size="13"></i></button><input id="bandBpm" type="number" min="30" max="300" aria-label="速度 BPM" title="速度 BPM"><button id="bandFaster" type="button" aria-label="快 5 拍"><i data-icon="plus" data-size="13"></i></button></span>
         <select id="bandKey" aria-label="调" title="移调"></select></span>
       </div>
     </section>
     <section id="stage" class="stage" aria-label="扒谱" hidden>
       <header class="stage-head">
-        <button id="libraryToggle" type="button" class="icon-btn" aria-label="资料库" title="资料库"><i data-icon="rail" data-size="16"></i></button>
+        <button id="libraryToggle" type="button" class="icon-btn" aria-label="侧栏" title="侧栏"><i data-icon="rail" data-size="16"></i></button>
         <div class="score-info"><h2 id="songTitle"></h2><span id="songFacts" class="facts"></span></div>
         <span class="icon-btns">
           <button id="songCopy" class="icon-btn" type="button" title="复制吉他谱" aria-label="复制吉他谱"><i data-icon="copy" data-size="15"></i></button>

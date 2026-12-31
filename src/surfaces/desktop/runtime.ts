@@ -1,6 +1,7 @@
+import { Knowledge } from "./knowledge.js";
 import { memoryService } from "./hindsight.js";
 import { conversations as visibleMessages, searchSessions } from "../../runtime/views.js";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, constants, copyFileSync, existsSync, readFileSync, rmdirSync, statSync, mkdirSync } from "node:fs";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, extname, join } from "node:path";
@@ -22,14 +23,13 @@ import { brainForEndpoint, modelsForEndpoint, presetBaseUrl, presetOf, presetVie
 import { openBrowser } from "../../mcp/oauth.js";
 import { loadShellPath } from "../../shared/shell-path.js";
 import { listFiles, readForPreview, resolveInRoot } from "../files.js";
-import { createNote, folderRoot, moveFile, obsidianVaults, readNote, restoreFile, STUDY, trashFile, viewFolder, writeNote, type Trashed } from "./folder.js";
+import { createNote, folderRoot, knowledgeHome, moveFile, obsidianVaults, readNote, restoreFile, STUDY, trashFile, viewFolder, writeNote, type Trashed } from "./folder.js";
 import { namedIcons } from "./icons.js";
 import { shortTitle, TITLE_PROMPT, titleSource } from "../../runtime/title.js";
 import { MODES, type Mode } from "../../tools/permission.js";
 import { initTracing, shutdownTracing } from "../../shared/trace.js";
 import { githubDeviceLogin } from "./github-login.js";
-import { isVideo, openSongs, songActions } from "./songs.js";
-import { VIDEO_EXTENSIONS } from "../../music/media.js";
+import { isMedia, mediaExtensions, openSongs, songActions } from "./songs.js";
 import { addMusicSkills } from "../../music/skills.js";
 
 function string(value: unknown, label: string): string {
@@ -39,6 +39,23 @@ function string(value: unknown, label: string): string {
 
 export function desktopActions(app: App, conversations: Conversations, folder: () => string | undefined = () => undefined) {
   const workspace = () => app.workspaceOf(app.getSession(conversations.selectedId));
+  const home=knowledgeHome(app.dataDir);
+  const external=()=>{ const root=folder(); return !!root && root!==home; };
+  // 笔记放在别的文件夹时，导入的教材另外列出来；都在知识库里就不用
+  function catalog() {
+    if (!external()) return [];
+    return readdirSync(home,{withFileTypes:true}).filter(e=>e.isFile() && !e.name.startsWith(".") && /\.pdf$/i.test(e.name))
+      .map(e=>({name:e.name,path:join(home,e.name)}));
+  }
+  let active:Knowledge|undefined;
+  function knowledge() {
+    const root=folder() ?? home;
+    if(active?.root!==root) {
+      active?.close();
+      active=new Knowledge(join(app.dataDir,"knowledge"),root,catalog,!external());
+    }
+    return active;
+  }
   let search: AbortController | undefined;
   return {
     searchSessions(query: unknown) {
@@ -76,7 +93,7 @@ export function desktopActions(app: App, conversations: Conversations, folder: (
     setEngine: (value: unknown, sessionId?: unknown) => conversations.setEngine(value, sessionId === undefined ? undefined : string(sessionId, "会话编号")),
     stop: (sessionId?: unknown, turnId?: unknown) => conversations.stop(sessionId === undefined ? undefined : string(sessionId, "会话编号"),
       turnId === undefined ? undefined : string(turnId, "执行编号")),
-    newSession: () => conversations.newSession(),
+    newSession: (reuse?: unknown) => conversations.newSession(reuse === true),
     openSession: (id: unknown) => conversations.openSession(string(id, "会话编号")),
     renameSession(id: unknown, title: unknown) {
       app.getSession(string(id, "会话编号")).rename(string(title, "会话名"));
@@ -120,9 +137,29 @@ export function desktopActions(app: App, conversations: Conversations, folder: (
         ? { type, base64: body.toString("base64") }
         : { type, text: body.toString("utf8") };
     },
+    closeKnowledge() { active?.close(); active=undefined; },
+    knowledgeBooks() { return knowledge().refresh(); },
+    indexedBook(name:unknown) {
+      return knowledge().indexedBook(string(name,"书名"));
+    },
+    knowledgeSearch(query:unknown,offset=0) {
+      return knowledge().search(string(query,"检索词"),offset);
+    },
+    importBooks(paths:string[]) {
+      const added=[];
+      for (const file of paths) {
+        const name=basename(file);
+        if (name.startsWith(".") || !/\.pdf$/i.test(name) || statSync(file).size>ATTACH_MAX) throw Error("请选择 50 MB 以内的 PDF");
+        const target=join(home,name);
+        if (existsSync(target)) throw Error(name+" 已在「笔记」里，请使用不同的文件名");
+        copyFileSync(file,target,constants.COPYFILE_EXCL);
+        added.push({name,path:target});
+      }
+      return added;
+    },
     async studyFile(value: unknown) {
       const path = string(value, "文件");
-      const roots = [join(app.dataDir, "workspaces", "attachments"), folder(), workspace()].filter((r) => r !== undefined);
+      const roots = [join(app.dataDir, "workspaces", "attachments"), home, folder(), workspace()].filter((r) => r !== undefined);
       const found = roots.map((r) => { try { return resolveInRoot(r, path); } catch { return undefined; } }).find((f) => f !== undefined);
       const full = found ?? resolveInRoot(workspace(), path);
       if (!STUDY.test(full) || statSync(full).size > ATTACH_MAX) throw Error("文件格式不支持或超过 50 MB");
@@ -281,16 +318,25 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   }
   void app.prepare();
   const conversations = new Conversations(app);
-  const localNotes = join(app.dataDir, "workspaces", "notes");
-  mkdirSync(localNotes, { recursive:true });
-  const currentFolder = () => settings.data.folder || localNotes;
-  const base = desktopActions(app, conversations, currentFolder);
+  const home = knowledgeHome(app.dataDir), spaces = join(app.dataDir, "workspaces");
+  // 每段对话有自己的工作文件夹，没用过的是空的。rmdir 只删得掉空文件夹，再打开那段对话时会重新建
+  for (const id of readdirSync(spaces)) {
+    if (/^[a-f0-9]{8}$/.test(id) && id !== conversations.selectedId) try { rmdirSync(join(spaces, id)); } catch { /* 里面有东西 */ }
+  }
+  // 旧版本在 Komo 和外部文件夹之间切换。本机没有笔记时，接回上次用的那个文件夹
+  const { folder: chosen, lastVault } = settings.data;
+  if (lastVault && (chosen || (existsSync(lastVault) && !readdirSync(home).some(name => /\.(md|markdown)$/i.test(name))))) {
+    settings.update((data) => { data.folder ??= lastVault; delete data.lastVault; });
+  }
+  const currentFolder = () => settings.data.folder || home;
+  const {closeKnowledge,...base} = desktopActions(app, conversations, currentFolder);
   app.notesFolder = () => existsSync(currentFolder()) ? folderRoot(currentFolder()) : undefined;
   // 这次运行打开过的工作区：换文件夹时，上一个里没存完的笔记还能写回去
   const roots = new Set<string>();
   const trashed = new Map<string, Trashed>();
   const openFolder = async (path: unknown) => {
     const root = folderRoot(string(path, "文件夹")), view = await viewFolder(root);
+    if(root!==currentFolder()) closeKnowledge();
     settings.update((data) => { data.folder = root; });
     roots.add(root);
     return view;
@@ -384,6 +430,10 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
   return {
     actions: {
       ...base,
+      awaitingBackingSource(sessionId: unknown) {
+        const id=app.getSession(string(sessionId,"会话编号")).id;
+        return songs.tasks.current(id)?.phase==="waiting";
+      },
       openFolder,
       vaults: () => obsidianVaults(),
       async folder() {
@@ -392,17 +442,18 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
         // 只读不写设置：刷新旧文件夹时用户可能正好选了新的，不能把它盖回去
         const root = folderRoot(folder), view = await viewFolder(root);
         roots.add(root);
-        return folder === localNotes ? { ...view, local:true, name:"Komo 笔记" } : view;
+        return folder === home ? { ...view, local:true, name:"Komo" } : view;
       },
       async openVault(path: unknown) {
         if (!(await obsidianVaults()).some((v) => v.path === path)) throw new Error("Obsidian 里没有这个库");
         return openFolder(path);
       },
       async closeFolder() {
+        closeKnowledge();
         settings.update((data) => { delete data.folder; });
-        const root = folderRoot(localNotes);
+        const root = folderRoot(home);
         roots.add(root);
-        return { ...await viewFolder(root), local:true, name:"Komo 笔记" };
+        return { ...await viewFolder(root), local:true, name:"Komo" };
       },
       readNote: (root: unknown, path: unknown) => readNote(opened(root), string(path, "笔记")),
       writeNote(root: unknown, path: unknown, text: unknown, original: unknown) {
@@ -463,7 +514,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
       deskReply: songs.desk.reply,
       /** 视频不复制进附件，直接开始扒；别的文件照常附加 */
       attach(paths: unknown, sessionId: unknown) {
-        const files = Array.isArray(paths) ? paths : [], videos = files.filter((p) => typeof p === "string" && isVideo(p));
+        const files = Array.isArray(paths) ? paths : [], videos = files.filter((p) => typeof p === "string" && isMedia(p));
         const rest = files.filter((p) => !videos.includes(p));
         const attached = rest.length || !videos.length ? base.attach(rest.length ? rest : paths, sessionId) : [];
         const session = app.getSession(string(sessionId, "会话编号")).id;
@@ -500,7 +551,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
       /** 加一个账号：只建目录和名字，登录还是走 aiSignIn */
       async aiAddAccount(value: unknown, input: unknown) {
         const driver = driverFrom(value);
-        if (driver === "pi") throw new Error("Pi 没有账号，请添加 API 服务");
+        if (driver === "pi") throw new Error("Komo (pi-based) 没有账号，请添加 API 服务");
         const { name, home } = (input ?? {}) as Record<string, unknown>;
         connections.target(driver);
         const id = newInstanceId(driver);
@@ -649,7 +700,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
     },
     on: conversations.on.bind(conversations),
     onSong: songs.on,
-    videoExtensions: VIDEO_EXTENSIONS,
+    mediaExtensions,
     songPath: (id: string) => songs.studio.get(id)?.video.state === "done" ? songs.studio.path(id, "video.mp4") : undefined,
     songText: (id: string) => songs.studio.text(id),
     songTitle: (id: string) => songs.studio.get(id)?.title,
@@ -662,6 +713,7 @@ export async function createDesktopRuntime(userData: string, resolveProxy?: (url
     /** 退出前看一眼：在不在回答，是不是停着等人确认 */
     working: () => ({ busy: app.busy, waiting: app.pendingApprovals.length > 0 }),
     async close() {
+      closeKnowledge();
       githubLogin?.cancel();
       signIns.close();
       songs.close();

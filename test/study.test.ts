@@ -35,6 +35,10 @@ test("资料阅读仅接受已导入附件和工作目录文件，选区保存�
   await app.turn('讲讲内容' + selectionMarker + '[{"source":"练习.pdf · 第 1 页","excerpt":"","image":1}]\n\n[attached files]\n- ' + clip, "user", 1);
   assert.deepEqual(engine.inputs[0].images, [{path:clip,data:image.toString("base64")}]);
   assert.match(engine.inputs[0].system, /concrete visible markings/);
+  assert.equal(engine.inputs[0].metadata?.imageCount,1);
+  const stats=app.promptView(app.session).find(p=>p.id==="lastRun")?.text ?? "";
+  assert.match(stats,/随消息附图 1 张/);
+  assert.doesNotMatch(stats,/练习.pdf|selection-/);
   actions.renameSession(view.selectedId, "和弦练习");
   assert.equal(view.snapshot().sessions.find(s => s.id === view.selectedId)?.title, "和弦练习");
 });
@@ -66,4 +70,22 @@ test("记忆只看用户打的字，不带附件路径和谱面正文；笔记�
   const pdf = "这里呢" + selectionMarker + JSON.stringify([{source:"练习.pdf",excerpt:"谱面正文",image:1}]) + "\n\n[attached files]\n- /private/test.png";
   assert.equal(questionOf(pdf), "这里呢");
   assert.match(questionOf("「教材」笔记\n笔记原文\n这段适合我吗"), /这段适合我吗/);
+});
+
+test("文档区只读取已导入的本机副本，重复导入不会覆盖，索引不能跨目录",async t=>{
+  const root=mkdtempSync(join(tmpdir(),"komo-books-")),dataDir=join(root,"data");
+  const app=new App({root:dataDir,dataDir,channel:"desktop",draftSessions:true,mode:"full",engines:{pi:fakeEngine("pi",async()=>"ok")}});
+  const view=new Conversations(app);
+  t.after(()=>{view.dispose();rmSync(root,{recursive:true,force:true});});
+  const actions=desktopActions(app,view);
+  const original=join(root,"study.pdf");
+  writeFileSync(original,"%PDF-1.7");
+  const [book]=actions.importBooks([original]);
+  writeFileSync(original,"changed");
+  assert.throws(()=>actions.importBooks([original]),/已在/);
+  assert.equal((await actions.studyFile(book.path)).toString(),"%PDF-1.7");
+  const {readPageIndex}=await import("../src/surfaces/desktop/pdf-index.js");
+  writeFileSync(original,JSON.stringify({pages:["outside"]}));
+  symlinkSync(original,book.path+".index.json");
+  await assert.rejects(readPageIndex(book.path),/outside/);
 });

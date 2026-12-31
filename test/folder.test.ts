@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { createNote, folderRoot, moveFile, obsidianVaults, readNote, restoreFile, trashFile, viewFolder, writeNote } from "../src/surfaces/desktop/folder.js";
+import { createNote, folderRoot, knowledgeHome, moveFile, obsidianVaults, readNote, restoreFile, trashFile, viewFolder, writeNote } from "../src/surfaces/desktop/folder.js";
 import { namedIcons } from "../src/surfaces/desktop/icons.js";
 
 function vault(t: TestContext) {
@@ -114,4 +114,25 @@ test("默认笔记目录使用同一份 Markdown，文件工具能搜、读、�
   await run("edit",{path,old_text:"# practice",new_text:"# practice\n1645"});
   assert.equal(await readNote(root,name),"# practice\n1645");
   await assert.rejects(writeNote(root,name,"stale","# practice"),/没有覆盖/);
+});
+
+test("旧版的教材和笔记搬进同一个知识库文件夹，同名不覆盖，旧教材路径仍可用，再次启动不变", async (t) => {
+  const data = mkdtempSync(join(tmpdir(), "komo-knowledge-"));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const books = join(data, "books"), notes = join(data, "workspaces/notes"), home = join(data, "workspaces/knowledge");
+  for (const path of [books, join(notes, "和声"), home]) mkdirSync(path, { recursive: true });
+  writeFileSync(join(books, "教材.pdf"), "pdf");
+  writeFileSync(join(books, "教材.pdf.index.json"), "{}");
+  writeFileSync(join(notes, "和声/251.md"), "导音");
+  writeFileSync(join(notes, "计划.md"), "旧");
+  writeFileSync(join(home, "计划.md"), "新");
+  assert.equal(knowledgeHome(data), home);
+  assert.equal(knowledgeHome(data), home);
+  const view = await viewFolder(home);
+  assert.deepEqual([view.notes.sort(), view.docs], [["和声/251.md", "计划 (2).md", "计划.md"].sort(), ["教材.pdf"]]);
+  assert.equal(readFileSync(join(home, "计划.md"), "utf8"), "新");
+  assert.equal(readFileSync(join(home, "计划 (2).md"), "utf8"), "旧");
+  assert.equal(readFileSync(join(books, "教材.pdf"), "utf8"), "pdf");
+  await moveFile(home, "教材.pdf", "和声");
+  assert.equal(readFileSync(join(home, "和声/教材.pdf.index.json"), "utf8"), "{}");
 });

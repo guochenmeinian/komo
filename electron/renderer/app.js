@@ -9,6 +9,7 @@ import { renderBrief } from "./brief.js";
 import { CONTEXT, sourceInfo } from "./study-context.js";
 import { readable } from "./reader.js";
 import { createChatTabs } from "./chat-tabs.js";
+import { createTabStrip } from "./tab-strip.js";
 import { createRail } from "./rail.js";
 import { bindMusicTools } from "./music-tools.js";
 import { createSongs, isVideoLink } from "./songs.js";
@@ -227,7 +228,7 @@ function userBubble(text, queued, timestamp) {
         const {kind,title,range} = sourceInfo(ref), key = JSON.stringify([kind,title,range,ref.path]);
         if (seen.has(key)) continue;
         seen.add(key);
-        const chip = el("span","quoted-item " + kind);
+        const chip = el("span","quoted-item from-" + kind);
         chip.title = [kind === "note" ? "笔记" : kind === "chart" ? "和弦谱" : "资料", ref.path || title, range].filter(Boolean).join(" · ");
         chip.setAttribute("aria-label",chip.title);
         chip.append(icon(kind === "note" ? "pen" : kind === "chart" ? "music" : "file",13), title);
@@ -529,6 +530,8 @@ function drawMessages(items) {
     if (h.role === "user") userBubble(h.text, false, h.timestamp);
     else if (h.role === "task") sys("task", "zap", h.text.replace(/^\[(?:scheduled task|automation) ([^,\] ]+)[^\]]*\]\s*/, "自动化 $1 · ").replace(/^\[check back (\w+)[^\]]*\]\s*/, "回来看看 $1 · ").replace(/^\[wait (\w+) "([^"]*)"[^\]]*\].*/s, "等待 $1 · $2").replace(/^\[assignment (\S+) from conversation [^\]]*\]\s*/, "委派 $1 · ").replace(/^\[assignment (\S+) (\w+)\]\s*/, "委派 $1 的结果（$2） · "));
     else if (h.role === "assistant") botBubble(h.text, h.timestamp);
+    else if (h.role === "failed") sys("err turn-error", "alert", "本轮未完成 · " + h.text);
+    else if (h.role === "stopped") sys("", "ban", h.text);
     else if (h.role === "summary") {
       const d = el("details", "summary");
       d.appendChild(el("summary", null, "更早的对话已折叠成摘要"));
@@ -1018,7 +1021,7 @@ function currentModelInfo() {
 /** 换 AI 要从新对话开始 */
 async function startWith(engine) {
   try {
-    const id = await command("newSession");
+    const id = await command("newSession", true);
     await command("setEngine", engine.id, id);
     showConversation();
     input.focus();
@@ -1251,9 +1254,6 @@ function renderSide() {
     lfSession.href = `${sessions}/${encodeURIComponent(S.traceSession)}`;
     $("langfuseLabel").textContent = "全部会话追踪";
   }
-  $("workspaceName").textContent = /[\\/]workspaces[\\/][a-f0-9]{8}$/.test(S.root) ? "会话文件夹" : S.root.split(/[\\/]/).filter(Boolean).at(-1) || S.root;
-  $("workspaceButton").title = S.root;
-  $("workspaceButton").onclick = () => { closeMenus(); command("chooseWorkspace", S.session.id, false).catch(() => {}); };
   const sid = $("sessionId"), key = `${S.channel}:${S.session.id}`;
   if (sid.dataset.copied !== key) sid.textContent = S.session.id;
   sid.title = `会话编号 ${S.session.id}\nLangfuse 里的 session：${key}\n点一下复制会话编号`;
@@ -1266,7 +1266,6 @@ function renderSide() {
   renderComposerExtras();
   renderBusy();
 
-  $("taskCount").textContent = S.tasks.length || "";
   $("memCount").textContent = S.memory.length || "";
   if (changedPanel("apps", S.mcp)) renderApps();
   $("accountDot").hidden = !settings.attention();
@@ -1357,7 +1356,7 @@ function onSnapshot(snap) {
   const switched = sessionShown !== snap.session.id;
   // 离开一段什么都没有的新对话，就不留空标签
   const blank = switched && sessionShown && S && !S.session.messages && !S.busy && !S.queued.length && !input.value.trim()
-    && !attachments.get(sessionShown)?.length && !songs.workspace.peek(sessionShown).length && sessionShown;
+    && !attachments.get(sessionShown)?.length && sessionShown;
   $("preparing").hidden = !preparations.has(snap.session.id);
   if (switched && sessionShown) drafts.set(sessionShown, input.value);
   S = snap;
@@ -1408,7 +1407,10 @@ function renderQueue() {
     review: (turnId, sessionId) => command("review", turnId, sessionId),
     draft: (text) => { input.value = [input.value, text].filter(Boolean).join("\n"); grow(); input.focus(); },
   });
-  if (log.querySelector(".turn-review")) for (const row of log.querySelectorAll(".turn-error")) row.remove();
+  // 卡片在的时候已经写着最后一轮的原因，先藏起那行；点掉卡片后再露出来，不会只剩一个 ✓
+  const card = log.querySelector(".turn-review"), last = [...log.querySelectorAll(".msg.me:not(.queued)")].at(-1);
+  for (const row of log.querySelectorAll(".turn-error"))
+    row.hidden = !!card && (!last || !!(last.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING));
   setEmpty();
 }
 
@@ -1531,8 +1533,8 @@ function onEvent(e, replay = false) {
       setActivity(null);
       live.since = 0; live.steps = 0;
       songs.workspace.notes.sync();
-      // 失败的消息有自己的卡片，写着原因和重试，不再另写一行
-      if (e.error && !log.querySelector(".turn-review")) sys("err turn-error", "alert", e.error);
+      // 失败的消息有自己的卡片，写着原因和重试；卡片在的时候这行先藏着
+      if (e.error) sys("err turn-error", "alert", "本轮未完成 · " + e.error).hidden = !!log.querySelector(".turn-review");
       else if (e.stop === "aborted") sys("", "ban", "本轮已停止");
       lastRun = null;
       turn = null;
@@ -1578,7 +1580,7 @@ $("composer").addEventListener("submit", async (e) => {
   attachments.delete(S.session.id); renderAttachments();
   input.value = ""; grow();
   // 几个和命令行一样的斜杠命令
-  if (typed === "/new") return command("newSession").catch(() => {});
+  if (typed === "/new") return newSession();
   if (typed.startsWith("/mode ")) return command("setMode", typed.slice(6).trim(), S.session.id).catch(() => {});
   // 单独一个链接：马上开始扒，助手随后接着说；它再调用扒谱工具时用的是同一首
   if (isVideoLink(typed)) songs.link(typed, sessionId).catch((error) => toast(error.message));
@@ -1586,7 +1588,7 @@ $("composer").addEventListener("submit", async (e) => {
     if (refs.length) {
       preparations.add(sessionId);
       $("preparing").hidden = S.session.id !== sessionId;
-      $("preparing").textContent = refs.some(r => r.pages) ? "正在渲染谱面…" : "正在整理引用…";
+      $("preparing").textContent = "正在整理引用…";
     }
     if (songs.workspace.active()?.song) await songs.report();
     const current = !typed.startsWith("/") && !isVideoLink(typed) && await songs.workspace.notes.activeFile();
@@ -1595,7 +1597,8 @@ $("composer").addEventListener("submit", async (e) => {
     const paths = [...context.files, ...files.map(f => f.path)];
     const text = message + context.suffix + (paths.length ? ATTACH_HEAD + paths.map(path => "- " + path).join("\n") : "");
     await submitOnce(sessionId, text, (sendId) => command("send", text, sessionId, sendId));
-    songs.workspace.sent(refs);
+    songs.workspace.sent(refs, sessionId);
+    chatTabs.talked(sessionId);
     if (S.session.id === sessionId) scrollDown();
   } catch (error) {
     if (refs.length) toast(error.message);
@@ -1719,7 +1722,9 @@ document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) clos
 const newSession = async () => {
   if (!S) return;
   try {
-    await command("newSession");
+    const from = S.session.id;
+    // 已经在空对话里：不新开，但要把旁边的资料收起来，露出整页对话
+    if (await command("newSession", true) === from) songs.workspace.home();
     showConversation();
     input.focus();
   } catch {}
@@ -1972,10 +1977,13 @@ function addAttachments(added, id, action) {
 $("homeScore").onclick = () => $("openStudy").click();
 $("homeVideo").onclick = () => $("addSong").click();
 $("openStudy").onclick = async () => { try { await bring(await command("chooseStudy")); } catch {} };
-/** 打开资料：当前对话还空着就用它，否则新开一个 */
+/** 补充伴奏素材时留在原对话，其他资料沿用原来的开新会话规则。 */
 async function bring(paths) {
   if (!paths.length) return;
-  await songs.workspace.room();
+  const id = S?.session.id;
+  const waiting = id && await command("awaitingBackingSource",id);
+  if (id !== S?.session.id) return toast("已切换对话，请重新选择资料");
+  if (!waiting) await songs.workspace.room();
   showConversation();
   attach("attach", paths);
 }
@@ -2072,8 +2080,9 @@ async function renderPromptView() {
     el("div", "ctx-note", S.driver === "pi" ? "按当前设置预览。发消息时还会带上对话历史，压缩过的部分会用摘要代替。" : "这里只展示 Komo 提供的内容。引擎自己的指令和工具不会出现在这里。"));
   const tools = parts.filter((p) => p.tool);
   for (const [label, group] of [
+    ...(parts.some(p=>p.stats) ? [["执行记录",parts.filter(p=>p.stats)]] : []),
     ["系统提示词", parts.filter((p) => !p.tool && !p.changes)],
-    ["消息前的 <context>", parts.filter((p) => p.changes)],
+    ["消息前的 <context>", parts.filter((p) => p.changes && !p.stats)],
     [`直接提供的工具 · ${tools.length}`, tools],
   ]) {
     panel.append(el("div", "ctx-sub", label));
@@ -2081,7 +2090,8 @@ async function renderPromptView() {
       ? "点开工具查看参数。低频能力和大型应用目录按需加载，展开 find_tool 查看分类。" : "点开工具查看说明和参数。"));
     for (const p of group) {
       const d = el("details", "prompt-part"), sum = el("summary");
-      sum.append(el("span", "ctx-label", p.label), el("span", "ctx-num", `${p.bytes} 字节`));
+      sum.append(el("span", "ctx-label", p.label));
+      if (!p.stats) sum.append(el("span", "ctx-num", p.bytes+" 字节"));
       d.append(sum, el("pre", "prompt-text", p.text));
       panel.append(d);
     }
@@ -2099,12 +2109,13 @@ $("ctxPanel").addEventListener("click", (e) => e.stopPropagation());
 
 
 /** 谱面、曲谱列表；打开一首歌时把工具面板收起来，窗口不够宽就连侧栏一起收 */
+const strip = createTabStrip({ $, el, icon });
 const chatTabs = createChatTabs({
-  $, el, icon, home: () => songs.workspace.talk(), closed: (id, title) => songs.workspace.closed(id, title), materials: id => songs.workspace.peek(id),
-  unused: id => !drafts.get(id)?.trim() && !attachments.get(id)?.length && !preparations.has(id) && !S?.sessions.some(s => s.id === id),
+  strip, icon, home: () => songs.workspace.talk(), closed: (id, title) => songs.workspace.closed(id, title),
+  unused: id => !attachments.get(id)?.length && !preparations.has(id) && !S?.sessions.some(s => s.id === id),
   async switchTo(id) {
     if (id) await ask("openSession",id);
-    else await ask("newSession");
+    else await ask("newSession",true);
     showConversation();
   },
   onError: error => toast(error.message),
@@ -2114,7 +2125,7 @@ const songs = createSongs({
   makeRoom: () => { setPanel(false, false); if (innerWidth < 1200) setSide(false, false); },
   restoreRoom: () => { setSide(!narrow.matches && store.get("side", "1") === "1", false); restorePanel(); },
   contextChanged: renderBusy,
-  conversation: { document: chatTabs.document, arrange: chatTabs.arrange, started: () => S.busy || S.session.messages > 0 || S.queued.length > 0, exists: id => S.sessions.some(s => s.id === id) },
+  strip, conversation: { view: chatTabs.view, recent: () => S.sessions.map(s => s.id), started: () => S.busy || S.session.messages > 0 || S.queued.length > 0, exists: id => S.sessions.some(s => s.id === id) },
 });
 
 const openLibrary = bindMusicTools({ $, el, ask, songs, bring, toast });

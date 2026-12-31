@@ -41,6 +41,7 @@ export interface TurnInput {
   system: string;
   history: Message[];
   user: string;
+  modelText?: string;
   images?: { data: string }[];
   context?: string;
   tools: ToolDef[];
@@ -177,7 +178,12 @@ function generate(input: TurnInput, messages: Message[], piTools: ReturnType<typ
   }, async (span) => {
     let m: AssistantMessage | undefined;
     // Attach only to this turn and only on the wire, after trace serialization.
-    let request = messages.map((m) => m.role === "user" && typeof m.content === "string" ? { ...m, content: hideClipPaths(m.content) } : m);
+    let request = messages.map((m,i) => {
+      if(m.role!=="user" || typeof m.content!=="string") return m;
+      const content=i===input.history.length && input.modelText!==undefined
+        ? (input.context ? input.context+"\n" : "")+input.modelText : m.content;
+      return {...m,content:hideClipPaths(content)};
+    });
     request=request.map((m,i)=>{
       if(i<input.history.length || m.role!=="toolResult" || m.isError) return m;
       const data=images.get(m.toolCallId);

@@ -281,6 +281,7 @@ export class TabView {
     const score = this.score, byBar = this.byBar, w = this.size.width;
     for (const [i, bar] of bars.entries()) {
       const x = i * w, g = svg("g", { "data-bar": bar, class: "bar" }), at = (beat) => x + PAD + (beat - barStart(score, bar)) / score.beatsPerBar * (w - PAD) + 4;
+      if (score.differences?.has(bar)) g.classList.add("arranged");
       if (this.bars && bar >= this.bars.from && bar <= this.bars.to) g.classList.add("picked");
       g.append(svg("rect", { x, y: this.size.top - 12, width: w, height: GAP * 5 + 24, class: "hit" }));
       for (let s = 0; s < 6; s++) g.append(svg("line", { x1: x, x2: x + w, y1: this.size.top + s * GAP, y2: this.size.top + s * GAP, class: "string" }));

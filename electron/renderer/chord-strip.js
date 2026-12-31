@@ -3,7 +3,7 @@ import { pretty } from "./chart-view.js";
 import { move } from "./motion.js";
 
 /** show(list, on)：list 是 [{ key, name, degree }]，key 相同就是同一个和弦；on 为假时第一个还没弹到 */
-export function createStrip(host, el) {
+export function createStrip(host, el, audition) {
   let drawn = "", cells = new Map(), last;
   host.classList.add("chord-strip");
   /** 每个和弦至少留 60px，窄栏少显示几个，不把和弦名截断 */
@@ -19,11 +19,20 @@ export function createStrip(host, el) {
       host.style.setProperty("--count", count);
       const before = new Map([...cells].map(([key, c]) => [key, c.getBoundingClientRect()])), next = new Map();
       list.forEach(({ key, name, degree }, i) => {
-        const cell = cells.get(key) ?? el("span");
+        const cell = cells.get(key) ?? el(audition ? "button" : "span");
         if (cell.dataset.text !== name + "|" + degree) {
           cell.dataset.text = name + "|" + degree;
           cell.title = pretty(name);
           cell.replaceChildren(el("strong", null, pretty(name)), el("small", null, degree ?? ""));
+        }
+        if (audition) {
+          cell.type = "button";
+          cell.title = "试听 " + pretty(name);
+          cell.onclick = () => {
+            if (!audition(list[i])) return;
+            for (const other of cells.values()) other.classList.toggle("on", other === cell);
+            drawn = ""; // 下次刷新恢复真实播放位置
+          };
         }
         cell.classList.toggle("on", on && !i);
         next.set(key, cell);

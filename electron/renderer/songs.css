@@ -229,3 +229,7 @@
 /* 窄聊天栏：正文和输入框对齐 */
 .app.has-song .scroller { scrollbar-gutter: auto; padding-inline: 2px; }
 .app.has-song #askKomo { border-radius: 6px; background: var(--ink-a6); color: var(--ink); }
+#board:has(.fb-tools) { margin-top:0; }
+#board .fb-tools { margin-bottom:32px; font-size:12px; }
+#board .fb-tools button { padding:2px 7px; }
+#board .fb-scale select { height:22px; padding:0 4px; }

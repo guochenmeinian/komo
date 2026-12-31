@@ -18,6 +18,7 @@ export interface Song {
   video: Job; chords: Job; tab: Job;
   duration?: number;
   staticImage?: boolean;
+  audioOnly?: boolean;
   score?: Score;
   /** 已经扒完的段，重试时只补没完成的 */
   segmentsDone: number[];
@@ -68,13 +69,13 @@ export class Studio extends EventEmitter {
   get(id: string) { return this.songs.get(id); }
   list() {
     return [...this.songs.values()].sort((a, b) => b.createdAt - a.createdAt)
-      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, source }) => ({ id, title, createdAt, duration, sessionId, sourceKind: source.kind, playbackOnly: tab.state === "skipped", busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
+      .map(({ id, title, createdAt, duration, sessionId, video, chords, tab, source }) => ({ id, title, createdAt, duration, sessionId, sourceKind: source.kind, playbackOnly: tab.state === "skipped" && chords.state === "skipped", busy: [video, chords, tab].some((j) => j.state === "running"), failed: [video, chords, tab].some((j) => j.state === "error") }));
   }
   view(id: string) {
     const song = this.songs.get(id);
     // Old scores predate the cover check. Annotate on first open, without
     // re-transcribing, modifying notes, or delaying playback.
-    if (song?.duration && song.score && song.staticImage == null && this.tools.media.staticCover &&
+    if (song?.duration && song.score && !song.audioOnly && song.staticImage == null && this.tools.media.staticCover &&
         !this.running.has(id) && !this.checking.has(id)) {
       this.checking.add(id);
       void this.tools.media.staticCover(this.path(id, "video.mp4"), song.duration).then(value => {
@@ -106,7 +107,7 @@ export class Studio extends EventEmitter {
   }
 
   add(input: { url: string } | { path: string }, sessionId?: string): string {
-    let source: Song["source"], title: string;
+    let source: Song["source"], title: string, audioOnly = false;
     if ("url" in input) {
       const url = media.youtubeUrl(input.url);
       if (!url) throw new Error("请贴一个 YouTube 视频链接");
@@ -118,10 +119,12 @@ export class Studio extends EventEmitter {
       }
       source = { kind: "youtube", url }; title = "正在读取视频…";
     } else {
-      if (!media.VIDEO_EXTENSIONS.includes(extname(input.path).slice(1).toLowerCase())) throw new Error("只支持视频文件（mp4、mov、mkv、webm 等）");
+      const ext = extname(input.path).slice(1).toLowerCase();
+      audioOnly = media.AUDIO_EXTENSIONS.includes(ext);
+      if (!audioOnly && !media.VIDEO_EXTENSIONS.includes(ext)) throw new Error("请选择音频或视频文件");
       source = { kind: "file", path: input.path }; title = basename(input.path, extname(input.path));
     }
-    const song: Song = { id: randomUUID().slice(0, 8), title, createdAt: Date.now(), source, video: { state: "waiting" }, chords: { state: "waiting" }, tab: { state: "waiting" }, segmentsDone: [], ...(sessionId && { sessionId }) };
+    const song: Song = { id: randomUUID().slice(0, 8), title, createdAt: Date.now(), source, ...(audioOnly && {audioOnly}), video: { state: "waiting" }, chords: { state: "waiting" }, tab: { state: "waiting" }, segmentsDone: [], ...(sessionId && { sessionId }) };
     mkdirSync(join(this.dir, song.id), { recursive: true });
     this.songs.set(song.id, song);
     if (sessionId) this.show(sessionId, song.id);
@@ -135,7 +138,7 @@ export class Studio extends EventEmitter {
   /** 视频留着，和弦和六线谱从头再扒；手改过的内容会丢，由界面先问 */
   redo(id: string) {
     const song = this.need(id);
-    if (song.staticImage) throw new Error("静态封面无法核对指法，已保留原有内容");
+    if (song.staticImage && song.source.kind !== "file") throw new Error("静态封面无法核对指法，已保留原有内容");
     if (this.running.has(id) || song.video.state !== "done") return;
     song.chords = { state: "waiting" }; song.tab = { state: "waiting" }; song.segmentsDone = [];
     delete song.score; song.canUndo = false; this.undo.delete(id);
@@ -185,7 +188,8 @@ export class Studio extends EventEmitter {
         }, signal);
         if (!ok) { if (song.title === "正在读取视频…") song.title = "YouTube 视频"; for (const n of ["chords", "tab"] as const) song[n] = { state: "waiting" }; this.save(song); return; }
       } else song.video = { state: "done" };
-      const wantChords = song.chords.state !== "done", wantTab = song.tab.state !== "done";
+      const wantChords = song.chords.state !== "done", wantTab = !song.audioOnly && song.tab.state !== "done";
+      if (song.audioOnly) song.tab = {state:"skipped"};
       if (wantChords) song.chords = { state: "running", startedAt: Date.now() };
       if (wantTab) song.tab = { state: "running", startedAt: Date.now() };
       this.save(song);
@@ -198,7 +202,7 @@ export class Studio extends EventEmitter {
         return;
       }
       song.duration = a.duration;
-      if (song.staticImage == null && this.tools.media.staticCover) {
+      if (!song.audioOnly && song.staticImage == null && this.tools.media.staticCover) {
         try {
           song.staticImage = await this.tools.media.staticCover(video, a.duration, signal);
         } catch {
@@ -209,24 +213,26 @@ export class Studio extends EventEmitter {
           // An unavailable decoder is not evidence of a static cover.
         }
       }
-      if (song.staticImage && !song.score) {
+      if (song.staticImage && song.source.kind !== "file" && !song.score) {
         song.chords = { state: "skipped" };
         song.tab = { state: "skipped" };
         return;
       }
+      const noFrames = song.audioOnly || song.staticImage;
+      if (noFrames) song.tab = {state:song.score?.notes.length ? "done" : "skipped"};
       mkdirSync(temp, { recursive: true });
       song.score ??= { bpm: a.bpm, beats: a.beats, beatsPerBar: 4, firstBeat: 0, key: "", capo: 0, tuning: STANDARD, chords: [], notes: [] };
       await Promise.all([
         wantChords && this.job(song, "chords", async () => {
           const audio = join(temp, "full.wav"), step = a.duration / 7;
           const [, frames] = await Promise.all([this.tools.media.cutAudio(video, audio, undefined, undefined, signal),
-            this.tools.media.grabFrames(video, temp, "all", Array.from({ length: 6 }, (_, i) => step * (i + 1)), signal)]);
+            noFrames ? [] : this.tools.media.grabFrames(video, temp, "all", Array.from({ length: 6 }, (_, i) => step * (i + 1)), signal)]);
           const harmony = await findHarmony(this.tools.ask, a, audio, frames, signal);
           song.score = settle({ ...rebeat(song.score!, harmony.beats), ...harmony });
           // 小节变了，之前记下的撤销范围对不上了
           this.undo.delete(song.id); song.canUndo = false;
         }, signal),
-        wantTab && this.job(song, "tab", (job) => this.tab(song, job, a, video, temp, signal), signal),
+        wantTab && !noFrames && this.job(song, "tab", (job) => this.tab(song, job, a, video, temp, signal), signal),
       ]);
       rmSync(temp, { recursive: true, force: true });
     } finally {
@@ -322,7 +328,7 @@ export class Studio extends EventEmitter {
   async rehear(id: string, bars: Bars, hint?: string, signal?: AbortSignal): Promise<Bars> {
     const song = this.need(id), { score } = song;
     if (!score || song.video.state !== "done") throw new Error("谱还没有出来");
-    if (song.staticImage) throw new Error("静态封面无法核对指法");
+    if (song.staticImage || song.audioOnly) throw new Error("没有演奏画面，无法核对指法");
     if (this.running.has(id)) throw new Error("这首歌还在扒，扒完再重听");
     const range = this.range(score, { from: bars.from, to: Math.min(bars.to, Math.max(bars.from, lastBar(score))) }), start = timeAt(score.beats, barStart(score, range.from)), end = timeAt(score.beats, barStart(score, range.to + 1));
     const control = new AbortController(), abort = () => control.abort(), temp = this.path(id, `work-${randomUUID().slice(0, 8)}`), video = this.path(id, "video.mp4");

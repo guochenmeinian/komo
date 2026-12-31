@@ -1,6 +1,6 @@
 // 手绘的指板：品距越往上越窄，但比真琴收得缓，高把位也放得下字，圆点按在品丝前面。写每个和弦音是几度，根音单独一个颜色，正在按的音加一圈。
 // 琴身只在宽度变化时重画；圆点只建一次，换和弦时原地改字、淡入淡出。
-import { chordTones, interval, noteName, parseChord, TUNING } from "./chords.js";
+import { chordTones, interval, noteName, pitchOf, parseChord, TUNING } from "./chords.js";
 
 export const FRETS = 18;
 const INLAYS = [3,5,7,9,12,15,17,19,21];
@@ -23,6 +23,60 @@ export function toneMap(name, tuning = TUNING, frets = FRETS) {
   const tones = chordTones(chord);
   return tuning.flatMap((open, i) => Array.from({ length:frets + 1 }, (_, fret) => ({ string:i + 1, fret, midi:open + fret })))
     .filter(n => tones.has(n.midi % 12)).map(({ midi, ...n }) => ({ ...n, label:interval(midi, chord) }));
+}
+
+/** 可选的音阶：名字和各音的度数，半音数由度数算出 */
+export const SCALES = {
+  major:["大调","R 2 3 4 5 6 7"], minor:["自然小调","R 2 ♭3 4 5 ♭6 ♭7"], harmonic:["和声小调","R 2 ♭3 4 5 ♭6 7"], melodic:["旋律小调","R 2 ♭3 4 5 6 7"],
+  majorPenta:["大调五声","R 2 3 5 6"], minorPenta:["小调五声","R ♭3 4 5 ♭7"], majorBlues:["大调布鲁斯","R 2 ♭3 3 5 6"], minorBlues:["小调布鲁斯","R ♭3 4 ♭5 5 ♭7"],
+  dorian:["多利亚","R 2 ♭3 4 5 6 ♭7"], phrygian:["弗里几亚","R ♭2 ♭3 4 5 ♭6 ♭7"], lydian:["利底亚","R 2 3 ♯4 5 6 7"], mixolydian:["混合利底亚","R 2 3 4 5 6 ♭7"], locrian:["洛克里亚","R ♭2 ♭3 4 ♭5 ♭6 ♭7"],
+  altered:["变化音阶","R ♭9 ♯9 3 ♭5 ♯5 ♭7"], lydianDominant:["利底亚属","R 2 3 ♯4 5 6 ♭7"], phrygianDominant:["弗里几亚属","R ♭2 3 4 5 ♭6 ♭7"],
+  halfWhole:["半全减音阶","R ♭9 ♯9 3 ♯11 5 13 ♭7"], wholeHalf:["全半减音阶","R 2 ♭3 4 ♭5 ♭6 6 7"], wholeTone:["全音阶","R 2 3 ♯4 ♯5 ♭7"],
+};
+const GROUPS = [["常用",["major","minor","harmonic","melodic"]], ["五声和布鲁斯",["majorPenta","minorPenta","majorBlues","minorBlues"]],
+  ["调式",["dorian","phrygian","lydian","mixolydian","locrian"]], ["属和弦与对称",["altered","lydianDominant","phrygianDominant","halfWhole","wholeHalf","wholeTone"]]];
+const STEP = { R:0, 2:2, 3:4, 4:5, 5:7, 6:9, 7:11, 9:2, 11:5, 13:9 };
+const stepOf = label => STEP[label.replace(/[♭♯]/,"")] + (label[0] === "♭" ? -1 : label[0] === "♯" ? 1 : 0);
+/** 跟随和弦又没指定音阶时，按和弦性质选最常用的一种 */
+function scaleFor({ tones }) {
+  const has = t => tones.includes(t);
+  if (has(3) && !has(4)) return has(6) && !has(7) ? has(10) ? "locrian" : "wholeHalf" : "dorian";
+  if (has(10)) return has(8) && !has(7) ? has(1) ? "altered" : "wholeTone" : "mixolydian";
+  return "major";
+}
+
+/** 音阶是底图，scale 为 auto 时按调性（跟随和弦时按和弦性质）选。开启叠层后所有音程相对当前和弦，避免出现两个根音。 */
+export function fretLayers(key, name, overlay, { scale:wanted = "auto", follow = false } = {}) {
+  const match = /^([A-G][#♯b♭]?)\s*(m|min|minor|-|小调|maj|major|大调)?$/i.exec(key?.trim() ?? "");
+  const home = match && match[1][0].toUpperCase() + match[1].slice(1), current = parseChord(name ?? "");
+  const byChord = follow && current, tonic = byChord ? /^[A-G][#♯b♭]?/.exec(name.trim())[0] : home;
+  const id = SCALES[wanted] ? wanted : byChord ? scaleFor(current) : /^(m|min|minor|-|小调)$/i.test(match?.[2]) ? "minor" : "major";
+  const scale = new Map(tonic ? SCALES[id][1].split(" ").map(label => [(pitchOf(tonic) + stepOf(label)) % 12, label]) : []);
+  const chord = (overlay || !tonic) && current;
+  const tones = chord && chordTones(chord);
+  const spell = s => s?.replace("#","♯").replace(/(?<=.)b/,"♭");
+  return {
+    title:tonic ? spell(tonic) + " " + SCALES[id][0] : "调性未知",
+    home:spell(home), root:spell(tonic), id,
+    fallback:!tonic,
+    dot(midi) {
+      const pc = midi % 12, inScale = scale.has(pc), bright = chord && tones.has(pc);
+      if (!inScale && !bright) return null;
+      return { label:chord ? interval(midi, chord) : scale.get(pc), dim:!!chord && !bright };
+    },
+  };
+}
+
+const CHOICE = "komo.fretboard.v1";
+let choice;
+/** 两种谱共用同一个选择，下次打开还在 */
+function chosen() {
+  if (!choice) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(CHOICE)); } catch { /* 用默认 */ }
+    choice = { scale:SCALES[saved?.scale] ? saved.scale : "auto", follow:saved?.follow === true };
+  }
+  return choice;
 }
 
 const place = fretAt;
@@ -116,24 +170,53 @@ export function createFretboard(host, el, pick, { frets = FRETS, tuning = TUNING
     if (node.textContent !== label) node.textContent = label;
     if (node.className !== name) node.className = name;
   }
+  const tools = el("div", "fb-tools"), pickers = el("div", "fb-scale"), rootPick = el("select"), scalePick = el("select"), toggle = el("button", null, "和弦音");
+  toggle.type = "button";
+  toggle.title = "突出当前和弦音，音程改为相对和弦根音";
+  const keyRoot = new Option("", "key"), chordRoot = new Option("", "chord"), auto = new Option("", "auto");
+  rootPick.append(keyRoot, chordRoot);
+  rootPick.setAttribute("aria-label", "音阶主音");
+  scalePick.append(auto, ...GROUPS.map(([label, ids]) => { const group = el("optgroup"); group.label = label; group.append(...ids.map(id => new Option(SCALES[id][0], id))); return group; }));
+  scalePick.setAttribute("aria-label", "音阶");
+  rootPick.onchange = scalePick.onchange = () => {
+    choice = { scale:scalePick.value, follow:rootPick.value === "chord" };
+    try { localStorage.setItem(CHOICE, JSON.stringify(choice)); } catch { /* 存不下就只在这次有效 */ }
+    if (last) show(...last);
+  };
+  pickers.append(rootPick, scalePick);
+  tools.append(pickers, toggle);
+  host.before(tools);
+  let overlay = false, last;
+  toggle.onclick = () => { overlay = !overlay; if (last) show(...last); };
+  function show(name, focus, notes = [], key = "") {
+    last = [name, focus, notes, key];
+    const positions = list => new Set(list.map(n => n.string + "/" + n.fret));
+    const now = positions(notes), play = positions(focus ?? []);
+    const options = chosen(), state = [key, overlay, options.scale, options.follow, name, [...play].sort(), [...now].sort()].join("|");
+    if (state === drawn) return;
+    drawn = state;
+    const layer = fretLayers(key, name, overlay, options);
+    const label = (option, text) => { if (option.text !== text) option.text = text; };
+    label(keyRoot, layer.home ?? "调性未知");
+    label(chordRoot, options.follow && parseChord(name ?? "") ? layer.root + " · 跟随和弦" : "跟随和弦");
+    label(auto, options.scale === "auto" && !layer.fallback ? SCALES[layer.id][0] + " · 自动" : "自动");
+    rootPick.value = options.follow ? "chord" : "key";
+    scalePick.value = options.scale;
+    scalePick.disabled = layer.fallback;
+    toggle.disabled = layer.fallback;
+    toggle.setAttribute("aria-pressed", String(overlay || layer.fallback));
+    toggle.title = name ? "突出 " + name + " 和弦音" : "突出和弦音";
+    for (const [key, node] of dots) {
+      const [s, f] = key.split("/").map(Number), midi = tuning[s-1] + f;
+      const dot = layer.dot(midi), ring = now.has(key) ? " sounding" : "";
+      if (dot) set(node, dot.label, (dot.label === "R" ? " root" : "") + (dot.dim && !ring ? " far" : "") + ring);
+      else if (play.has(key) || ring) set(node, noteName(midi), " passing" + ring);
+      else node.classList.remove("on", "sounding");
+    }
+    host.setAttribute("aria-label", layer.title + (overlay || layer.fallback ? "，" + name + " 和弦音" : ""));
+  }
   return {
-    /** 不给 focus 就把所有和弦音都画清楚；给了一组音就突出它们，其余和弦音淡一些。notes 是此刻在响的音，加圈 */
-    show(name, focus, notes = []) {
-      const keys = list => list.filter(n => n.fret <= frets).map(n => n.string + "/" + n.fret);
-      const now = keys(notes), play = focus && keys(focus);
-      const state = [name, play && [...new Set(play)].sort(), now.sort()].join("|");
-      if (state === drawn) return;
-      const chord = parseChord(name ?? ""), tones = new Map(toneMap(name, tuning, frets).map(n => [n.string + "/" + n.fret, n.label]));
-      for (const [key, node] of dots) {
-        const label = tones.get(key), near = !play || play.includes(key), ring = now.includes(key) ? " sounding" : "";
-        if (label) set(node, label, (label === "R" ? " root" : "") + (near ? "" : " far") + ring);
-        else if (play && near) { const [s, f] = key.split("/").map(Number); set(node, chord ? interval(tuning[s-1] + f, chord) : "", " passing" + ring); }
-        // 淡出时留着原来的字和颜色
-        else node.classList.remove("on", "sounding");
-      }
-      drawn = state;
-      host.setAttribute("aria-label", (name ?? "") + " 的和弦音");
-    },
-    remove() { clearTimeout(redraw); watch.disconnect(); host.replaceChildren(); },
+    show,
+    remove() { clearTimeout(redraw); watch.disconnect(); tools.remove(); host.replaceChildren(); },
   };
 }

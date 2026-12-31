@@ -1,3 +1,4 @@
+import { pdfTask } from "./books.js";
 import { createBacking } from "./backing.js";
 import { inspectPdf, documentPages, IMAGE_LIMIT } from "./study-context.js";
 import { chordSheet, libraryChart } from "./chord-sheet.js";
@@ -28,7 +29,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
   const paper = $("paper"), tracks = $("trackSelect");
   let selectedText = "";
   let api, staff, chart, item, pdf, task, painting, shown, unit, generation = 0, lines, blocks, text, canvas;
-  const backing = createBacking({ $, el, ask, send, now, back, changed: what => what === "paint" ? paint() : changed() });
+  const backing = createBacking({ $, el, now, back, changed: what => what === "paint" ? paint() : changed() });
   function release() {
     backing.close();
     $("readerChart").hidden = true;
@@ -72,12 +73,9 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
       const data = new Uint8Array(await ask("studyFile", item.path));
       if (generation !== version) return;
       if (/\.pdf$/i.test(item.path)) {
-        const api = await import("./pdf.mjs");
-        if (generation !== version) return;
-        api.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker.mjs", import.meta.url).href;
-        task = api.getDocument({ data, isEvalSupported: false, useSystemFonts: true, useWasm: false, enableXfa: false,
-          wasmUrl: new URL("./pdf/decode/", import.meta.url).href, cMapUrl: new URL("./pdf/cmaps/", import.meta.url).href,
-          standardFontDataUrl: new URL("./pdf/fonts/", import.meta.url).href });
+        const loading=await pdfTask(data);
+        if (version!==generation) { await loading.destroy(); return; }
+        task=loading;
         const doc = await task.promise;
         if (version !== generation) return;
         pdf = doc;
@@ -261,11 +259,12 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
       const doc = pdf, name = item.name, number = item.page;
       return { label:name, pages:(limit, question) => documentPages(doc, name, number, limit, question) };
     }
-    const label = item.bar ? "第 " + item.bar + (item.to ? "–" + item.to : "") + " 小节" : chart ? "全曲" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
-    const excerpt = chart ? backing.text(item.bar || 1, item.to || item.bar || blocks.length) : item.bar ? blocks[item.bar-1].tab : item.rect ? "" : selectedText || text;
+    const first = chart ? backing.selectedBar() : item.bar;
+    const label = first ? "第 " + first + (item.to ? "–" + item.to : "") + " 小节" : chart ? "全曲" : "第 " + item.page + " 页" + (item.rect ? "选区" : "");
+    const excerpt = chart ? (whole && !first ? undefined : backing.text(first || 1, item.to || first || blocks.length, whole)) : first ? blocks[first-1].tab : item.rect ? "" : selectedText || text;
     const track = chart ? "和弦谱" : blocks && tracks.selectedOptions[0]?.text;
-    const result = { ...(chart && whole && {chart:backing.about()}), label:item.name, kind:chart ? "chart" : "file", range:chart ? (item.bar ? label : undefined) : [track,label,selectedText && "选中内容"].filter(Boolean).join(" · "), text: excerpt.slice(0, 6000) };
-    if (canvas) {
+    const result = { ...(chart && whole && {chart:{...backing.about(),totalBars:blocks.length}}), label:item.name, kind:chart ? "chart" : "file", range:chart ? (first ? label : undefined) : [track,label,selectedText && "选中内容"].filter(Boolean).join(" · "), text: excerpt?.slice(0, 6000) };
+    if (canvas && !(chart && whole)) {
       const [x,y,w,h] = item.rect || [0,0,1,1];
       const width = canvas.width*w, height = canvas.height*h, factor = Math.min(1, 1800 / Math.max(width,height));
       const crop = el("canvas");
@@ -337,7 +336,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     if (action==="document") {
       if (!pdf) throw Error("请打开 PDF");
       const doc=pdf, source=item.name;
-      const result=await inspectPdf(doc,args);
+      const result=await inspectPdf(doc,args.action==="view" && args.page==null ? {...args,page:item.page} : args);
       if (doc!==pdf) throw Error("资料已切换");
       return {source,...result};
     }
@@ -357,7 +356,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     const source=item.name;
     if (!Number.isInteger(page) || page<1) throw Error("无效页码");
     if (blocks) {
-      if (chart && args.detail==="overview") return {source,...backing.about(),totalBars:blocks.length};
+      if (chart && args.detail==="overview") return {source,file:item.path?.split(/[\\/]/).at(-1),...backing.about(),totalBars:blocks.length};
       const size=PAGE_BARS;
       const first=from ?? (args.page ? undefined : item.bar) ?? (page-1)*size+1;
       const last=to ?? (chart && !from && item.to ? Math.min(item.to,first+15) : Math.min(first+15,blocks.length));
@@ -373,7 +372,7 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
       const content=await (await doc.getPage(page)).getTextContent();
       if (doc!==pdf) throw Error("资料已切换");
       const excerpt=content.items.map(i=>i.str).join(" ").trim().slice(0,7800);
-      return {source,page,pages:doc.numPages,excerpt,notice:excerpt?"仅文字层，音符请核对随消息附带的图像":"无文字层，请查看对应页图片或请用户框选后提问"};
+      return {source,page,pages:doc.numPages,excerpt,notice:excerpt?"仅文字层，音符请用 document_read view 核对原页":"无文字层，请查看对应页图片或请用户框选后提问"};
     }
     if (lines && page<=Math.ceil(lines.length/60)) return {source,page,excerpt:lines.slice((page-1)*60,page*60).join("\n").slice(0,7800)};
     throw Error("页码超出范围或文档尚未加载");

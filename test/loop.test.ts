@@ -172,3 +172,13 @@ test("工具页图只进入模型请求，不进入持久化的工具结果",asy
   assert.ok(image);
   assert.doesNotMatch(JSON.stringify(result.messages),/pageData/);
 });
+
+test("Pi 只向模型发送精简后的当前消息，历史仍能恢复原引用",async()=>{
+  const {brain,faux}=fakeBrain();
+  const user="请看这里\n\n[komo selection]\n[{\"chart\":{\"revision\":\"v3\"}}]";
+  let sent="";
+  faux.setResponses([ctx=>{sent=String(ctx.messages.at(-1)?.content);return fauxAssistantMessage("收到");}]);
+  const result=await runTurn({brain,system:"s",history:[],user,modelText:"请看这里",context:"v3",tools:[]});
+  assert.equal(sent,"v3\n请看这里");
+  assert.equal(result.messages[0].content,"v3\n"+user);
+});

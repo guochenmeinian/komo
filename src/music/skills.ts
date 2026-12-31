@@ -7,7 +7,7 @@ import { REPO } from "../shared/paths.js";
 /** 以前随应用提供、现在不要的。用户没改过才收走，收走的在 .trash 里 */
 const RETIRED = ["chart-practice", "practise-song", "check-tab", "read-score", "video-context", "practice-view", "write-solo"];
 /** 以前各版的指纹：对得上说明用户没改过，可以换成新版或收走。改 skills/ 里的正文时，把旧版的指纹加进来 */
-const original = new Set(["eba910991d02ffaa","c4d8df8a226ee687","1478e93e10841e04","5965d6eaed55cf22","183daa048ebd0376","e46e380dc7e73ce6","1dd7b462b73b08ff","8d17e2aed00259c8","bdc9bec0a9ea9d4d","e556bf41407bf94b","0fbe0c2316e5a1cc","b5cf5933a174020b","77021e664807f689","86b6ac43abd98ad7","b6f88ffd4c4376ea","0036530cb208e65c","49fb7c7aa204bffb","711ea5646dabe050","ae904eb08154f70a","3f448c93387d48a0","e5bd26c86b5743e1","dca096fbe474c1b2","7070f13e7f03b16c","ca79241a5ef7bb67","bde515a407f16dc8"]);
+const original = new Set(["ed738e4be0a56565","f9c6fd8a6e113f9f","09b217e18bec90d8","d17b054971ec0a6e","e767fdc003c0043c","32b0d98b560d1aa5","4ae5560034f48c09","eba910991d02ffaa","c4d8df8a226ee687","1478e93e10841e04","5965d6eaed55cf22","183daa048ebd0376","e46e380dc7e73ce6","1dd7b462b73b08ff","8d17e2aed00259c8","bdc9bec0a9ea9d4d","e556bf41407bf94b","0fbe0c2316e5a1cc","b5cf5933a174020b","77021e664807f689","86b6ac43abd98ad7","b6f88ffd4c4376ea","0036530cb208e65c","49fb7c7aa204bffb","711ea5646dabe050","ae904eb08154f70a","3f448c93387d48a0","e5bd26c86b5743e1","dca096fbe474c1b2","7070f13e7f03b16c","ca79241a5ef7bb67","bde515a407f16dc8"]);
 
 export function addMusicSkills(skills: Skills) {
   const file = join(skills.dir, ".music.json"), shipped = new Skills(join(REPO, "skills")).list();

@@ -216,3 +216,13 @@ test("没起名的会话用第一句话当标题，不留半截句子", () => {
   assert.equal(opening("F 和弦老是按不响，帮我看看怎么练才能按响它"), "F 和弦老是按不响，帮我看看怎…");
   assert.equal(opening("怎么练？"), "怎么练");
 });
+
+test("出错和手动停止的轮次重新打开后仍有说明，不会只剩操作记录", () => {
+  const store = newStore(), s = store.create();
+  const ended = (stopReason: "error" | "aborted", errorMessage: string) => fauxAssistantMessage([], { stopReason, errorMessage });
+  s.appendMessages([u("写到 md 里"), ended("error", "内容审核拦下了")], "t1");
+  s.appendMessages([u("再写一次"), ended("aborted", "Request was aborted")], "t2");
+  s.appendMessages([u("换个说法"), ended("error", "This operation was aborted")], "t3");
+  assert.deepEqual(history(store.open(s.id)).filter((h) => h.role !== "user").map((h) => [h.role, "text" in h && h.text]),
+    [["failed", "内容审核拦下了"], ["stopped", "本轮已停止"], ["stopped", "本轮已停止"]]);
+});

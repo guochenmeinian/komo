@@ -1,6 +1,6 @@
 import { sideRows } from "./side-row.js";
-// 侧栏里的笔记库：一个文件夹或 Obsidian 库。点笔记在右侧打开，点 PDF 和谱子开成标签。
-export function createFolder({ $, el, icon, ask, toast, session, openNote, openDoc, freshDoc, release }) {
+// 侧栏「笔记」：Komo 自带的文件夹，或你选的一个文件夹、Obsidian 库。导入的教材一直排在前面。点笔记在右侧打开，点 PDF 和谱子开成标签。
+export function createFolder({ $, el, icon, ask, toast, session, openNote, openDoc, freshDoc, changed, release, importBooks, outline }) {
   let view, current, expanded = new Set(), adding, query = "";
   const { row, tools, fold } = sideRows({ el, icon });
   const menu = $("folderMenu"), tree = $("folderTree"), toggle = $("folderToggle");
@@ -23,7 +23,7 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
     if (own) return own;
     const note = /\.(md|markdown)$/i.test(path), text = /\.(txt|tab)$/i.test(path), pdf = /\.pdf$/i.test(path);
     const box = el("span", note ? "note-icon" : "doc-mark " + (pdf ? "pdf" : text ? "text" : "score"));
-    box.append(icon(note ? "pen" : pdf || text ? "file" : "music", note ? 13 : 11));
+    box.append(icon(note ? "pen" : pdf ? "book" : text ? "file" : "music", note ? 13 : 11));
     return box;
   }
   async function discard(path) {
@@ -37,9 +37,16 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
   }
   function file(path) {
     const note = view.notes.includes(path), doc = { path:view.root + "/" + path, name:path.split("/").at(-1) };
-    return row({ mark:mark(path), name:base(path), title:path, drag:path, current:path === current,
+    // 教材可以在原地展开章节，点一条跳到那一页
+    const topics = /\.pdf$/i.test(path) && el("div", "book-topics");
+    if (topics) topics.hidden = true;
+    const entry = row({ mark:mark(path), name:base(path).replace(/\.pdf$/i, ""), title:path, drag:path, current:path === current,
       run:() => note ? openNote(path) : openDoc(doc),
-      actions:[...(note ? [] : [["square-pen", "用它开新对话：", () => freshDoc(doc)]]), ["trash", "删除", () => discard(path)]] });
+      actions:[...(topics ? [["chevron-right", "查看章节：", () => {
+        topics.hidden = !topics.hidden;
+        if (!topics.hidden && !topics.childElementCount) outline(path, topics);
+      }]] : []), ...(note ? [] : [["square-pen", "用它开新对话：", () => freshDoc(doc)]]), ["trash", "删除", () => discard(path)]] });
+    return topics ? [entry, topics] : [entry];
   }
   async function move(path, dir) {
     const root = view.root, was = parent(path), open = path === current;
@@ -139,7 +146,7 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
         if (box.open) fill();
         box.ontoggle = () => { if (box.open) { expanded.add(path); fill(); } else expanded.delete(path); };
         return box;
-      }), ...here.sort(order).map(file)];
+      }), ...here.sort(order).flatMap(file)];
   }
   async function empty() {
     const vaults = await ask("vaults").catch(() => []);
@@ -158,15 +165,16 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
     const files = [...view.notes, ...view.docs];
     if (query) {
       const found = files.filter(path => path.toLowerCase().includes(query)).slice(0, 40);
-      return tree.replaceChildren(...found.length ? found.map(file) : [el("p", "side-empty", "没有找到")]);
+      return tree.replaceChildren(...found.length ? found.flatMap(file) : [el("p", "side-empty", "没有找到")]);
     }
     const rows = level("", files);
-    tree.replaceChildren(...rows.length ? rows : [el("p", "side-empty", "还没有笔记，点 + 新建")]);
+    tree.replaceChildren(...rows.length ? rows : [el("p", "side-empty", "还没有内容，点 + 写笔记，或在 ⋯ 里导入 PDF")]);
     if (view.more) tree.append(el("p", "side-empty", "文件较多，只列出前 3000 个"));
   }
   function use(next) {
     const moved = next?.root !== view?.root;
     view = next || undefined;
+    changed(view,moved);
     if (moved) { expanded = new Set(); current = adding = undefined; }
     draw();
   }
@@ -199,13 +207,14 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
       return b;
     };
     const rows = vaults.filter(v => v.path !== view?.root).map(v => button("gem", v.name, "Obsidian 库", () => pick("openVault", v.path)));
-    rows.push(button("folder", view ? "换一个文件夹…" : "选择文件夹…", "", () => pick("chooseFolder")));
+    rows.unshift(button("book", "导入 PDF 教材…", "复制一份到「笔记」", () => { menu.hidePopover(); void importBooks(); }));
+    rows.push(button("folder", view && !view.local ? "换一个笔记文件夹…" : "把笔记放在别的文件夹…", "", () => pick("chooseFolder")));
     if (view) rows.push(
       button("zap", "让 Komo 在这里工作", "读写文件、运行命令从这里开始", async () => {
         menu.hidePopover();
         try { await ask("workInFolder", session()); toast("Komo 的工作目录已设为「" + view.name + "」"); } catch (error) { toast(error.message); }
       }),
-      ...view.local ? [] : [button("x", "返回 Komo 笔记", "不会删除文件", () => pick("closeFolder"))]);
+      ...view.local ? [] : [button("x", "断开这个文件夹", "笔记改存在 Komo 里，不会删除文件", () => pick("closeFolder"))]);
     menu.replaceChildren(...rows);
     const r = anchor.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 268)) + "px";
@@ -213,7 +222,7 @@ export function createFolder({ $, el, icon, ask, toast, session, openNote, openD
     menu.showPopover();
   }
   toggle.onclick = () => { panel.set(!panel.open); draw(); };
-  $("folderAdd").onclick = () => add();
+  $("folderAdd").onclick = () => { $("folderTree").hidden=false; add(); };
   $("folderMore").onclick = () => show($("folderMore"));
   window.addEventListener("focus", () => { if (view) reload().catch(() => {}); });
   const ready = reload().catch(error => { draw(); toast(error.message); });

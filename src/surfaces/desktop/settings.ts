@@ -39,6 +39,8 @@ export interface DesktopSettingsData {
   workspace?: string;
   /** 侧栏打开的工作区文件夹 */
   folder?: string;
+  /** 旧版本留下的，启动时并入 folder */
+  lastVault?: string;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -70,6 +72,7 @@ export class DesktopSettings {
           hidden: Array.isArray(raw.hidden) ? raw.hidden.filter((id): id is string => typeof id === "string") : [],
           mcpServers: record(raw.mcpServers) ? raw.mcpServers as Record<string, McpServerConfig> : {},
           ...(typeof raw.workspace === "string" && { workspace: raw.workspace }),
+          ...(typeof raw.lastVault === "string" && { lastVault: raw.lastVault }),
           ...(typeof raw.folder === "string" && { folder: raw.folder }),
         };
       }

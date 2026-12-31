@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -382,4 +382,42 @@ test("会话选择先于工具桥生效，关闭的应用无法被搜索、直�
     app.shutdown();
     db.close();
   }
+});
+
+test("项目文件夹挪走并留下软链接后，没处理的失败还能看到并重试，别的工作区不受影响", () => {
+  const base = dir(), was = join(base, "old"), now = join(base, "new"), other = join(base, "other");
+  for (const path of [was, other]) mkdirSync(path);
+  const file = join(base, "runtime.sqlite");
+  const item = { sessionId: "abc12345", sendId: "s1", text: "写到 md 里", engine: "pi", mode: "ask" } as const;
+  const before = new TurnStore(file, was, "desktop");
+  before.accept(item);
+  const { turnId } = before.claim(true)!;
+  before.finish(turnId, "failed", "content_filter");
+  before.close();
+  const apart = new TurnStore(file, other, "desktop");
+  apart.accept({ ...item, sendId: "s2" });
+  apart.close();
+
+  renameSync(was, now);
+  symlinkSync(now, was);
+  const after = new TurnStore(file, now, "desktop");
+  assert.deepEqual(after.reviews().map(r => [r.turnId, r.error, r.canRetry]), [[turnId, "content_filter", true]]);
+  assert.equal(after.pending().length, 0);
+  after.retry(item.sessionId, turnId, mode => mode);
+  assert.equal(after.pending()[0].text, item.text);
+  after.close();
+});
+
+test("没说过话的对话会重复使用，说过话或有排队消息才新开", { timeout: 5000 }, () => {
+  const { actions, view, db } = setup(dir());
+  const first = view.selectedId;
+  assert.equal(actions.newSession(true), first);
+  actions.send("整理交接单", first, "s1");
+  const second = actions.newSession(true);
+  assert.notEqual(second, first);
+  actions.openSession(first);
+  assert.equal(actions.newSession(true), second);
+  assert.equal(view.selectedId, second);
+  assert.notEqual(actions.newSession(), second);
+  db.close();
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { degreeName, libraryChart, moveKey, moveName, route } from "../electron/renderer/chord-sheet.js";
-import { toneMap } from "../electron/renderer/fretboard.js";
+import { fretLayers, SCALES, toneMap } from "../electron/renderer/fretboard.js";
 import { chordTones, degree, interval, parseChord, shapes, TUNING } from "../electron/renderer/chords.js";
 import { chordParts, layout } from "../electron/renderer/chart-view.js";
 import { arrange, chordTab, STYLES, strike, styleOf } from "../electron/renderer/band.js";
@@ -205,4 +205,32 @@ test("编配按显示调改写、保护手改和反复，失败时原稿不变",
   const diff=arrangementDiff(original,base,next,2);
   assert.deepEqual(diff.map(d=>d.bar),[1]);
   assert.equal(diff[0].after.harmony[0].name,"Dmaj7");
+});
+
+test("音阶底图、调外和弦音与未知调性", () => {
+  const scale = fretLayers("C", "A7", false);
+  assert.equal(scale.dot(60).label, "R");
+  assert.equal(scale.dot(61), null);
+  const overlay = fretLayers("C", "A7", true);
+  assert.equal(overlay.dot(60).dim, true);
+  assert.deepEqual(overlay.dot(61), {label:"3",dim:false});
+  assert.deepEqual(overlay.dot(69), {label:"R",dim:false});
+  assert.equal(fretLayers("F♯m", "N.C.", true).dot(69).label, "♭3");
+  assert.equal(fretLayers("B♭ minor", "", false).dot(70).label, "R");
+  assert.equal(fretLayers("", "A7", false).dot(61).label, "3");
+});
+
+test("指板音阶：可指定种类，可跟随和弦根音", () => {
+  const names = (key, chord, options) => { const l = fretLayers(key, chord, false, options); return Array.from({ length:12 }, (_, i) => l.dot(60 + i) && i).filter(i => i !== null); };
+  assert.deepEqual(names("F", "", { scale:"majorPenta" }), [0,2,5,7,9]);
+  assert.deepEqual(names("A minor", "", { scale:"minorBlues" }), [0,2,3,4,7,9]);
+  assert.deepEqual(names("C", "G7", { scale:"altered", follow:true }), [1,3,5,7,8,10,11]);
+  assert.deepEqual(names("C", "", { scale:"halfWhole" }), [0,1,3,4,6,7,9,10]);
+  const auto = chord => fretLayers("C", chord, false, { follow:true }).title;
+  assert.deepEqual(["Dm7","G7","Cmaj7","Bm7b5","Bdim7","Bb7","G7alt"].map(auto), ["D 多利亚","G 混合利底亚","C 大调","B 洛克里亚","B 全半减音阶","B♭ 混合利底亚","G 变化音阶"]);
+  assert.equal(auto("N.C."), "C 大调");
+  for (const [name, degrees] of Object.values(SCALES)) {
+    const key = fretLayers("C", "", false, { scale:Object.keys(SCALES).find(k => SCALES[k][0] === name) }), steps = Array.from({ length:12 }, (_, i) => key.dot(60 + i)?.label).filter(Boolean);
+    assert.deepEqual(steps, degrees.split(" "), name);
+  }
 });

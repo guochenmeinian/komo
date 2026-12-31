@@ -143,10 +143,10 @@ test("听原声：把选的几小节和问题交给模型，剪出来的声音�
   await assert.rejects(studio.listen(id, { from: 5, to: 2 }, "?"), /小节/);
 });
 
-test("只收 YouTube 和视频文件；同一个链接不重复建", (t) => {
+test("只收 YouTube 和本地媒体文件；同一个链接不重复建", (t) => {
   const { studio } = setup(t, () => { throw new Error("x"); });
   assert.throws(() => studio.add({ url: "https://bilibili.com/video/1" }), /YouTube/);
-  assert.throws(() => studio.add({ path: "/a/b.mp3" }), /视频文件/);
+  assert.throws(() => studio.add({ path: "/a/b.xyz" }), /视频文件/);
   const id = studio.add({ url: "youtu.be/jNQXAC9IVRw" });
   assert.equal(studio.add({ url: "https://www.youtube.com/watch?v=jNQXAC9IVRw" }), id);
   const dir = studio.remove(id);
@@ -204,10 +204,10 @@ test("只重扒选中的小节：别处不动，技巧记下来，能撤销", as
   assert.ok(studio.get(id)!.score!.notes.every((n) => n.midi === 62), "不给小节就重听整首");
 });
 
-test("静态封面只播放，不请求模型；重开后保持跳过状态", async t => {
+test("网络静态封面只播放，不请求模型；重开后保持跳过状态", async t => {
   let calls = 0;
-  const { studio, open, source } = setup(t, () => { calls++; }, async () => true);
-  const id = studio.add({ path: source });
+  const { studio, open } = setup(t, () => { calls++; }, async () => true);
+  const id = studio.add({ url: "youtu.be/jNQXAC9IVRw" });
   await studio.settled(id);
   const saved = open().view(id)!;
   assert.equal(calls, 0);
@@ -241,4 +241,76 @@ test("听长片段按完整小节拆分，结果按顺序标范围",async t=>{
   await studio.settled(id);
   studio.get(id)!.score!.beats=Array.from({length:160},(_,i)=>i/2);
   assert.equal(await studio.listen(id,{from:1,to:40},"检查节奏"),"小节 1–30：检查1\n小节 31–40：检查2");
+});
+
+test("本地录音和静态画面视频只跑和弦识别，重开仍可读取结果", async t=>{
+  for (const ext of ["mp3","wav","m4a","mp4"]) {
+    const calls:string[]=[];
+    const {studio,open,source}=setup(t,o=>{
+      calls.push(kind(o));
+      assert.ok(o.input.some(i=>i.type==="localAudio"));
+      assert.ok(!o.input.some(i=>i.type==="localImage"));
+      return harmony;
+    },async()=>true);
+    const id=studio.add({path:source.replace(/mp4$/,ext)},"practice");
+    await studio.settled(id);
+    const song=open().view(id)!;
+    assert.deepEqual(calls,["chords"]);
+    assert.equal(song.tab.state,"skipped");
+    assert.equal(song.chords.state,"done");
+    assert.equal(song.score!.notes.length,0);
+    assert.equal(song.score!.chords.length,2);
+    assert.equal(studio.list()[0].playbackOnly,false);
+    await assert.rejects(studio.rehear(id,{from:1,to:1}),/画面/);
+  }
+});
+
+test("找不到曲目只查一次，重开续接、缩小范围、保存和验收都绑定当前任务", async t=>{
+  const {BackingTasks}=await import("../src/music/backing-task.js");
+  const {musicDesk}=await import("../src/music/desk.js");
+  const {studio,source}=setup(t,()=>harmony);
+  const dir=mkdtempSync(join(tmpdir(),"komo-backing-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  let tasks=new BackingTasks(dir,studio);
+  const events:string[]=[];
+  let file="other.musicxml";
+  const connect=()=>{
+    const desk=musicDesk(tasks);
+    desk.connect(e=>{
+      events.push(e.action);
+      if(e.action==="library") desk.reply(e.request,JSON.stringify({count:0,matches:[]}));
+      if(e.action==="create") {
+        assert.deepEqual(e.args.sections,[{name:"A",bars:["1:G","-"]}]);
+        desk.reply(e.request,JSON.stringify({saved:"练习",file:"练习.musicxml",totalBars:2}));
+      }
+      if(e.action==="score") desk.reply(e.request,JSON.stringify({title:"练习",file,totalBars:2,revision:"v1"}));
+    });
+    return desk.tools(()=>"session");
+  };
+  let tools=connect();
+  const run=async (name:string,args:Record<string,unknown>)=>JSON.parse(String(await tools.find(t=>t.name===name)!.run(args,{now:()=>new Date()})));
+  const start=()=>run("backing_task",{action:"start",title:"练习"});
+  const {task}=await start();
+  assert.equal(task.phase,"working");
+  assert.equal(task.waitingFor,undefined);
+  await run("backing_task",{action:"wait",id:task.id,waitingFor:"请提供素材"});
+  assert.equal(tasks.current("session")?.phase,"waiting");
+  tasks=new BackingTasks(dir,studio);
+  tools=connect();
+  assert.equal(tasks.current("other"),undefined);
+  assert.equal((await start()).task.id,task.id);
+  assert.deepEqual(events,["library"]);
+  const song=studio.add({path:source.replace("mp4","m4a")},"session");
+  await studio.settled(song);
+  const update={action:"update",id:task.id,source:song,goal:"只做第 2 到 3 小节"};
+  await run("backing_task",update);
+  assert.equal(tasks.current("session")!.goal,update.goal);
+  await run("score_to_chart",{taskId:task.id,song,title:"练习",from:2,to:3});
+  assert.equal(tasks.current("session")!.phase,"review");
+  const finish=()=>run("backing_task",{action:"finish",id:task.id});
+  await assert.rejects(finish,/不匹配/);
+  file="练习.musicxml";
+  assert.equal((await finish()).phase,"done");
+  assert.equal(tasks.current("session"),undefined);
+  await assert.rejects(run("backing_task",update),/当前任务/);
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { Channel } from "./events.js";
@@ -91,7 +91,17 @@ export class TurnStore {
     const columns = this.db.prepare("PRAGMA table_info(sends)").all().map((c) => String(c.name));
     if (!columns.includes("origin")) this.db.exec("ALTER TABLE sends ADD COLUMN origin TEXT");
     if (!columns.includes("retrySeq")) this.db.exec("ALTER TABLE sends ADD COLUMN retrySeq INTEGER");
-    this.write(() => this.recover());
+    this.write(() => { this.adoptMoved(); this.recover(); });
+  }
+
+  /** 项目文件夹挪过位置、旧路径留了软链接时，把旧路径名下的记录接过来，否则没处理的失败和排队消息会看不到 */
+  private adoptMoved() {
+    const real = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
+    const here = real(this.root);
+    if (!here) return;
+    for (const { root } of this.db.prepare("SELECT DISTINCT root FROM sends WHERE root<>?").all(this.root)) {
+      if (real(String(root)) === here) this.db.prepare("UPDATE OR IGNORE sends SET root=? WHERE root=?").run(this.root, String(root));
+    }
   }
 
   private write<T>(fn: () => T): T {

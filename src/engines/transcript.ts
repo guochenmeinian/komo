@@ -8,19 +8,25 @@ import type { SendTurnInput } from "./contract.js";
 import { MAX_TOOL_CHARS } from "../tools/tool.js";
 
 /** 外部引擎没有续接编号时，把 komo 会话最近的对话当背景交给它 */
-export function nativePrompt(input: Pick<SendTurnInput, "history" | "context" | "text">, resumed: boolean) {
+export function nativePrompt(input: Pick<SendTurnInput, "history" | "context" | "text" | "modelText">, resumed: boolean) {
   const recent = resumed ? "" : input.history.filter((m) => m.role !== "toolResult").slice(-16)
     .map((m) => {
       const text = typeof m.content === "string" ? m.content : m.content.flatMap((x) => x.type === "text" ? [x.text] : []).join("\n");
       return text ? `[${m.role}] ${hideClipPaths(stripContext(text)).slice(0, 3000)}` : "";
     }).filter(Boolean).join("\n");
-  return [recent && `Earlier conversation in Komo, for reference only:\n${recent}`, input.context, hideClipPaths(input.text)].filter(Boolean).join("\n\n");
+  return [recent && `Earlier conversation in Komo, for reference only:\n${recent}`, input.context, hideClipPaths(input.modelText ?? input.text)].filter(Boolean).join("\n\n");
 }
 
 /** Pi 接着 komo 会话跑时，去掉外部引擎留下的工具记录，只留它们的文字回复 */
 export function piHistory(history: Message[]) {
   return history.flatMap((message): Message[] => {
     if (message.role === "toolResult" && message.toolName.startsWith("komo_native__")) return [];
+    // Keep the original references, not the stale workspace snapshot alongside them.
+    if (message.role === "user" && typeof message.content === "string" && message.content.startsWith("<context>\n")) {
+      const body=stripContext(message.content);
+      const prefix=message.content.slice(0,message.content.length-body.length);
+      return [{...message,content:prefix.replace(/^  <workspace>\n[\s\S]*?^  <\/workspace>\n/m,"")+body}];
+    }
     if (message.role !== "assistant" || message.api !== "komo-native") return [message];
     const content = message.content.filter((block) => block.type === "text");
     return content.length ? [{ ...message, content }] : [];

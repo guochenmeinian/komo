@@ -47,8 +47,33 @@ test("当前和弦谱版本进入工作区，谱面正文不重复注入",async(
   const {selectionMarker}=await import("../src/runtime/study.js");
   const manager=new ContextManager(new BlockInjector({version:()=>"1",block:()=>"test"}));
   const user="改一下"+selectionMarker+JSON.stringify([{kind:"chart",range:"17–24",excerpt:"这是谱面正文",chart:{title:"练习",revision:"v12",active:"B"}}]);
-  const {context}=manager.build("system",true,{},undefined,undefined,undefined,user);
+  const {context,modelText}=manager.build("system",true,{},undefined,undefined,undefined,user);
+  const {nativePrompt,piHistory}=await import("../src/engines/transcript.js");
+  const previous=piHistory([{role:"user",content:context+"\n"+user,timestamp:0}])[0];
+  assert.equal(String(previous.content).split("v12").length,2);
+  assert.match(String(previous.content),/<skills>/);
+  assert.doesNotMatch(String(previous.content),/<workspace>/);
+  const prompt=nativePrompt({text:user,context,modelText,history:[]},true);
+  for(const key of ["v12","17–24","这是谱面正文"]) assert.equal(prompt.split(key).length,2);
   assert.match(context,/"active": "B"/);
   assert.match(context,/17–24/);
   assert.doesNotMatch(context,/这是谱面正文/);
+});
+
+test("PDF 位置只进工作区，保留固定笔记和普通附件，切换后不沿用旧位置",async()=>{
+  const {ContextManager}=await import("../src/runtime/context-manager.js");
+  const {BlockInjector}=await import("../src/harness/context.js");
+  const {selectionMarker}=await import("../src/runtime/study.js");
+  const manager=new ContextManager(new BlockInjector({version:()=>"1",block:()=>""}));
+  const pdf={kind:"pdf",source:"教材.pdf",active:true,page:10,pages:63};
+  const project=(refs:object[],tail="")=>manager.build("base",true,{},undefined,undefined,"/vault",
+    "今天练什么"+selectionMarker+JSON.stringify(refs)+tail);
+  const minimal=project([pdf]);
+  assert.equal(minimal.system,"base");
+  assert.equal(minimal.modelText,"今天练什么");
+  assert.match(minimal.context,/"page": 10/);
+  const note={kind:"note",source:"笔记",excerpt:"分段练习"};
+  const files="\n\n[attached files]\n- /tmp/example.txt";
+  assert.equal(project([pdf,note],files).modelText,"今天练什么"+selectionMarker+JSON.stringify([note])+files);
+  assert.doesNotMatch(project([note]).context,/教材.pdf/);
 });

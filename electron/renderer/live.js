@@ -75,7 +75,7 @@ export function bindLive({ $, el, seek, select, video, play }) {
     for (const n of active) n.node?.classList.remove("sounding");
     active.clear();
     for (const n of playing?.notes ?? []) { active.add(n); n.node?.classList.add("sounding"); }
-    neck.show(chord, indexed.get(bar) ?? [], playing?.notes ?? []);
+    neck.show(chord, indexed.get(bar) ?? [], playing?.notes ?? [], score.key);
   }
 
   function range(bars) {

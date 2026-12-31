@@ -39,6 +39,10 @@ const clip = (s, n = 60) => { s = String(s).replace(/\s+/g, " ").trim(); return 
 const shortPath = (p) => { const parts = String(p).split(/[/\\]/).filter(Boolean); return p === "." || !parts.length ? "工作目录" : parts.length > 2 && /^([/~]|[A-Za-z]:)/.test(p) ? "…/" + parts.slice(-2).join("/") : parts.join("/"); };
 const quoted = (s) => `“${clip(s, 40)}”`;
 
+const arrangementSteps = { list:"查看谱面版本", fork:"新建谱面版本", patch:"改和弦", diff:"比较版本", validate:"检查和弦", preview:"预览版本", apply:"采用版本", revert:"恢复原版" };
+const backingSteps = { start:"开始做伴奏", status:"查看伴奏进度", update:"更新伴奏任务", wait:"伴奏等素材", finish:"伴奏做好了", cancel:"取消伴奏任务" };
+const bookName = (a) => a.book ? `《${clip(String(a.book).replace(/\.pdf$/i, ""), 30)}》` : "当前文档";
+
 const barRange = (a) => a.from_bar == null && a.to_bar == null ? "" : a.from_bar === a.to_bar ? ` 第 ${a.from_bar} 小节` : ` 第 ${a.from_bar ?? 1}–${a.to_bar ?? "末"} 小节`;
 
 /** 一步写成「动作 + 对象」，像 Claude / Codex 的「Read src/app.ts」「Searched for vite」 */
@@ -73,9 +77,23 @@ const verbs = {
   song_rehear: (a) => `重听${barRange(a)}`,
   use_tool: () => "调用应用工具",
   score_read: () => "读谱",
+  document_read: (a) => ({
+    list: "查看有哪些教材", outline: `看目录 ${bookName(a)}`, search: `在${bookName(a)}里搜 ${quoted(a.query ?? "")}`,
+    search_library: `搜索笔记和教材 ${quoted(a.query ?? "")}`, view: `看${bookName(a)}${a.page ? ` 第 ${a.page} 页` : "这一页"}`,
+  })[a.action] ?? "查资料",
+  arrangement: (a) => arrangementSteps[a.action] ?? "编配",
+  backing_task: (a) => backingSteps[a.action] ?? "伴奏任务",
+  score_to_chart: () => "转成和弦谱",
+  read_result: () => "接着看上一步的结果",
+  search_result: (a) => `在上一步的结果里找 ${quoted(a.query ?? "")}`,
+  trigger_info: () => "查看自动化",
+  delete_trigger: () => "删除自动化",
+  list_waits: () => "查看在等的事",
+  cancel_wait: () => "不再等",
   chart_create: () => "做成和弦谱",
   chart_write: (a) => a.undo ? "撤销写谱" : `写进吉他谱${Array.isArray(a.bars) && a.bars.length ? ` ${a.bars.length} 小节` : ""}`,
   practice_open: (a) => `设好伴奏${barRange({ from_bar:a.from, to_bar:a.to })}`,
+  chart_search: (a) => `在${a.provider === "ireal" ? " iReal Pro 论坛" : " 91谱"}查找 ${quoted(a.title ?? "")}`,
   ireal_search: (a) => `找和弦谱 ${quoted(a.query ?? "")}`,
   song_listen: (a) => `听原声${barRange(a)}`,
 };

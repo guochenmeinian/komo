@@ -7,9 +7,9 @@ import { MAX_SECONDS, youtubeUrl } from "./media.js";
 import { barOf, describe, lastBar, TECHNIQUES, type Score } from "./score.js";
 import type { Song, Studio } from "./studio.js";
 
-const STATE = { skipped: "skipped (static image, no verified performance)", waiting: "waiting", running: "in progress", done: "done", error: "failed" };
+const STATE = { skipped: "skipped (no performance frames)", waiting: "waiting", running: "in progress", done: "done", error: "failed" };
 const progress = (s: Song) => (["video", "chords", "tab"] as const).map((k) => `${k} ${STATE[s[k].state]}${s[k].state === "running" && s[k].progress ? ` ${Math.round(s[k].progress!)}%` : ""}${s[k].error ? ` (${s[k].error})` : ""}`).join(", ");
-const facts = ({ score, staticImage }: Song) => staticImage ? "static cover, no verified fingering; any existing tab is an unverified estimate" : score ? `${Math.round(score.bpm)} BPM, ${score.beatsPerBar} beats per bar, key ${score.key || "unknown"}, capo ${score.capo}, ${lastBar(score)} bars` : "no tab yet";
+const facts = ({ score, staticImage, audioOnly }: Song) => audioOnly ? "audio only, harmony estimate, no fingering" : staticImage ? "static cover, no verified fingering; any existing tab is an unverified estimate" : score ? `${Math.round(score.bpm)} BPM, ${score.beatsPerBar} beats per bar, key ${score.key || "unknown"}, capo ${score.capo}, ${lastBar(score)} bars` : "no tab yet";
 const head = (s: Song) => `song ${s.id}: ${JSON.stringify(s.title)}\n${facts(s)}\n${progress(s)}`;
 
 /** 逐小节的和弦，免得模型只拿到调和速度就自己猜和弦 */
@@ -82,9 +82,9 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
     defineTool({
       name: "song_transcribe",
       risk: ({ redo }) => redo ? "destructive" : "write",
-      description: "Transcribe a guitar video into chords and tab. The tab opens next to the chat and fills in while this runs; the result comes back when it is finished, usually in one to two minutes. source is a YouTube link or the absolute path of a video file, at most 12 minutes long. A video already in the library is reused, and parts that failed are tried again. redo true throws away the current tab of an existing song, hand edits included, and starts over: only when the user asks for that.",
+      description: "Transcribe a supplied local audio file (MP3, M4A, WAV, FLAC, AAC, OGG) into harmony only, or a guitar performance video into chords and tab. The tab opens next to the chat and fills in while this runs; the result comes back when it is finished, usually in one to two minutes. source is a YouTube link or an absolute local media path, at most 12 minutes long. A video already in the library is reused, and parts that failed are tried again. redo true throws away the current tab of an existing song, hand edits included, and starts over: only when the user asks for that.",
       parameters: Type.Object({
-        source: Type.Optional(Type.String({ description: "YouTube link or absolute video path" })),
+        source: Type.Optional(Type.String({ description: "YouTube link or absolute local media path" })),
         song: Type.Optional(Type.String({ description: "Id of an existing song, instead of source, to retry or redo it" })),
         redo: Type.Optional(Type.Boolean()),
       }),
@@ -92,7 +92,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
         let target: string;
         if (source) {
           const url = youtubeUrl(source);
-          if (!url && /^https?:/i.test(source)) throw new Error("only a link to one YouTube video or a local video file works; use song_search to find the video");
+          if (!url && /^https?:/i.test(source)) throw new Error("only a link to one YouTube video or a local media file works; use song_search to find the video");
           target = studio.add(url ? { url } : { path: resolve(source.replace(/^~(?=\/)/, homedir())) }, sessionId());
         } else target = pick(song).id;
         if (redo) studio.redo(target);
@@ -105,6 +105,10 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
         const all = await finished(studio, target, sessionId(), ctx.signal), done = studio.get(target);
         if (!done) throw new Error("the user deleted this song");
         if (!all) return `${head(done)}\nStill running in the background, and the tab keeps filling in by itself. You stopped waiting because the user just wrote something: answer that now. If they meant another video, stop this one with song_stop and find the right one.`;
+        if (done.tab.state === "skipped" && done.chords.state === "done" && done.score) {
+          return head(done)+"\n"+chordLine(done.score)+"\nHarmony only. Use score_to_chart with the song id for a playable chart.";
+        }
+        if (done.tab.state === "skipped" && done.chords.state === "error") throw Error(progress(done));
         if (done.tab.state === "skipped") return head(done) + "\nPlayback only. Ask for a performance video with a visible hand or readable tab. Do not invent fingering.";
         if (!done.score) throw new Error(progress(done));
         return `${head(done)}\n${chordLine(done.score)}\nUse song_read for the notes.`;

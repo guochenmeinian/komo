@@ -13,7 +13,9 @@ export function readLibrary(id, path = file) {
     db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
     if (id === undefined) {
       return db.prepare("SELECT s.ZUNIQUEID AS id, s.ZTITLE AS title, s.ZCOMPOSER AS composer, s.ZKEYSIGNATURE AS key, " +
-        "s.ZSTYLE AS style, p.ZNAME AS playlist FROM ZSONG s LEFT JOIN ZPLAYLIST p ON s.ZPLAYLIST=p.Z_PK " +
+        "s.ZSTYLE AS style, p.ZNAME AS playlist, " +
+        "ROW_NUMBER() OVER (PARTITION BY s.ZTITLE,s.ZCOMPOSER,s.ZKEYSIGNATURE,s.ZSTYLE,s.ZCHORDPROGRESSION " +
+        "ORDER BY s.ZPLAYLIST IS NOT NULL,s.ZUNIQUEID) AS copyNumber FROM ZSONG s LEFT JOIN ZPLAYLIST p ON s.ZPLAYLIST=p.Z_PK " +
         "WHERE COALESCE(s.ZISTRASHED,0)=0 AND s.ZUNIQUEID IS NOT NULL AND (s.ZPLAYLIST IS NULL OR p.ZNAME IS NOT NULL) " +
         "ORDER BY s.ZTITLE COLLATE NOCASE, s.ZCOMPOSER").all();
     }

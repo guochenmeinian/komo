@@ -1,4 +1,4 @@
-// 侧栏里资料库和笔记库共用的行和折叠，两边的排版、动画、悬停按钮保持一样。
+// 侧栏里曲谱和笔记共用的行和折叠，两边的排版、动画、悬停按钮保持一样。
 export function sideRows({ el, icon }) {
   /** actions: [图标, 说明, 动作] */
   function tools(actions) {

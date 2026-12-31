@@ -124,6 +124,9 @@ export function history(session: Session): HistoryItem[] {
         if (c.type === "text" && c.text.trim()) out.push({ role: "assistant", text: c.text, timestamp: m.timestamp });
         if (c.type === "toolCall") out.push({ role: "tool", id: c.id, name: c.name, args: c.arguments, ...(results.get(c.id) ?? { ok: false, output: "(没有结果)" }) });
       }
+      // 有的服务把手动停止也报成 error
+      if (m.stopReason === "aborted" || (m.stopReason === "error" && /\babort(ed)?\b/i.test(m.errorMessage ?? ""))) out.push({ role: "stopped", text: "本轮已停止" });
+      else if (m.stopReason === "error") out.push({ role: "failed", text: m.errorMessage || "模型没有返回结果" });
     }
   }
   return out;

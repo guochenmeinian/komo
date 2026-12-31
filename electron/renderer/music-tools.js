@@ -12,7 +12,7 @@ export function bindMusicTools({ $, el, ask, songs, bring, toast }) {
   const normalize = s => s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase();
   function filter() {
     const words = normalize(query.value).trim().split(/\s+/);
-    const matches = catalog.filter(s => (s.playlist || "") === playlist.value &&
+    const matches = catalog.filter(s => (playlist.value ? s.playlist === playlist.value : !(s.copyNumber > 1)) &&
       words.every(word => s.search.includes(word)));
     count.textContent = matches.length + " 首";
     results.replaceChildren();
@@ -53,7 +53,7 @@ export function bindMusicTools({ $, el, ask, songs, bring, toast }) {
       catalog = data.map(s => ({...s, search:normalize([s.title,s.composer].join(" "))}));
       const lists = [...new Set(catalog.map(s => s.playlist).filter(Boolean))].sort();
       const previous = playlist.value;
-      playlist.replaceChildren(new Option("本机曲库",""), ...lists.map(name => new Option(name,name)));
+      playlist.replaceChildren(new Option("全部曲目",""), ...lists.map(name => new Option(name,name)));
       if (lists.includes(previous)) playlist.value = previous;
       return filter();
     } catch(e) {
@@ -65,7 +65,7 @@ export function bindMusicTools({ $, el, ask, songs, bring, toast }) {
   query.oninput = playlist.onchange = () => { if (catalog.length) filter(); };
   $("irealRefresh").onclick = refresh;
   dialog.onclose = () => { revision++; catalog = []; results.replaceChildren(); };
-  function open(search) {
+  async function open(search) {
     const { song, bars } = songs.currentScore();
     const active = songs.workspace.active();
     const title = song?.title || (active?.path?.startsWith("ireal:") ? active.name : active?.name.replace(/\.[^.]+$/,""));
@@ -96,7 +96,9 @@ export function bindMusicTools({ $, el, ask, songs, bring, toast }) {
     }
     dialog.showModal();
     query.select();
-    return refresh();
+    const result = await refresh();
+    if (stayInChat && !result?.count && dialog.open && query.value===search) dialog.close();
+    return result;
   }
   async function send(action, data) {
     error.hidden = true;

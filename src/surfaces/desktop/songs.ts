@@ -7,6 +7,7 @@ import { Studio, type Bars } from "../../music/studio.js";
 import { openSong, songTools, stopWaiting } from "../../music/tools.js";
 import type { App, AppOptions } from "../../runtime/app.js";
 
+import { BackingTasks } from "../../music/backing-task.js";
 import { musicDesk, type DeskEvent } from "../../music/desk.js";
 
 export type SongEvent = DeskEvent | { type: "change"; id: string } | { type: "open"; id: string; sessionId: string } | { type: "loop"; id: string; bars: Bars; sessionId: string };
@@ -19,15 +20,17 @@ const barsOf = (value: unknown): Bars | undefined => {
   const { from, to } = (value ?? {}) as Record<string, unknown>;
   return Number.isInteger(from) && Number.isInteger(to) ? { from: from as number, to: to as number } : undefined;
 };
-export const isVideo = (path: string) => media.VIDEO_EXTENSIONS.includes(extname(path).slice(1).toLowerCase());
+export const mediaExtensions = [...media.VIDEO_EXTENSIONS, ...media.AUDIO_EXTENSIONS];
+export const isMedia = (path: string) => mediaExtensions.includes(extname(path).slice(1).toLowerCase());
 
 export function openSongs(userData: string) {
   const codex = new Codex(userData);
   const studio = new Studio(join(userData, "songs"), { ask: codex.ask, media, analyze: analyzeVideo });
-  const desk = musicDesk();
-  const music: AppOptions["music"] = { tools: (sessionId) => [...songTools({ studio, sessionId }), ...desk.tools(sessionId)], open: (sessionId) => openSong(studio, sessionId), heard: (sessionId) => stopWaiting(studio, sessionId) };
+  const tasks = new BackingTasks(join(userData,"backing-tasks"), studio);
+  const desk = musicDesk(tasks);
+  const music: AppOptions["music"] = { task: session => tasks.current(session), tools: (sessionId) => [...songTools({ studio, sessionId }), ...desk.tools(sessionId)], open: (sessionId) => openSong(studio, sessionId), heard: (sessionId) => stopWaiting(studio, sessionId) };
   return {
-    studio, music, desk,
+    studio, music, desk, tasks,
     on(listener: (event: SongEvent) => void) {
       desk.connect(listener);
       studio.on("change", (id: string) => listener({ type: "change", id }));

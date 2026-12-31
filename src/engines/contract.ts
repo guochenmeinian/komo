@@ -67,6 +67,8 @@ export type RuntimeEventListener = (event: RuntimeEvent) => void;
 export type SteerOutcome = "steered" | "refused" | "indeterminate";
 
 export interface SendTurnInput {
+  /** Wire-only projection. The transcript retains the original selection. */
+  modelText?: string;
   threadId: ThreadId;
   /** 这一轮的用户消息，不含 context */
   text: string;

@@ -18,7 +18,7 @@ const LINK = /^(https?:\/\/)?([\w-]+\.)*(youtube\.com|youtu\.be)\/\S+$/i;
 export const isVideoLink = (text) => LINK.test(text.trim());
 const SHORT = 5;
 
-export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft, conversation }) {
+export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, restoreRoom, contextChanged, draft, conversation, strip:tabStrip }) {
   const app = $("app"), video = $("video");
   const setRate = bindRate($, video);
   const drawer = bindDrawer({ $, app });
@@ -69,7 +69,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     mine.sound = sound;
   }
   function release() { held = null; video.pause(); video.removeAttribute("src"); video.load(); }
-  const workspace = createWorkspace({ $, el, icon, ask, toast, draft, drawer, makeRoom, restoreRoom, contextChanged, conversation,
+  const workspace = createWorkspace({ $, el, icon, ask, toast, draft, drawer, makeRoom, restoreRoom, contextChanged, conversation, strip:tabStrip,
     mount: show, now, hush: id => { now.stop(id); if (held === id && current !== id) release(); },
     stash(item) {
       if (item.song !== current || !song) return;
@@ -97,7 +97,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     $("tab").hidden = following || !song?.score || (!song.score.notes.length && !song.score.chords.length);
     $("scoreNotice").hidden = !song?.hasVideo && !song?.score;
     const cover = song?.staticImage;
-    const notice = cover ? song.score ? "静态画面，已有的指法没有核对过" : "静态画面，只能播放。想要吉他谱请换一段能看到演奏的视频"
+    const notice = song?.audioOnly || (cover && song.score && !song.score.notes.length) ? "仅分析和弦，未识别指法" : cover ? song.score ? "静态画面，已有的指法没有核对过" : "静态画面，只能播放。想要吉他谱请换一段能看到演奏的视频"
       : "";
     $("scoreNotice").textContent = notice;
     if (!following && song?.score?.notes.some(n => n.sure < .6)) {
@@ -199,7 +199,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     });
     const shown = q || everything ? found : found.slice(0, SHORT);
     $("songs").replaceChildren(...shown.map((s) => {
-      return workspace.row({ mark:workspace.mark({ song:s.id, name:s.title }), name:s.title, current:s.id === current, drag:!q && s.id, run:() => open(s.id),
+      return workspace.row({ mark:workspace.mark({ song:s.id, name:s.title }), name:s.title, current:s.id === current, drag:!q && s.id, run:() => workspace.visit({ key:s.id, song:s.id, name:s.title }, s.sessionId),
         end:s.busy || s.failed ? el("span", `row-dot ${s.busy ? "running" : "failed"}`) : el("span", "row-time", clock(s.duration ?? 0)),
         actions:[["trash", "删除", () => run("songRemove", s.id)]] });
     }));
@@ -314,7 +314,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     if (song && !visible) {
       const failed = song.video.state === "error";
       const verification = /not a bot|confirm you.re|sign in to confirm/i.test(song.video.error || "");
-      $("issueTitle").textContent = failed ? verification ? "YouTube 要求验证，暂时无法读取视频。" : "视频导入失败，请检查文件或链接。" : "正在导入视频…";
+      $("issueTitle").textContent = failed ? verification ? "YouTube 要求验证，暂时无法读取视频。" : "导入失败，请检查文件或链接。" : "正在导入媒体…";
       for (const id of ["tryAgain","useFile","useLink"]) $(id).hidden = !failed;
     }
     contextChanged();
@@ -371,7 +371,9 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
     const progress = tab.total ? song.segmentsDone.length + " / " + tab.total : "";
     const downloading = video.state === "running";
     const busy = working();
-    const message = video.state === "error" ? "导入失败" : downloading ? (song.source.kind === "youtube" ? "正在下载视频" : "正在导入视频") + (video.progress ? " · " + Math.round(video.progress) + "%" : "")
+    const message = video.state === "error" ? "导入失败" : downloading ? (song.source.kind === "youtube" ? "正在下载视频" : "正在导入媒体") + (video.progress ? " · " + Math.round(video.progress) + "%" : "")
+      : song.audioOnly || (song.staticImage && song.tab.state==="skipped" && song.chords.state!=="skipped")
+        ? chords.state==="running" ? "正在分析和弦" : chords.state==="error" ? "和弦分析未完成" : "和弦已识别，可制作伴奏谱"
       : song.staticImage ? song.score ? "静态画面，已有指法仅供参考" : "检测到静态画面，仅播放。请换一段能看到演奏的视频。"
       : tab.state === "running" ? progress ? "正在识别指法 · 已处理 " + progress + " 段" : "正在分析节拍与起音"
       : chords.state === "running" ? "正在分析和弦" : tab.state === "error" || chords.state === "error" ? "部分分析未完成"
@@ -510,7 +512,7 @@ export function createSongs({ $, el, icon, toast, ask, sessionId, makeRoom, rest
   for (const e of ["seeked", "loadedmetadata"]) video.addEventListener(e, tick);
   playIcon();
   const play = () => video.play().catch((error) => {
-    if (error.name !== "AbortError") toast("播放不了，检查一下本机的视频文件");
+    if (error.name !== "AbortError") toast("播放不了，检查一下本机的媒体文件");
   });
   video.addEventListener("timeupdate", () => { if (away && !away.sound) loop(video, away.range); });
   video.addEventListener("ended", () => {

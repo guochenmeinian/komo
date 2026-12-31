@@ -17,7 +17,7 @@ const library = (t: { after(fn: () => void): void }) => {
 test("随附编配和读谱技能，删掉的不恢复，用户改过的不覆盖", t => {
   const skills = library(t);
   addMusicSkills(skills);
-  assert.deepEqual(skills.list().map(s => s.name),["interactive-arrangement","score-to-chart"]);
+  assert.deepEqual(skills.list().map(s => s.name),["create-backing","interactive-arrangement","score-to-chart"]);
   skills.note("score-to-chart","前奏不用写");
   addMusicSkills(skills);
   assert.match(skills.get("score-to-chart").body,/前奏不用写/);

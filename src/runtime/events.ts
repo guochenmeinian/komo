@@ -31,4 +31,6 @@ export type AppEvent = { turnId?: string; sessionId?: string } & (
 /** 网页显示历史用：把会话里的消息摊平成一条条 */
 export type HistoryItem =
   | { role: "user" | "task" | "assistant" | "summary"; text: string; timestamp?: number }
+  /** 这一轮没有正常结束：出错的原因，或手动停止 */
+  | { role: "failed" | "stopped"; text: string }
   | { role: "tool"; id: string; name: string; args: unknown; ok: boolean; output: string };

@@ -14,11 +14,12 @@ test("桌面资源清单包含阅读器及全部界面模块，不暴露预加�
   assert.equal(assets.has("/main.mjs"), false);
 });
 
-test("短谱全选，长谱优先指定页和正在阅读的页，按阅读顺序去重", () => {
-  assert.deepEqual(selectPages(2, 2, 4), [1, 2]);
-  assert.deepEqual(selectPages(18, 9, 4, "第 12 页和 page 12"), [1, 9, 12, 18]);
+test("默认不传 PDF 图片，明确提到的页面按阅读顺序去重", () => {
+  assert.deepEqual(selectPages(2, 2, 4,"今天练什么"), []);
+  assert.deepEqual(selectPages(18, 9, 4, "第 12 页和 page 12"), [12]);
   assert.deepEqual(selectPages(18, 9, 1, "第 19 页和第 8 页"), [8]);
-  assert.deepEqual(selectPages(18, 9, 0), []);
+  assert.deepEqual(selectPages(18, 9, 0, "这一页"), []);
+  assert.deepEqual(selectPages(18, 9, 4, "这页怎么练"), [9]);
 });
 
 test("跨标签的选区和文本只占一张图，PDF 使用剩余配额，附件编号按图片连续排列", async () => {
@@ -29,7 +30,7 @@ test("跨标签的选区和文本只占一张图，PDF 使用剩余配额，附�
     { pages: (limit, question) => selectPages(10, 6, limit, question).map(n => ({ label:"谱例.pdf", text:String(n), image })) },
   ];
   let count = 0;
-  const result = await prepareStudy(refs, "1234abcd", "第 7 页", async (method, id) => {
+  const result = await prepareStudy(refs, "1234abcd", "第 7 页、这页和第 1 页、第 8 页", async (method, id) => {
     assert.equal(method, "studyClip");
     assert.equal(id, "1234abcd");
     return "clip-" + ++count;
@@ -37,7 +38,7 @@ test("跨标签的选区和文本只占一张图，PDF 使用剩余配额，附�
   assert.deepEqual(result.files, ["clip-1", "clip-2", "clip-3", "clip-4"]);
   const records = JSON.parse(result.suffix.slice(CONTEXT.length));
   assert.deepEqual(records.map(r => r.image), [undefined, 1, 2, 3, 4]);
-  assert.deepEqual(records.slice(2).map(r => r.excerpt), ["1", "6", "7"]);
+  assert.deepEqual(records.slice(2).map(r => r.excerpt), ["1", "7", "8"]);
 });
 
 test("长笔记不能挤掉另一份资料，图片可以没有文本", async () => {
@@ -69,4 +70,25 @@ test("PDF 检索可继续翻页，扫描页和越界裁剪有明确反馈",async
   assert.equal(last.matches[0].page,23);
   assert.equal(last.next_page,null);
   await assert.rejects(inspectPdf(doc,{action:"view",crop:{x:.7,y:0,width:.4,height:1}}),/截图/);
+});
+
+test("文档区按章节和 OCR 正文查找，保留 PDF 页码、书页与续读位置",async()=>{
+  const {indexedPages}=await import("../electron/renderer/books.js");
+  const book={pages:["Title",...Array(23).fill("Horizontal   movement")],topics:{2:"横向移动",4:"指型"},printedOffset:1};
+  assert.deepEqual(indexedPages(book,{action:"outline"}).matches.map(m=>m.page),[2,4]);
+  assert.equal(indexedPages(book,{action:"search",query:"指型"}).matches[0].printed,5);
+  const hits=indexedPages(book,{action:"search",query:"horizontal movement"});
+  assert.equal(hits.next_page,22);
+  assert.equal(indexedPages(book,{action:"search",query:"movement",page:22}).matches.length,3);
+});
+
+test("普通问题只引用 PDF 位置，不渲染、不取文字、不创建临时附件", async()=>{
+  const {documentPages}=await import("../electron/renderer/study-context.js");
+  const doc={numPages:63,getPage:()=>assert.fail("不应解码页面")};
+  const refs=[{pages:(limit,q)=>documentPages(doc,"教材.pdf",10,limit,q)}];
+  const result=await prepareStudy(refs,"abc","今天练什么？",()=>assert.fail());
+  assert.deepEqual(result.files,[]);
+  assert.deepEqual(JSON.parse(result.suffix.slice(CONTEXT.length)),[
+    {kind:"pdf",source:"教材.pdf",active:true,page:10,pages:63}
+  ]);
 });

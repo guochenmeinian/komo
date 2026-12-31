@@ -351,6 +351,8 @@ function renderHistory() {
     if (h.role === "user") userBubble(h.text);
     else if (h.role === "task") sys("task", "zap", h.text.replace(/^\[scheduled task ([^,\]]+)[^\]]*\]\s*/, "定时任务 $1 · ").replace(/^\[assignment (\S+) from conversation [^\]]*\]\s*/, "委派 $1 · ").replace(/^\[assignment (\S+) (\w+)\]\s*/, "委派 $1 的结果（$2） · "));
     else if (h.role === "assistant") botBubble(h.text);
+    else if (h.role === "failed") sys("err", "alert", "本轮未完成 · " + h.text);
+    else if (h.role === "stopped") sys("", "ban", h.text);
     else if (h.role === "summary") {
       const d = el("details", "summary");
       d.appendChild(el("summary", null, "更早的对话已折叠成摘要"));

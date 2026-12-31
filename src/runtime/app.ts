@@ -68,7 +68,7 @@ export interface AppOptions {
   /** 新会话的工作目录（对应 OpenMausBot bot 的 working folder）；null 表示每个会话用自己的目录；不给就是 root */
   workspace?: string | null;
   /** 扒谱（桌面）：给每个引擎的工具，每轮告诉模型的「现在开着哪首歌」，以及用户插话时通知一声，别让等扒谱的工具挡着 */
-  music?: { tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | Record<string, unknown> | undefined; heard?: (sessionId: string) => void };
+  music?: { task?: (sessionId:string) => Record<string,unknown> | undefined; tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | Record<string, unknown> | undefined; heard?: (sessionId: string) => void };
   /** 测试用：额外给 Pi 的工具 */
   piTools?: ToolDef[];
   hindsight?: Hindsight;
@@ -104,6 +104,7 @@ export class App {
   /** 委派树和预算；只有持久队列（桌面、网页）才有 */
   readonly coordinator?: Coordinator;
   private readonly delegation?: Delegation;
+  private readonly lastRunStats = new WeakMap<Session,string>();
   private readonly sessions = new Map<string, Session>();
   private active?: Claim;
   private stopping = false;
@@ -348,7 +349,9 @@ export class App {
   /** 界面的「模型看到的内容」：系统提示词各节（不变），和每轮放在消息前面的 <context>（会变） */
   promptView(session: Session) {
     const part = (p: PromptPart, changes: boolean) => ({ ...p, changes, bytes: Buffer.byteLength(p.text) });
+    const stats=this.lastRunStats.get(session);
     return [
+      ...(stats ? [{ ...part({id:"lastRun",label:"最近一轮执行详情",text:stats},true),stats:true }] : []),
       ...this.systemParts(session).filter((p) => p.text).map((p) => part(p, false)),
       ...this.toolView(session).listed.map((t) => ({
         ...part({ id: t.name, label: t.name, text: JSON.stringify(toTool(t), null, 2) }, false), tool: true,
@@ -768,12 +771,16 @@ export class App {
       if (study || direct) this.emit({ type:"status", label:"等待回复" });
       const memoryContext = remote ?? (personal && !this.hindsight?.available
         ? "Long-term memory unavailable this turn. Skip memory calls, including in skills. Do not infer past preferences." : undefined);
-      const {done,stop,fold,cursor,messages} = await new TurnOrchestrator().run(adapter, driverOf(engineId)!, {
+      const prompt=this.contexts.build(this.systemFor(session,engineId),study,this.profile,open,memoryContext,this.notesFolder?.(),user,this.music?.task?.(session.id));
+      const sizes={systemChars:prompt.system.length,contextChars:prompt.context.length,
+        messageChars:(prompt.modelText ?? user).length,imageCount:images.length};
+      const {done,stop,fold,cursor,messages,calls} = await new TurnOrchestrator().run(adapter, driverOf(engineId)!, {
         ...(images.length && { images }),
-        threadId: session.id, text: user, ...this.contexts.build(this.systemFor(session,engineId),study,this.profile,open,memoryContext,this.notesFolder?.(),user), ...choice, history, cwd, approvalMode: mode, agents: mount,
+        threadId: session.id, text: user, ...prompt, ...choice, history, cwd, approvalMode: mode, agents: mount,
         resumeCursor: execution?.engine === engineId && execution.workspace === cwd ? execution.cursor : undefined,
         traceSession: this.sessionKey,
-        metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel, ...(due ? { task: due.task.id } : {}) },
+        metadata: { ...(claim && { turnId: claim.turnId }), mode, trigger: kind, channel: this.channel,
+          ...sizes, ...(due ? { task: due.task.id } : {}) },
         tags: kind === "task" ? ["schedule"] : undefined,
       }, controller.signal, {
         current: () => controller === this.activeAbort,
@@ -789,6 +796,16 @@ export class App {
           while (live?.steers.size) await Promise.all(live.steers);
         },
       });
+      this.lastRunStats.set(session,[
+        [engineId,stop,(Date.now()-t0)+" ms"].join(" · "),
+        "Komo 组装的字符数",
+        "系统 "+sizes.systemChars+" · 上下文 "+sizes.contextChars+" · 消息 "+sizes.messageChars,
+        "随消息附图 "+sizes.imageCount+" 张",
+        "引擎报告的 Token 用量",
+        "输入 "+done.usage.input+" · 缓存读取 "+done.usage.cacheRead+" · 输出 "+done.usage.output,
+        "已完成工具调用 "+calls.length+" 次",
+        ...calls.map(c=>(c.ok?"✓ ":"× ")+c.name+" · "+c.ms+" ms")
+      ].join("\n"));
       session.appendMessages(messages, claim?.turnId);
       if (cursor) session.setExecution(engineId, cursor, cwd);
       // 引擎自行断开也会报 interrupted，只有用户主动停止才按取消处理。

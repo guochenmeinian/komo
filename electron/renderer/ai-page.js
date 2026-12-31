@@ -231,7 +231,7 @@ export function createAiPage(kit) {
         Object.assign(f,{preset:"",baseUrl:values.LLM_BASE_URL,apiKey:values.LLM_API_KEY,model,models:null,test:null});
         render();
       };
-      box.append(field("从 .env 粘贴 · 默认 Pi 接口",paste),
+      box.append(field("从 .env 粘贴 · 默认 Komo 接口",paste),
         el("p","s-note","只导入接口、模型和密钥。检查地址后再保存，不修改原文件。"));
     }
     const bind = (name, placeholder, type) => { const i = textInput(f[name], placeholder, type); i.oninput = () => { f[name] = i.value; f.test = null; }; return i; };

@@ -9,6 +9,7 @@ import { readForPreview } from "../src/surfaces/files.js";
 import { compareCells, inRoot, md, parseCsv, shown, ticks } from "../web/render.js";
 // @ts-expect-error 同上
 import { producedFiles, toolLabel } from "../web/activity.js";
+import { toolGroups } from "../src/tools/catalog.js";
 
 test("表格：对齐、转义的竖线、没写满的行", () => {
   const html = md("| 项目 | 金额 |\n|---|---:|\n| a\\|b | 12 |\n| 只有一格 |\n\n后面");
@@ -95,4 +96,13 @@ test("二进制文件不当文字显示", () => {
   const root = mkdtempSync(join(tmpdir(), "komo-bin-"));
   writeFileSync(join(root, "a.pdf"), Buffer.from([37, 80, 68, 70, 0, 1]));
   assert.throws(() => readForPreview(root, "a.pdf"), /不能在这里预览/);
+});
+
+test("操作记录里每个工具都有中文说明，读教材写明做了什么", () => {
+  const names = toolGroups.flatMap(g => g.names.split(" "));
+  assert.deepEqual(names.filter(n => toolLabel(n, {}) === n), []);
+  const book = "Linear Expressions.pdf";
+  assert.equal(toolLabel("document_read", { action:"outline", book }), "看目录 《Linear Expressions》");
+  assert.equal(toolLabel("document_read", { action:"search_library", query:"小调" }), "搜索笔记和教材 “小调”");
+  assert.equal(toolLabel("document_read", { action:"view", book, page:5 }), "看《Linear Expressions》 第 5 页");
 });

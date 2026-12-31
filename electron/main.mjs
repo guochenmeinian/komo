@@ -84,7 +84,7 @@ function wireRuntime() {
     shownId = snapshot.session.id;
     publish({ snapshot });
   }
-  const { fileLocation, openFolder, ...actions } = runtime.actions;
+  const { fileLocation, openFolder, importBooks, ...actions } = runtime.actions;
   const handlers = {
     ...actions,
     async saveNote(title, text) {
@@ -158,10 +158,15 @@ function wireRuntime() {
       try { await shell.openExternal(url); }
       catch { throw Error("未能打开 iReal Pro，请确认已在本机安装。"); }
     },
+    async chooseBooks() {
+      const picked=await dialog.showOpenDialog(win,{title:"添加到 Komo 笔记",message:"复制到本机的笔记文件夹，允许助手按需检索并向当前模型提供相关页面。",properties:["openFile","multiSelections"],filters:[{name:"PDF",extensions:["pdf"]}]});
+      if (!picked.canceled) importBooks(picked.filePaths);
+      return !picked.canceled;
+    },
     async chooseStudy(chartsOnly = false) {
       const choice = await dialog.showOpenDialog(win, {
-        title: chartsOnly ? "打开 iReal Pro 导出的 MusicXML" : "打开曲谱、教材或视频", properties: ["openFile", "multiSelections"],
-        filters: chartsOnly ? [{ name: "MusicXML", extensions: ["musicxml", "xml"] }] : [{ name: "音乐资料", extensions: [...runtime.videoExtensions, "pdf", "txt", "tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "xml", "mxl"] }],
+        title: chartsOnly ? "打开 iReal Pro 导出的 MusicXML" : "打开曲谱、教材、录音或视频", properties: ["openFile", "multiSelections"],
+        filters: chartsOnly ? [{ name: "MusicXML", extensions: ["musicxml", "xml"] }] : [{ name: "音乐资料", extensions: [...runtime.mediaExtensions, "pdf", "txt", "tab", "gp", "gp3", "gp4", "gp5", "gp6", "gp7", "gp8", "gpx", "musicxml", "xml", "mxl"] }],
       });
       return choice.canceled ? [] : choice.filePaths;
     },
@@ -171,7 +176,7 @@ function wireRuntime() {
       return runtime.actions.attach(choice.filePaths, sessionId);
     },
     async chooseVideo(sessionId) {
-      const choice = await dialog.showOpenDialog(win, { title: "选择要扒谱的视频", properties: ["openFile"], filters: [{ name: "视频", extensions: runtime.videoExtensions }] });
+      const choice = await dialog.showOpenDialog(win, { title: "选择录音或视频", properties: ["openFile"], filters: [{ name: "录音或视频", extensions: runtime.mediaExtensions }] });
       return choice.canceled ? { files: [], songs: [] } : runtime.actions.attach(choice.filePaths, sessionId);
     },
     attach: (paths, sessionId) => runtime.actions.attach(paths, sessionId),

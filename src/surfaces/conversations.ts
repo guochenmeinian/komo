@@ -40,6 +40,7 @@ export class Conversations {
     for (const listener of this.listeners) listener({ ...event, sessionId });
   }
 
+  private blank?: Session;
   get selectedId() { return this.selected.id; }
 
   on(listener: (event: ConversationEvent) => void) {
@@ -58,8 +59,11 @@ export class Conversations {
 
   run() { return this.app.run({ merge: true }); }
 
-  newSession() {
-    const session = this.app.createSession();
+  /** reuse：已经有一段还没说过话的对话就回到那段，不再新开 */
+  newSession(reuse = false) {
+    const empty = (s?: Session) => !!s && !s.messageCount && !this.app.turns?.hasPending(s.id);
+    const found = reuse ? [this.selected, this.blank].find(empty) : undefined;
+    const session = this.blank = found ?? this.app.createSession();
     this.app.permissionsFor(session).mode = this.app.permissionsFor(this.selected).mode;
     this.openSession(session.id);
     return session.id;
