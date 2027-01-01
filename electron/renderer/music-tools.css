@@ -176,6 +176,16 @@
 #bandWhere { min-width:7.4em; white-space:nowrap; color:var(--ink-2); font-variant-numeric:tabular-nums; }
 #bandLoop:not([hidden]) { display:flex; align-items:center; gap:4px; padding:4px 9px; border-radius:12px; color:var(--brand); background:color-mix(in srgb,var(--brand) 13%,transparent); font-weight:550; }
 /* 右边两组各自成块：放不下时整组换行，不会单独掉下来一个 */
+#bandInstruments { display:flex; gap:4px; align-items:center; padding:5px 8px; border-radius:8px; background:var(--ink-a6); anchor-name:--instruments }
+#bandInstruments:hover,#bandInstruments:has(+ :popover-open) { background:var(--ink-a10) }
+#instrumentMenu { position:fixed; position-anchor:--instruments; inset:auto; bottom:calc(anchor(top) + 9px); left:clamp(8px,calc(anchor(center) - 180px),100vw - 368px); margin:0; width:min(360px,calc(100vw - 16px)); max-height:calc(100vh - 100px); overflow:auto; padding:15px; border:1px solid var(--edge); border-radius:15px; background:var(--card); color:var(--ink); box-shadow:var(--shadow-pop); font-size:var(--text-ui) }
+#instrumentMenu header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
+#resetInstruments { color:var(--brand); font-size:var(--text-small) }
+#instrumentRows { display:grid; gap:10px }
+#instrumentRows > div { display:grid; grid-template-columns:3em minmax(85px,1.15fr) minmax(60px,1fr) 3em; gap:8px; align-items:center }
+#band #instrumentRows select { width:100%; height:31px; field-sizing:fixed }
+#instrumentRows input { width:100%; min-width:0; accent-color:var(--brand) }
+#instrumentRows output { color:var(--ink-2); font-variant-numeric:tabular-nums; text-align:right; font-size:var(--text-small) }
 #bandMix { display:flex; gap:2px; margin-left:auto; } #bandSet { display:flex; gap:6px; min-width:0; max-width:100%; } #bandSet .tempo { flex:none; }
 #bandMix button { padding:4px 7px; border-radius:8px; color:var(--ink-3); text-decoration:line-through; }
 #bandMix button[aria-pressed=true] { color:var(--ink); background:var(--ink-a6); text-decoration:none; }

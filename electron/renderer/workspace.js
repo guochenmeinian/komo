@@ -144,7 +144,35 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, strip, mount,
     await opening;
     if (page && active?.path===book.path) reader.locate(page+",0,0");
   } });
+  async function lookupTab({action,query,book}) {
+    const where=session;
+    const folder=await ask("folder");
+    if (session!==where) throw Error("会话已切换");
+    const candidates=new Map();
+    for (const relative of folder.docs) {
+      const path=folder.root+"/"+relative;
+      candidates.set(path,{path,name:relative.split(/[\\/]/).at(-1),label:relative});
+    }
+    for (const file of docs) if (!candidates.has(file.path)) {
+      candidates.set(file.path,{...file,label:file.name});
+    }
+    const normalize=s=>s.normalize("NFKC").toLowerCase().replace(/[\s._-]/g,"");
+    const title=normalize(query?.trim() || "");
+    if (!title) throw Error("请提供曲名");
+    const matches=[...candidates.values()].filter(f=>/\.(gp[3-8]?|gpx|mxl|musicxml|xml)$/i.test(f.path)
+      && normalize(f.name).includes(title));
+    const labels=matches.map(f=>f.label);
+    if (action==="find_tab") return {matches:labels.slice(0,12),more:matches.length>12 || folder.more};
+    const exact=matches.filter(f=>f.label===book);
+    if (exact.length!==1) throw Error("未找到唯一的同名谱，请在曲谱列表中选择");
+    const file=exact[0];
+    documentTab(file);
+    await opening;
+    if (where!==session || active?.path!==file.path) throw Error("当前谱面已切换");
+    return reader.inspect("score",{detail:"overview"});
+  }
   function inspect(action,args) {
+    if (action==="document" && ["find_tab","open_tab"].includes(args.action)) return lookupTab(args);
     if (action==="document" && (args.action==="list" || args.action==="search_library" || args.book)) return inspectBook(args);
     return reader.inspect(action,args);
   }
@@ -447,13 +475,17 @@ export function createWorkspace({ $, el, icon, ask, toast, drawer, strip, mount,
       if (!path) throw Error("这段对话里没有 Komo 做的和弦谱，先给 title、key 和 sections 新做一份");
     }
     if (!source.title?.trim()) throw Error("缺少曲名");
-    const xml = chartXml(source), { chart, ...result } = readBack(xml);
+    const xml = chartXml(source), { chart, ...result } = await readBack(xml);
     path = await ask("chartSave", where, source.title, xml, path);
     const name = source.title.trim(), again = active?.path === path;
     documentTab({ path, name }, where);
     if (where === session && active?.path === path) {
       if (again) opening = reader.open(active);
       await opening;
+      if (source.tab && session === where && active?.path === path) {
+        const overview = await reader.inspect("score",{detail:"overview"});
+        result.render = overview.render;
+      }
       if (args.bpm || args.style) await reader.inspect("practice", { bpm:args.bpm, style:args.style });
       draw();
     }

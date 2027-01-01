@@ -1,7 +1,7 @@
 import { pdfTask } from "./books.js";
 import { createBacking } from "./backing.js";
 import { inspectPdf, documentPages, IMAGE_LIMIT } from "./study-context.js";
-import { chordSheet, libraryChart } from "./chord-sheet.js";
+import { chordSheet, libraryChart, guitarChart } from "./chord-sheet.js";
 import { engrave } from "./engrave.js";
 const PAGE_BARS = 18;
 // Only the visible page is painted. Keep the page, selection and zoom on the tab.
@@ -98,14 +98,23 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
         staves.forEach((s, i) => tracks.add(new Option(s.track.name || "Track " + (i + 1), String(i))));
         tracks.hidden = staves.length === 1;
         tracks.selectedIndex = Math.min(item.track || 0, staves.length - 1);
+        const harmony=/\.(musicxml|xml)$/i.test(item.path) ? chordSheet(data,true) : undefined;
+        function loadTrack() {
+          staff = staves[tracks.selectedIndex];
+          chart = guitarChart(staff,item.name,harmony);
+          if (chart) {
+            blocks=chart.blocks;
+            backing.open(chart,item);
+          } else blocks=tabBars(staff);
+        }
         tracks.onchange = () => {
+          backing.hush(item.path);
+          backing.close();
           item.track = tracks.selectedIndex;
-          staff = staves[item.track];
-          blocks = tabBars(staff);
+          loadTrack();
           turn(1);
         };
-        staff = staves[tracks.selectedIndex];
-        blocks = tabBars(staff);
+        loadTrack();
       }
       paint();
     } catch (error) { fail(error, version); }
@@ -345,7 +354,14 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
       return backing.arrangement(args);
     }
     if (action==="practice") {
-      if (!chart) throw Error("伴奏需要打开本机 iReal Pro 或带和弦的 MusicXML");
+      if (args.track!==undefined) {
+        if (!tracks.options[args.track-1]) throw Error("请从已有音轨中选择");
+        if (tracks.selectedIndex!==args.track-1) {
+          tracks.selectedIndex=args.track-1;
+          tracks.onchange();
+        }
+      }
+      if (!chart) throw Error(staff ? "此音轨仅支持读谱，请选择标准调弦的六弦吉他音轨" : "请先打开和弦谱或吉他谱");
       return backing.prepare(args);
     }
     if (action==="write") {
@@ -356,7 +372,18 @@ export function createReader({ $, el, ask, changed, focusChat, send, now, back }
     const source=item.name;
     if (!Number.isInteger(page) || page<1) throw Error("无效页码");
     if (blocks) {
-      if (chart && args.detail==="overview") return {source,file:item.path?.split(/[\\/]/).at(-1),...backing.about(),totalBars:blocks.length};
+      const trackInfo=staff ? {tracks:[...tracks.options].map(o=>o.text),track:tracks.selectedIndex+1,kind:chart?"tab":"notation"} : {};
+      if (staff && !chart && args.detail==="overview") return {source,...trackInfo,totalBars:blocks.length};
+      if (chart && args.detail==="overview") {
+        const tabVisible = !$("chartTab").hidden;
+        const render = {
+          view:tabVisible ? "tab" : "chart",
+          chartBars:paper.querySelectorAll(".lead-bar").length,
+          ...(tabVisible && {tabLines:$("chartNotes").querySelectorAll("svg.line").length,
+            renderedNotes:$("chartNotes").querySelectorAll("[data-note]").length})
+        };
+        return {source,...trackInfo,render,file:item.path?.split(/[\\/]/).at(-1),...backing.about(),totalBars:blocks.length};
+      }
       const size=PAGE_BARS;
       const first=from ?? (args.page ? undefined : item.bar) ?? (page-1)*size+1;
       const last=to ?? (chart && !from && item.to ? Math.min(item.to,first+15) : Math.min(first+15,blocks.length));

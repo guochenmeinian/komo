@@ -36,11 +36,11 @@ function run(command: string, args: string[], o: { signal?: AbortSignal; onBytes
   });
 }
 
-interface Probe { duration: number; audio?: string; video?: string }
-async function probe(file: string): Promise<Probe> {
-  const info = JSON.parse(await run("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic", "-of", "json", file]));
+interface Probe { format?:string; duration: number; audio?: string; video?: string }
+export async function probe(file: string, signal?:AbortSignal, downloaded=false): Promise<Probe> {
+  const info = JSON.parse(await run("ffprobe", ["-v", "error", ...(downloaded ? ["-protocol_whitelist","file","-format_whitelist","mov,matroska,avi"] : []), "-show_entries", "format=format_name,duration:stream=codec_type,codec_name:stream_disposition=attached_pic", "-of", "json", file],{signal}));
   const find = (type: string) => info.streams?.find((s: any) => s.codec_type === type && !s.disposition?.attached_pic)?.codec_name;
-  return { duration: Number(info.format?.duration) || 0, audio: find("audio"), video: find("video") };
+  return { format:info.format?.format_name, duration: Number(info.format?.duration) || 0, audio: find("audio"), video: find("video") };
 }
 
 function check(p: Probe, audioOnly = false) {

@@ -82,14 +82,15 @@ const fresh = () => ({ cells:[], span:0, pad:0, gap:0, texts:[], left:"single", 
 
 const madeStyle = doc => { try { return JSON.parse(text(doc,'miscellaneous-field[name="komo-chart"]')).style || ""; } catch { return ""; } };
 
-export function chordSheet(data) {
+export function chordSheet(data, includeTab = false) {
   const raw = new TextDecoder().decode(data);
-  if (!raw.includes("harmony")) return;
+  if (!raw.includes("harmony") && !includeTab) return;
   if (/<!ENTITY/i.test(raw)) throw Error("不支持自定义 XML 实体");
   const doc = new DOMParser().parseFromString(raw, "application/xml");
   if (doc.querySelector("parsererror")) throw Error("无法解析 MusicXML");
-  if (doc.documentElement.localName !== "score-partwise" || doc.querySelector("staff-tuning, technical string")) return;
-  const part = [...doc.querySelectorAll("part")].find(p => p.querySelector("harmony"));
+  if (doc.documentElement.localName !== "score-partwise" || (!includeTab && doc.querySelector("staff-tuning, technical string"))) return;
+  const part = [...doc.querySelectorAll("part")].find(p => p.querySelector("harmony"))
+    ?? (includeTab && doc.querySelector('miscellaneous-field[name="komo-chart"]') ? doc.querySelector("part") : null);
   if (!part) return;
   let divisions = 1, meter = [4,4], column = 0;
   const blocks = [...part.querySelectorAll("measure")].map(m => {
@@ -133,6 +134,49 @@ export function chordSheet(data) {
   const key = fifths && ["C","G","D","A","E","B","F#","C#","Ab","Eb","Bb","F"][(Number(fifths) + (minor ? 3 : 0) + 24) % 12] + (minor ? "m" : "");
   if (blocks.length) return finish({ title:text(doc,"work-title") || text(doc,"movement-title"), composer:text(doc,'creator[type="composer"]'), style:madeStyle(doc),
     key:key || "C", tempo:Number(part.querySelector("sound[tempo]")?.getAttribute("tempo")) || 0, blocks });
+}
+
+// The backing editor uses six strings, standard tuning and zero-based beats.
+export function guitarChart(staff, title, harmony) {
+  const score=staff.track.score;
+  if (staff.capo || staff.tuning.join(",")!=="64,59,55,50,45,40" || !staff.bars.length) return;
+  const written={}, blocks=[];
+  let previous="", hasNotes=false;
+  for (const bar of staff.bars) {
+    const m=bar.masterBar, meter=[m.timeSignatureNumerator,m.timeSignatureDenominator];
+    const beats=beatsOf(meter), unit=compound(meter)?1440:960;
+    if (!Number.isInteger(beats) || beats<1 || beats>16) return;
+    const b=fresh(), notes=[], seen=new Set();
+    b.span=4;
+    if (previous!==meter.join("/")) b.meter=meter;
+    previous=meter.join("/");
+    if (m.isRepeatStart) b.left="repeat";
+    if (m.isRepeatEnd) { b.right="repeat"; b.times=m.repeatCount; }
+    b.section=m.section?.text || m.section?.marker || undefined;
+    for (const voice of bar.voices) for (const event of voice.beats) {
+      const beat=event.playbackStart/unit;
+      if (beat<0 || beat>=beats) { if(event.notes.length) return; continue; }
+      const name=event.hasChord && event.chord?.name;
+      if (name && !b.cells.some(c=>c.beat===beat)) b.cells.push({beat,slot:beat*4/beats,name:plainName(name)});
+      for (const n of event.notes) {
+        const string=7-n.string, fret=n.fret, key=string+"/"+beat;
+        if (string<1 || string>6 || fret<0 || fret>22 || seen.has(key)) return;
+        seen.add(key);
+        notes.push({string,fret,beat,length:Math.min(event.playbackDuration/unit,beats-beat),
+          ...(n.isDead && {tech:["dead"]})});
+        hasNotes=true;
+      }
+    }
+    b.cells.sort((a,b)=>a.beat-b.beat);
+    blocks.push(b);
+    written[blocks.length]={key:0,notes:notes.sort((a,b)=>a.beat-b.beat || a.string-b.string)};
+  }
+  if (!hasNotes) return;
+  const key=["C","G","D","A","E","B","F#","C#","Ab","Eb","Bb","F"][((staff.bars[0].keySignature || 0)+12)%12];
+  const source=harmony?.blocks.length===blocks.length && harmony.blocks.every((b,i)=>b.beats===beatsOf([staff.bars[i].masterBar.timeSignatureNumerator,staff.bars[i].masterBar.timeSignatureDenominator]))
+    ? harmony : finish({key,blocks});
+  return {...source,title:score.title || source.title || title,composer:score.artist || source.composer,
+    tempo:source.tempo || score.tempo, written,track:staff.track.name};
 }
 
 // iReal Pro native chart notation. Keep written bar order; do not expand repeats.

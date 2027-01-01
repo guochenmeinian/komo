@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { Analysis } from "../src/music/audio.js";
 import type { Ask, AskOptions } from "../src/music/codex.js";
@@ -272,6 +272,8 @@ test("找不到曲目只查一次，重开续接、缩小范围、保存和验�
   const dir=mkdtempSync(join(tmpdir(),"komo-backing-"));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   let tasks=new BackingTasks(dir,studio);
+  writeFileSync(join(dir,"legacy.json"),JSON.stringify({id:"old",title:"练习",phase:"waiting",source:"此前选择过",waitingFor:"请上传"}));
+  assert.match(tasks.current("legacy")!.waitingFor!,/先问/);
   const events:string[]=[];
   let file="other.musicxml";
   const connect=()=>{
@@ -291,17 +293,46 @@ test("找不到曲目只查一次，重开续接、缩小范围、保存和验�
   const run=async (name:string,args:Record<string,unknown>)=>JSON.parse(String(await tools.find(t=>t.name===name)!.run(args,{now:()=>new Date()})));
   const start=()=>run("backing_task",{action:"start",title:"练习"});
   const {task}=await start();
-  assert.equal(task.phase,"working");
-  assert.equal(task.waitingFor,undefined);
-  await run("backing_task",{action:"wait",id:task.id,waitingFor:"请提供素材"});
+  assert.equal(task.phase,"waiting");
+  assert.match(task.waitingFor,/先问/);
+  assert.deepEqual(events,[]);
+  const choose=(origin:string)=>run("backing_task",{action:"choose",id:task.id,origin});
+  await assert.rejects(run("backing_task",{action:"wait",id:task.id,waitingFor:"请上传"}),/先问/);
+  await choose("local");
+  assert.deepEqual(events,["library"]);
+  await choose("web");
+  const proposed={action:"propose",id:task.id,videoUrl:"https://youtu.be/abcdefghijk"};
+  await assert.rejects(run("backing_task",{...proposed,videoUrl:"https://example.org"}),/视频链接/);
+  await run("backing_task",proposed);
   assert.equal(tasks.current("session")?.phase,"waiting");
   tasks=new BackingTasks(dir,studio);
   tools=connect();
   assert.equal(tasks.current("other"),undefined);
   assert.equal((await start()).task.id,task.id);
   assert.deepEqual(events,["library"]);
+  assert.equal(tasks.current("session")?.candidate?.confirmed,false);
+  await assert.rejects(run("backing_task",{action:"confirm",id:task.id,videoUrl:"https://youtu.be/zzzzzzzzzzz"}),/候选链接/);
+  await assert.rejects(run("chart_create",{taskId:task.id}),/链接/);
+  const confirmed=await run("backing_task",{...proposed,action:"confirm"});
+  assert.deepEqual(confirmed.candidate,{access:"reference",url:"https://www.youtube.com/watch?v=abcdefghijk",confirmed:true});
+  assert.equal(confirmed.phase,"waiting");
+  await assert.rejects(run("backing_task",{action:"acquired",id:task.id,source:"test.mp4"}),/参考链接/);
+  const item={id:task.id,url:"https://library.example.org/files/123",access:"library"};
+  await run("backing_task",{...item,action:"propose"});
+  await assert.rejects(run("backing_task",{...proposed,action:"confirm"}),/候选链接/);
+  assert.throws(()=>tasks.requireDownload("session",task.id,item.url),/先确认/);
+  assert.equal((await run("backing_task",{...item,action:"confirm"})).phase,"working");
+  assert.equal(tasks.requireDownload("session",task.id,item.url).id,task.id);
+  assert.throws(()=>tasks.downloaded("session",task.id,item.url+"4",source),/先确认/);
+  await assert.rejects(run("chart_create",{taskId:task.id}),/可读文件/);
+  await assert.rejects(run("backing_task",{action:"acquired",id:task.id,source:item.url}),/文件名/);
+  assert.deepEqual(events,["library"]);
   const song=studio.add({path:source.replace("mp4","m4a")},"session");
   await studio.settled(song);
+  tasks.downloaded("session",task.id,item.url,source);
+  assert.equal(tasks.requireReady("session",task.id).acquired,source);
+  await run("backing_task",{action:"acquired",id:task.id,source:song});
+  assert.equal(tasks.requireReady("session",task.id).acquired,song);
   const update={action:"update",id:task.id,source:song,goal:"只做第 2 到 3 小节"};
   await run("backing_task",update);
   assert.equal(tasks.current("session")!.goal,update.goal);
@@ -313,4 +344,23 @@ test("找不到曲目只查一次，重开续接、缩小范围、保存和验�
   assert.equal((await finish()).phase,"done");
   assert.equal(tasks.current("session"),undefined);
   await assert.rejects(run("backing_task",update),/当前任务/);
+});
+
+test("内置音乐技能引用的工具在桌面曲库和谱面工具中均可找到", async t => {
+  const { BackingTasks } = await import("../src/music/backing-task.js");
+  const { musicDesk } = await import("../src/music/desk.js");
+  const { Skills } = await import("../src/memory/skills.js");
+  const { REPO } = await import("../src/shared/paths.js");
+  const { studio, source } = setup(t, () => ({}));
+  const sessionId = () => "s";
+  const desk = musicDesk(new BackingTasks(join(dirname(source), "tasks"), studio));
+  const { videoFetch } = await import("../src/music/video-fetch.js");
+  const tools = [...desk.tools(sessionId), ...songTools({ studio, sessionId }), videoFetch(new BackingTasks(dirname(source),studio),sessionId,()=>dirname(source))];
+  const names = new Set(tools.map(tool => tool.name));
+  for (const skill of new Skills(join(REPO, "skills")).list()) {
+    const references = /\b(?:(?:score|chart|practice|ireal|song|document)_\w+|backing_task|video_fetch|arrangement)\b/g;
+    for (const [name] of skill.body.matchAll(references)) {
+      assert.ok(names.has(name), skill.name + " 引用了未注册的 " + name);
+    }
+  }
 });

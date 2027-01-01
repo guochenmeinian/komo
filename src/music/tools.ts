@@ -67,7 +67,7 @@ export function songTools({ studio, sessionId }: { studio: Studio; sessionId: ()
   return [
     defineTool({
       name: "song_search", risk: "read",
-      description: "Find a YouTube video to transcribe when the user names a song, player or version without giving a link. It searches several ways and puts the videos that suit transcription first; labels in brackets say what each title promises.",
+      description: "Search YouTube video metadata by song, player or version, including chord tutorials when a score catalog only has links or the wrong part. Does not import or download videos. It searches several ways and puts the videos that suit transcription first; labels in brackets say what each title promises.",
       parameters: Type.Object({
         song: Type.Optional(Type.String({ description: "Song title only" })),
         artist: Type.Optional(Type.String({ description: "Player or band only" })),

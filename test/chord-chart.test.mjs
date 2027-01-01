@@ -4,7 +4,7 @@ import { degreeName, libraryChart, moveKey, moveName, route } from "../electron/
 import { fretLayers, SCALES, toneMap } from "../electron/renderer/fretboard.js";
 import { chordTones, degree, interval, parseChord, shapes, TUNING } from "../electron/renderer/chords.js";
 import { chordParts, layout } from "../electron/renderer/chart-view.js";
-import { arrange, chordTab, STYLES, strike, styleOf } from "../electron/renderer/band.js";
+import { arrange, chordTab, STYLES, strike, styleOf, programs, instruments } from "../electron/renderer/band.js";
 import { checkBar, explain, readFrets, writeFrets } from "../electron/renderer/backing.js";
 
 const chart = text => libraryChart({ title:"测试", chart:text });
@@ -233,4 +233,42 @@ test("指板音阶：可指定种类，可跟随和弦根音", () => {
     const key = fretLayers("C", "", false, { scale:Object.keys(SCALES).find(k => SCALES[k][0] === name) }), steps = Array.from({ length:12 }, (_, i) => key.dot(60 + i)?.label).filter(Boolean);
     assert.deepEqual(steps, degrees.split(" "), name);
   }
+});
+
+test("乐器选择独立于风格和 TAB，默认保留原来的配器",async()=>{
+  assert.deepEqual(programs("swing"),{comp:0,layer:undefined,bass:32,drums:0});
+  assert.equal(programs("swing",{},true).comp,26);
+  assert.deepEqual(programs("rock",{comp:"nylon",layer:"pad",bass:"electric",drums:"brush"},true),
+    {comp:24,layer:89,bass:33,drums:40});
+  const {readBank}=await import("../electron/renderer/synth.js");
+  const {readFileSync}=await import("node:fs");
+  const bytes=readFileSync(new URL("../node_modules/@coderline/alphatab/dist/soundfont/sonivox.sf2",import.meta.url));
+  const bank=readBank(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));
+  for(const [part,choices] of Object.entries(instruments)) for(const [label,id] of Object.values(choices)) {
+    if(id===undefined) continue;
+    const notes=part==="drums"?[36,38,42,51]:part==="bass"?[32,48]:[48,64,76];
+    for(const pitch of notes) assert.ok(bank(part==="drums"?128:0,id).some(r=>r.lo<=pitch && pitch<=r.hi),label+" "+pitch);
+  }
+});
+
+test("混合谱保留输入，算法分配声部，续写按书面小节检查", async () => {
+  const {chartXml,chartSource,revise}=await import("../electron/renderer/chart-make.js");
+  const base={bar:1,beat:1,length:1,string:1,fret:0};
+  const source={title:"A & B",key:"C",sections:[{name:"A",bars:["1:C 2.5:G"]}],
+    tab:[base,{...base,string:2,fret:1},{...base,string:5,length:4,fret:3}]};
+  const xml=chartXml(source);
+  assert.match(xml,/<offset>36<\/offset>/);
+  assert.match(xml,/<backup><duration>96<\/duration>/);
+  assert.match(xml,/<chord\/>/);
+  const old=chartSource(new TextEncoder().encode(xml));
+  assert.deepEqual(old.tab,source.tab);
+  const fixed=revise(old,{fix:[{bar:1,chords:"C"}]});
+  assert.deepEqual(fixed.tab,source.tab);
+  const more={append:true,sections:[{name:"B",bars:["-"]}],tab:[{...base,bar:2}]};
+  assert.equal(revise(fixed,more).tab.length,4);
+  assert.throws(()=>revise(fixed,{...more,tab:[base]}),/之后/);
+  for (const [change,message] of [
+    [{bar:2},/越界/],[{string:0},/弦号/],[{fret:23},/品位/],[{length:0},/时值/],
+    [{beat:4.5},/超出/],[{beat:1.04},/对齐/],[{beat:1.5},/重叠/]
+  ]) assert.throws(()=>chartXml({...source,tab:[base,{...base,...change}]}),message);
 });

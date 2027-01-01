@@ -68,7 +68,7 @@ export interface AppOptions {
   /** 新会话的工作目录（对应 OpenMausBot bot 的 working folder）；null 表示每个会话用自己的目录；不给就是 root */
   workspace?: string | null;
   /** 扒谱（桌面）：给每个引擎的工具，每轮告诉模型的「现在开着哪首歌」，以及用户插话时通知一声，别让等扒谱的工具挡着 */
-  music?: { task?: (sessionId:string) => Record<string,unknown> | undefined; tools: (sessionId: () => string) => ToolDef[]; open: (sessionId: string) => string | Record<string, unknown> | undefined; heard?: (sessionId: string) => void };
+  music?: { task?: (sessionId:string) => Record<string,unknown> | undefined; tools: (sessionId: () => string, cwd: () => string) => ToolDef[]; open: (sessionId: string) => string | Record<string, unknown> | undefined; heard?: (sessionId: string) => void };
   /** 测试用：额外给 Pi 的工具 */
   piTools?: ToolDef[];
   hindsight?: Hindsight;
@@ -211,7 +211,7 @@ export class App {
       }),
       ...(this.brief ? [briefTool(this.brief)] : []),
       ...(this.extract ? [memoryTool(() => this.hindsight, () => this.emit({ type: "state" }))] : []),
-      ...(this.music?.tools(() => this.session.id) ?? []),
+      ...(this.music?.tools(() => this.session.id, () => this.workspaceOf(this.session)) ?? []),
     ];
     this.setTools(o.extraTools ?? []);
   }

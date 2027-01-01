@@ -19,6 +19,20 @@ export const STYLES = {
   reggae: { name:"雷鬼", bpm:76,  bass:33, comp:27, strum:[.5,1.5,2.5,3.5] },
   waltz:  { name:"华尔兹", bpm:120, bass:32, comp:0, strum:[0,1,2], swing:true },
 };
+const harmony = {piano:["钢琴",0],epiano:["电钢琴",4],organ:["风琴",16],nylon:["尼龙吉他",24],steel:["钢弦吉他",25],jazz:["爵士吉他",26],clean:["清音电吉他",27],strings:["弦乐",48],pad:["柔和合成器",89]};
+export const instruments = {
+  comp:{auto:["跟随风格"],...harmony},
+  layer:{off:["关闭"],...harmony},
+  bass:{auto:["跟随风格"],upright:["低音提琴",32],electric:["电贝斯",33],pick:["拨片贝斯",34],fretless:["无品贝斯",35],synth:["合成贝斯",38]},
+  drums:{auto:["标准鼓",0],room:["房间鼓",8],jazz:["爵士鼓",32],brush:["鼓刷",40]}
+};
+export function programs(style, choices={}, guitar=false) {
+  const gt=style==="bossa" ? 24 : ["swing","waltz"].includes(style) ? 26 : ["folk","ballad"].includes(style) ? 25 : 27;
+  return {comp:instruments.comp[choices.comp]?.[1] ?? (guitar ? gt : STYLES[style].comp),
+    layer:instruments.layer[choices.layer]?.[1],
+    bass:instruments.bass[choices.bass]?.[1] ?? STYLES[style].bass,
+    drums:instruments.drums[choices.drums]?.[1] ?? 0};
+}
 // 各声部的音量，按离线渲染量出来的响度配平；刷得短的和轻的鼓要补一点
 const QUIET = { swing:1.9, waltz:1.7, folk:1.5, ballad:1.4, bossa:1.3, latin:1.2 }, SHORT = { funk:2.1, disco:1.8, reggae:2.3, shuffle:1.6, rock:1.5 };
 export const levels = style => ({ drums:1.05 * (QUIET[style] ?? 1), bass:.42, comp:.42 * (SHORT[style] ?? 1), guitar:.62 });

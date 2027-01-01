@@ -53,8 +53,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 monospace}input{bo
 toolGroups.map(g=>group(g.title+(g.lazy?' / 按需':' / 直接'), all.filter(t=>groupOf(t)===g))).join('')+
 group('工具桥 / 直接',listed.filter(t=>!all.includes(t)))+
 '</main><h2>Prompt 原文</h2>'+systemParts(opts).filter(p=>p.text).map(p=>detail(p.label,p.text)).join('')+
-detail('引用资料附加规则',studyGuidance)+detail('动态上下文示例',turnContext({now:new Date(),timeZone:'Asia/Shanghai',notes:'/example/Notes',skills:'- score-to-chart',open:'open song: [example]',recalled:'Hindsight: [example]'}))+
-detail('技能示例 · score-to-chart',fs.readFileSync('skills/score-to-chart/SKILL.md','utf8'))+
+detail('引用资料附加规则',studyGuidance)+detail('动态上下文示例',turnContext({now:new Date(),timeZone:'Asia/Shanghai',notes:'/example/Notes',skills:'- score',open:'open song: [example]',recalled:'Hindsight: [example]'}))+
+detail('技能示例 · score',fs.readFileSync('skills/score/SKILL.md','utf8'))+
 `<script>document.querySelector('input').oninput=e=>{const q=e.target.value.trim().toLowerCase();for(const s of document.querySelectorAll('section')){for(const d of s.querySelectorAll('details'))d.hidden=!(s.firstChild.textContent+d.textContent).toLowerCase().includes(q);s.hidden=!s.querySelector('details:not([hidden])')}}</script></html>`;
 fs.mkdirSync('output',{recursive:true});
 fs.writeFileSync('output/komo-workflow.html',html);

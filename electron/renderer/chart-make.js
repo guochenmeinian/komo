@@ -1,5 +1,6 @@
 // 对话读 PDF、照片后交来的和弦，变成一份能打开、能伴奏的 MusicXML。级数换算和校对都在这里，不靠模型。
-import { chordSheet, moveKey, moveName, plainName, usesFlats, beatsOf } from "./chord-sheet.js";
+import { guitarStaff, tabMeasures } from "./tab-xml.js";
+import { guitarChart, chordSheet, moveKey, moveName, plainName, usesFlats, beatsOf } from "./chord-sheet.js";
 import { ascii, parseChord } from "./chords.js";
 
 const STEPS = [0,2,4,5,7,9,11], FIFTHS = ["C","G","D","A","E","B","F#","C#"], FLATS = ["C","F","Bb","Eb","Ab","Db","Gb"];
@@ -82,7 +83,9 @@ export function chartXml(source) {
     last = bar.last;
     return { ...b, ...bar, unit:24 * (4 * now[0] / now[1]) / bar.beats };
   });
-  if (!bars.some(b => b.chords.length)) throw Error("没有读到和弦");
+  const tab = source.tab === undefined ? null : tabMeasures(source.tab, bars);
+  if (source.bpm && !Number.isFinite(source.bpm)) throw Error("速度应为数字");
+  if (!tab && !bars.some(b => b.chords.length)) throw Error("没有读到和弦");
   if (bars[0].again) throw Error("第 1 小节前面没有可重复的小节");
   const minor = key.endsWith("m"), major = minor ? moveKey(key.slice(0, -1), 3) : key;
   const fifths = FIFTHS.includes(major) ? FIFTHS.indexOf(major) : -FLATS.indexOf(major);
@@ -91,19 +94,27 @@ export function chartXml(source) {
   const measures = bars.map((b, i) => {
     const out = [];
     if (b.left || b.ending) out.push(`<barline location="left">${b.ending ? `<ending number="${b.ending}" type="start"/>` : ""}${b.left ? '<repeat direction="forward"/>' : ""}</barline>`);
-    if (!i) out.push(`<attributes><divisions>24</divisions><key><fifths>${fifths}</fifths><mode>${minor ? "minor" : "major"}</mode></key>${time(b.meter ?? meter)}</attributes>`);
+    if (!i) out.push(`<attributes><divisions>24</divisions><key><fifths>${fifths}</fifths><mode>${minor ? "minor" : "major"}</mode></key>${time(b.meter ?? meter)}${tab ? guitarStaff : ""}</attributes>`);
     else if (b.meter) out.push(`<attributes>${time(b.meter)}</attributes>`);
     if (b.again) out.push('<attributes><measure-style><measure-repeat type="start">1</measure-repeat></measure-style></attributes>');
     if (b.section) out.push(direction(`<rehearsal>${esc(b.section)}</rehearsal>`));
     if (!i && source.bpm) out.push(`<direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${source.bpm}</per-minute></metronome></direction-type><sound tempo="${source.bpm}"/></direction>`);
     if (b.segno) out.push(direction("<segno/>"));
     if (b.coda === "before") out.push(direction("<coda/>"));
-    const starts = [...new Set([0, ...b.chords.map(c => c.beat)])];
-    starts.forEach((at, k) => {
-      const chord = b.chords.find(c => c.beat === at);
-      if (chord) out.push(harmony(chord.name));
-      out.push(`<note><rest/><duration>${Math.round((starts[k+1] ?? b.beats) * b.unit) - Math.round(at * b.unit)}</duration></note>`);
-    });
+    if (tab) {
+      for (const chord of b.chords) {
+        const offset = Math.round(chord.beat * b.unit);
+        out.push(harmony(chord.name).replace("</harmony>", `<offset>${offset}</offset></harmony>`));
+      }
+      out.push(tab[i]);
+    } else {
+      const starts = [...new Set([0, ...b.chords.map(c => c.beat)])];
+      starts.forEach((at, k) => {
+        const chord = b.chords.find(c => c.beat === at);
+        if (chord) out.push(harmony(chord.name));
+        out.push(`<note><rest/><duration>${Math.round((starts[k+1] ?? b.beats) * b.unit) - Math.round(at * b.unit)}</duration></note>`);
+      });
+    }
     if (b.coda === "after") out.push(direction("<coda/>"));
     for (const w of b.words) out.push(direction(`<words>${esc(w)}</words>`));
     const style = b.right || i === bars.length - 1 ? "light-heavy" : bars[i+1].section ? "light-light" : "";
@@ -112,7 +123,7 @@ export function chartXml(source) {
   });
   const { title, composer, style, bpm, sections } = source;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<score-partwise version="4.0"><work><work-title>${esc(title)}</work-title></work><identification>${composer ? `<creator type="composer">${esc(composer)}</creator>` : ""}<miscellaneous><miscellaneous-field name="${FIELD}">${esc(JSON.stringify({ title, composer, key, meter:meter.join("/"), bpm, style, sections }))}</miscellaneous-field></miscellaneous></identification><part-list><score-part id="P1"><part-name>Chords</part-name></score-part></part-list><part id="P1">
+<score-partwise version="4.0"><work><work-title>${esc(title)}</work-title></work><identification>${composer ? `<creator type="composer">${esc(composer)}</creator>` : ""}<miscellaneous><miscellaneous-field name="${FIELD}">${esc(JSON.stringify({ title, composer, key, meter:meter.join("/"), bpm, style, sections, tab:source.tab }))}</miscellaneous-field></miscellaneous></identification><part-list><score-part id="P1"><part-name>${tab ? "Guitar" : "Chords"}</part-name></score-part></part-list><part id="P1">
 ${measures.join("\n")}
 </part></score-partwise>
 `;
@@ -128,6 +139,11 @@ export function chartSource(data) {
 /** 新谱直接用；fix 改几小节，append 把下一批页接在后面 */
 export function revise(old, { fix, append, sections, ...change }) {
   const next = structuredClone({ ...old, ...Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)) });
+  if (change.tab) {
+    const count = old.sections.reduce((n,s)=>n+s.bars.length,0);
+    if (!append || !old.tab || change.tab.some(n=>n.bar<=count)) throw Error("续写 TAB 只接受原 TAB 之后的新小节");
+    next.tab = [...old.tab,...change.tab];
+  }
   if (append) next.sections = [...old.sections, ...(sections || [])];
   else if (sections) next.sections = sections;
   for (const { bar, chords } of fix || []) {
@@ -140,11 +156,28 @@ export function revise(old, { fix, append, sections, ...change }) {
 }
 
 /** 给模型核对用：每段一行，写的是播放时真正用的和弦 */
-export function readBack(xml) {
-  const chart = chordSheet(new TextEncoder().encode(xml)), lines = [];
+export async function readBack(xml) {
+  const data = new TextEncoder().encode(xml), lines = [];
+  const tab = chartSource(data)?.tab;
+  let chart = chordSheet(data, !!tab);
+  if (tab) {
+    const api = await import("./alphaTab.mjs");
+    const score = api.importer.ScoreLoader.loadScoreFromBytes(data);
+    const staff = score.tracks[0]?.staves[0];
+    const parsed = staff && guitarChart(staff, score.title, chart);
+    if (!parsed || parsed.blocks !== chart?.blocks) throw Error("TAB 与和弦视图的小节或拍号不一致");
+    const expected = chart.blocks.map(()=>[]);
+    const key = (beat,n) => [beat.toFixed(6),n.string,n.fret,n.length.toFixed(6)].join("/");
+    for (const n of tab) expected[n.bar-1].push(key(n.beat,n));
+    expected.forEach((notes,i)=>{
+      const actual = parsed.written[i+1].notes.map(n=>key(n.beat+1,n));
+      if (actual.sort().join() !== notes.sort().join()) throw Error(`第 ${i+1} 小节 TAB 回读时弦品、拍位或时值发生变化，未保存`);
+    });
+    chart = parsed;
+  }
   chart.blocks.forEach((b, i) => {
     if (b.section || !i) lines.push((b.section || "开头") + "（第 " + (i + 1) + " 小节起）");
     lines[lines.length-1] += (i && !b.section ? " | " : " ") + b.symbols + (b.cells.some(c => c.beat % 1) ? " @" + b.cells.map(c => Math.round(c.beat * 100) / 100 + 1).join(",") : "");
   });
-  return { chart, totalBars:chart.blocks.length, sections:lines, noChordPrinted:chart.blocks.flatMap((b, i) => b.cells.length || b.again ? [] : [i + 1]) };
+  return { chart, ...(tab && {tabNotes:tab.length}), totalBars:chart.blocks.length, sections:lines, noChordPrinted:chart.blocks.flatMap((b, i) => b.cells.length || b.again ? [] : [i + 1]) };
 }

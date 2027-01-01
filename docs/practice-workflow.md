@@ -2,9 +2,35 @@
 
 打开 iReal Pro 曲目、带和弦的 MusicXML，或让 Komo 把 PDF、照片做成和弦谱后，同一份资料有两个视图：「和弦谱」和「吉他谱」。底部播放条对两个视图都有效。
 
+## 用代码生成和弦谱与六线谱
+
+下面的例子把一份练习记录中的低音延长四拍，让两根高音弦一起发声，在第 2.5 拍换和弦，随后留一小节休止。将这段代码放在项目根目录的 Node ES 模块中就能生成 MusicXML，桌面 Agent 用同一份 source 调用 chart_create 时，Komo 会先用实际的吉他谱解析器逐音回读，再保存并打开文件。
+
+```js
+import { chartXml, chartSource } from "./electron/renderer/chart-make.js";
+
+const source = {
+  title: "双视图练习", key: "F", bpm: 92,
+  sections: [{ name: "A", bars: ["1:F 2.5:C", "-"] }],
+  tab: [
+    { bar: 1, beat: 1, string: 6, fret: 1, length: 4 },
+    { bar: 1, beat: 1, string: 2, fret: 1, length: 1 },
+    { bar: 1, beat: 1, string: 1, fret: 1, length: 1 },
+    { bar: 1, beat: 2.5, string: 1, fret: 0, length: 0.5 }
+  ]
+};
+const xml = chartXml(source);
+const input = chartSource(new TextEncoder().encode(xml));
+console.log(input.tab.length); // 4
+```
+
+按书面小节从 1 编号，beat 从 1 起算，length 使用同一拍长，6/8 的一拍为附点四分音符。传入 tab 时没有音符的位置按休止处理，省略 tab 时仍根据和弦生成按法。标准六弦吉他的一弦为高 E，每个音的品位限制在 0 至 22，同弦重叠或跨小节的音会在保存前报错。整份谱最多 400 小节、4096 个音。
+
+桌面端可用 score_read 的 overview 查看 render.chartBars 和当前视图，吉他视图还会返回已绘制的 SVG 行数与音符数。谱面较长时视口只绘制部分音符，核对完整范围时用 full 读取指定小节。上例应返回两个小节，第一小节有四个音，第二小节的 notes 为空。续写时 append 使用整份谱的绝对小节号，修正和弦用 fix，原 TAB 随谱面保留。
+
 ## PDF 做成和弦谱
 
-PDF 上点「做成伴奏」，或直接说要伴奏。模型按 `score-to-chart` 技能直接看随消息附带的页图（一次最多四页），用 `chart_create` 交来，[chart-make.js](../electron/renderer/chart-make.js) 校对、换算并存成 MusicXML，放进曲谱并打开。之后和 iReal 曲目一样能播、能移调。
+PDF 上点「做成伴奏」，或直接说要伴奏。模型按 `score` 技能直接看随消息附带的页图（一次最多四页），用 `chart_create` 交来，[chart-make.js](../electron/renderer/chart-make.js) 校对、换算并存成 MusicXML，放进曲谱并打开。之后和 iReal 曲目一样能播、能移调。
 
 **读得准不准看模型**。两页的《你要的爱》一次发给模型，数 72 小节并抄和弦（2026-12-29，每个模型两次）：claude-opus-5-6 全对；gpt-6.3-astra、gemini-4-argon 和弦名全对，有 3–4 处拍位错；gpt-5.4-mini 数成 86 和 77 小节，和弦错 30 处以上。所以这里不切图、不投票，用能看准的模型直接读。
 
@@ -60,7 +86,7 @@ iReal Pro 面板可以把打开的这份谱发过去：整拍以外的换和弦�
 
 ## 对比编配版本
 
-在 iReal 或 MusicXML 和弦谱中点一个小节或拖选一段，选区会随下一条对话发送。例如选第 5–8 小节，输入「少换把，保留节奏」。[编配 Skill](../skills/interactive-arrangement/SKILL.md) 指导助手在副本里调整按法，程序检查版本、拍位、弦品及手改保护。试听时留意第 4 小节进入和第 9 小节接出的手位。
+在 iReal 或 MusicXML 和弦谱中点一个小节或拖选一段，选区会随下一条对话发送。例如选第 5–8 小节，输入「少换把，保留节奏」。[编配 Skill](../skills/arrange/SKILL.md) 指导助手在副本里调整按法，程序检查版本、拍位、弦品及手改保护。试听时留意第 4 小节进入和第 9 小节接出的手位。
 
 有多个版本时，播放条显示版本名。点击 ⇄ 对比原版和最近选择的副本，点击 ☆ 将当前版本设为默认。谱面标出改动的小节，悬停版本名可查看摘要。切换时已排入音频队列的小节照旧播放。版本保存在本机，原文件不变。
 

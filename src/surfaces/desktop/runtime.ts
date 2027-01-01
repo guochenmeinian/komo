@@ -188,7 +188,12 @@ export function desktopActions(app: App, conversations: Conversations, folder: (
         const stem = string(name, "曲名").replace(/[^\p{L}\p{N} ._'()-]/gu, " ").replace(/^[. ]+/, "").trim().slice(0, 60) || "和弦谱";
         mkdirSync(join(root, id), { recursive: true });
         path = join(root, id, stem + ".musicxml");
-        for (let n = 2; existsSync(path) && !ours(path); n++) path = join(root, id, `${stem} (${n}).musicxml`);
+        // Keep new TABs separate from stored fingerings keyed by file path.
+        for (let n = 2; existsSync(path); n++) {
+          const old = readFileSync(path, "utf8");
+          if (old.includes(CHART_MARK) && !old.includes("<staff-tuning") && !body.includes("<staff-tuning")) break;
+          path = join(root, id, `${stem} (${n}).musicxml`);
+        }
       }
       await writeFile(path + ".tmp", body, "utf8");
       await rename(path + ".tmp", path);

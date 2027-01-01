@@ -144,6 +144,11 @@
           <button id="arrangeApply" type="button" aria-label="设为默认版本">☆</button>
         </span>
         <span id="bandMix" role="group" aria-label="声部"><button type="button" value="drums">鼓</button><button type="button" value="bass">贝斯</button><button type="button" value="comp">和弦</button></span>
+        <button id="bandInstruments" type="button" popovertarget="instrumentMenu" title="选择乐器和音量">乐器 <i data-icon="chevron-down" data-size="12"></i></button>
+        <div id="instrumentMenu" popover aria-label="伴奏乐器">
+          <header><strong>伴奏乐器</strong><button type="button" id="resetInstruments">恢复默认</button></header>
+          <div id="instrumentRows"></div>
+        </div>
         <span id="bandSet"><select id="bandStyle" aria-label="伴奏风格" title="伴奏风格"></select>
         <span class="tempo"><button id="bandSlower" type="button" aria-label="慢 5 拍"><i data-icon="minus" data-size="13"></i></button><input id="bandBpm" type="number" min="30" max="300" aria-label="速度 BPM" title="速度 BPM"><button id="bandFaster" type="button" aria-label="快 5 拍"><i data-icon="plus" data-size="13"></i></button></span>
         <select id="bandKey" aria-label="调" title="移调"></select></span>

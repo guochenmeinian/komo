@@ -93,6 +93,10 @@ function privateAddress(address: string) {
 }
 
 export async function assertPublicUrl(raw: string) {
+  return (await resolvePublicUrl(raw)).url;
+}
+
+export async function resolvePublicUrl(raw: string) {
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error(`not a URL: ${raw}`); }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("only http and https URLs can be fetched");
@@ -100,7 +104,8 @@ export async function assertPublicUrl(raw: string) {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = isIP(host) ? [host] : (await lookup(host, { all: true })).map((r) => r.address);
   if (!addresses.length || addresses.some(privateAddress)) throw new Error(`${url.hostname} is a local or private address; only public pages can be fetched`);
-  return url;
+  const address=addresses.find(ip=>isIP(ip)===4) ?? addresses[0];
+  return {url,address:{address,family:isIP(address)}};
 }
 
 function stripTags(html: string) {

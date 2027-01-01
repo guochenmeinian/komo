@@ -12,7 +12,7 @@ const js = "text/javascript; charset=utf-8";
 const css = "text/css; charset=utf-8";
 const scripts = [
   "app", "ai-page", "app-marks", "brief", "capture", "drawer", "editor", "engrave", "folder",
-  "backing", "band", "books", "chart-view", "chord-strip", "chords", "fretboard", "live", "now-playing", "pluck", "mcp-paste", "mentions", "motion", "notes", "panes", "progress", "rail", "rate", "reader", "scrubber", "settings", "skills", "rhythm", "takes", "tones", "chart-make",
+  "backing", "band", "books", "chart-view", "chord-strip", "chords", "fretboard", "live", "now-playing", "pluck", "mcp-paste", "mentions", "motion", "notes", "panes", "progress", "rail", "rate", "reader", "scrubber", "settings", "skills", "rhythm", "takes", "tones", "chart-make", "tab-xml",
   "chat-tabs", "tab-strip", "chord-sheet", "music-tools", "tuner", "side-row", "songs", "study-context", "synth", "tab", "workspace",
 ];
 

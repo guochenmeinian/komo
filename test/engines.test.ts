@@ -64,6 +64,7 @@ lines.on("line", (line) => {
         return send({ id: message.id, result: {} });
       case "model/list": return send({ id: message.id, result: { data: [] } });
       case "thread/resume":
+        if (message.params.threadId === "busy-cursor") return send({ id: message.id, error: { message: "thread busy-cursor already has an active writer" } });
         if (message.params.threadId === "removed-cursor") return send({ id: message.id, error: { message: "no rollout found for thread id" } });
         return send({ id: message.id, result: { thread: { id: session } } });
       case "thread/start": return send({ id: message.id, result: { thread: { id: session } } });
@@ -225,8 +226,8 @@ test("停止等待批准的原生轮次会收回审批并释放执行器", { tim
   assert.equal(events.some((event) => event.type === "tool_running"), false);
 });
 
-test("Codex 原生线程丢失时，Komo 重开线程并补回最近对话", { timeout: 10_000 }, async () => {
-  const root = join(scratch, "codex-stale");
+for (const cursor of ["removed-cursor","busy-cursor"]) test("Codex 重开线程并补回最近对话 "+cursor, { timeout: 10_000 }, async () => {
+  const root = join(scratch, "codex-stale-"+cursor);
   mkdirSync(root);
   const binary = join(root, "engine.cjs");
   writeFileSync(binary, `#!${process.execPath}\n${fixture}`, { mode: 0o700 });
@@ -237,7 +238,7 @@ test("Codex 原生线程丢失时，Komo 重开线程并补回最近对话", { t
   if (previous === undefined) delete process.env.KOMO_CODEX_BIN;
   else process.env.KOMO_CODEX_BIN = previous;
   const app = new App({ engines, root, dataDir: root, channel: "desktop", defaultEngine: "codex" });
-  app.session.setExecution("codex", "removed-cursor", root);
+  app.session.setExecution("codex", cursor, root);
   app.session.appendMessages([{ role: "user", content: "发布检查包含回滚步骤。", timestamp: Date.now() }]);
   app.on((event) => { if (event.type === "approval") app.answer(event.id, "y"); });
   await app.turn("继续写交接单", "user", 1);

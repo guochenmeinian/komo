@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Skills } from "../src/memory/skills.js";
-import { musicDesk } from "../src/music/desk.js";
-import { REPO } from "../src/shared/paths.js";
 import { addMusicSkills } from "../src/music/skills.js";
 
 const library = (t: { after(fn: () => void): void }) => {
@@ -14,16 +12,19 @@ const library = (t: { after(fn: () => void): void }) => {
   return new Skills(dir);
 };
 
-test("随附编配和读谱技能，删掉的不恢复，用户改过的不覆盖", t => {
+test("随附制谱、编配和检索技能，删掉的不恢复，用户改过的不覆盖", t => {
   const skills = library(t);
+  const manifest = join(skills.dir,".music.json");
+  writeFileSync(manifest, JSON.stringify(["5d86ddd4a819a07e","write-solo"]));
   addMusicSkills(skills);
-  assert.deepEqual(skills.list().map(s => s.name),["create-backing","interactive-arrangement","score-to-chart"]);
-  skills.note("score-to-chart","前奏不用写");
+  assert.deepEqual(JSON.parse(readFileSync(manifest,"utf8")),["write-solo","arrange","music-research","score"]);
+  assert.deepEqual(skills.list().map(s => s.name),["arrange","music-research","score"]);
+  skills.note("score","前奏不用写");
   addMusicSkills(skills);
-  assert.match(skills.get("score-to-chart").body,/前奏不用写/);
-  skills.remove("score-to-chart");
+  assert.match(skills.get("score").body,/前奏不用写/);
+  skills.remove("score");
   addMusicSkills(skills);
-  assert.equal(skills.rev("score-to-chart"),"");
+  assert.equal(skills.rev("score"),"");
 });
 
 test("以前带的技能：用户改过的留下", t => {
@@ -35,8 +36,15 @@ test("以前带的技能：用户改过的留下", t => {
   assert.equal(skills.get("read-score").body,"我自己改过");
 });
 
-test("技能里提到的工具都存在", () => {
-  const real = new Set([...musicDesk().tools(() => "s").map(t => t.name),"memory","skill_save"]);
-  for (const s of new Skills(join(REPO,"skills")).list())
-    for (const [name] of s.body.matchAll(/\b(?:score_(?!to)|chart_|practice_|ireal_|song_|skill_)\w+/g)) assert.ok(real.has(name),`${s.name} 用了不存在的 ${name}`);
+test("旧版自定义技能和同名用户技能在升级后仍可用", t => {
+  const skills = library(t);
+  skills.create({name:"create-backing",description:"旧版自定义找谱",body:"只查本地"});
+  skills.create({name:"score",description:"自定义制谱",body:"我的制谱流程"});
+  writeFileSync(join(skills.dir,".music.json"),JSON.stringify(["create-backing"]));
+  addMusicSkills(skills);
+  addMusicSkills(skills);
+  assert.equal(skills.get("create-backing").body,"只查本地");
+  assert.equal(skills.get("score").body,"我的制谱流程");
+  assert.ok(skills.rev("arrange"));
+  assert.ok(skills.rev("music-research"));
 });

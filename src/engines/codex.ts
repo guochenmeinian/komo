@@ -146,7 +146,8 @@ class CodexProcess {
     const start = () => this.request("thread/start", options);
     let resumed = !!cursor;
     const { thread } = cursor ? await this.request("thread/resume", { ...options, threadId: cursor, excludeTurns: true }).catch((error: Error) => {
-      if (!/no rollout found|thread not found/i.test(error.message)) throw error;
+      // Only rebuild before turn/start. Never replay a submitted turn.
+      if (!/no rollout found|thread not found|thread [a-z0-9-]+ already has an active writer/i.test(error.message)) throw error;
       resumed = false;
       return start();
     }) : await start();
